@@ -1,0 +1,66 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/logging/local_logger.dart';
+import 'ffmpeg/cli_ffmpeg_executor.dart';
+import 'ffmpeg/ffmpeg_executor.dart';
+import 'ffmpeg/ffmpeg_locator.dart';
+import 'ffmpeg/text_overlay_rasterizer.dart';
+import 'media_import/media_picker_service.dart';
+import 'storage/cache_manager.dart';
+import 'storage/local_project_repository.dart';
+import 'storage/project_repository.dart';
+import 'storage/settings_models.dart';
+
+final localLoggerProvider = Provider<LocalLogger>((ref) => LocalLogger());
+
+final cacheManagerProvider = Provider<CacheManager>((ref) => const CacheManager());
+
+final ffmpegLocatorProvider = Provider<FfmpegLocator>((ref) => const FfmpegLocator());
+
+final mediaPickerProvider =
+    Provider<MediaPickerService>((ref) => const MediaPickerService());
+
+final textOverlayRasterizerProvider = Provider<TextOverlayRasterizer>(
+  (ref) => const TextOverlayRasterizer(),
+);
+
+final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
+  final logger = ref.watch(localLoggerProvider);
+  return LocalProjectRepository(logger: logger);
+});
+
+class SettingsNotifier extends AsyncNotifier<CutkelSettings> {
+  @override
+  Future<CutkelSettings> build() async {
+    final repo = ref.watch(projectRepositoryProvider);
+    return repo.loadSettings();
+  }
+
+  Future<void> updateSettings(CutkelSettings next) async {
+    final repo = ref.read(projectRepositoryProvider);
+    await repo.saveSettings(next);
+    state = AsyncData(next);
+  }
+}
+
+final settingsProvider =
+    AsyncNotifierProvider<SettingsNotifier, CutkelSettings>(
+  SettingsNotifier.new,
+);
+
+final ffmpegStatusProvider = FutureProvider<FfmpegToolStatus>((ref) async {
+  final locator = ref.watch(ffmpegLocatorProvider);
+  final settings = await ref.watch(settingsProvider.future);
+  return locator.inspect(settings: settings);
+});
+
+final ffmpegExecutorProvider = Provider<FfmpegExecutor>((ref) {
+  final locator = ref.watch(ffmpegLocatorProvider);
+  final logger = ref.watch(localLoggerProvider);
+  return CliFfmpegExecutor(
+    locator: locator,
+    settingsReader: () =>
+        ref.read(settingsProvider).asData?.value ?? const CutkelSettings(),
+    logger: logger,
+  );
+});

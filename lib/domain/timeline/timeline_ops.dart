@@ -1,0 +1,730 @@
+import 'dart:math' as math;
+
+import '../../core/constants/editor_constants.dart';
+import '../models/audio_clip.dart';
+import '../models/clip_transition.dart';
+import '../models/media_asset.dart';
+import '../models/overlay_clip.dart';
+import '../models/project.dart';
+import '../models/text_clip.dart';
+import '../models/video_clip.dart';
+
+/// Positioned slot computed for a clip on the magnetic Video track.
+class VideoClipSlot {
+  const VideoClipSlot({
+    required this.index,
+    required this.clip,
+    required this.timelineStartMs,
+    required this.timelineEndMs,
+    this.outgoingTransitionMs = 0,
+  });
+
+  final int index;
+  final VideoClip clip;
+  final int timelineStartMs;
+  final int timelineEndMs;
+
+  /// Effective clamped duration of the outgoing transition overlapping the
+  /// next adjacent clip (`0` if `none` or last clip).
+  final int outgoingTransitionMs;
+
+  int get timelineDurationMs => timelineEndMs - timelineStartMs;
+}
+
+class ActiveTransitionState {
+  const ActiveTransitionState({
+    required this.fromSlot,
+    required this.toSlot,
+    required this.type,
+    required this.durationMs,
+    required this.progress,
+  });
+
+  final VideoClipSlot fromSlot;
+  final VideoClipSlot toSlot;
+  final TransitionType type;
+  final int durationMs;
+
+  /// Progress normalized from `0.0` (start of transition) to `1.0` (end).
+  final double progress;
+}
+
+class ActiveOverlayClip {
+  const ActiveOverlayClip({
+    required this.clip,
+    required this.sourceTimeMs,
+  });
+
+  final OverlayClip clip;
+  final int sourceTimeMs;
+}
+
+class ActiveAudioClip {
+  const ActiveAudioClip({
+    required this.clip,
+    required this.sourceTimeMs,
+  });
+
+  final AudioClip clip;
+  final int sourceTimeMs;
+}
+
+/// Active clip state resolved for a single point in timeline time.
+class ActiveTimelineFrame {
+  const ActiveTimelineFrame({
+    required this.playheadMs,
+    this.videoSlot,
+    this.videoSourceTimeMs,
+    this.nextVideoSlot,
+    this.activeTransition,
+    this.activeOverlays = const <ActiveOverlayClip>[],
+    this.activeTexts = const <TextClip>[],
+    this.activeAudio = const <ActiveAudioClip>[],
+  });
+
+  final int playheadMs;
+  final VideoClipSlot? videoSlot;
+  final int? videoSourceTimeMs;
+  final VideoClipSlot? nextVideoSlot;
+  final ActiveTransitionState? activeTransition;
+  final List<ActiveOverlayClip> activeOverlays;
+  final List<TextClip> activeTexts;
+  final List<ActiveAudioClip> activeAudio;
+}
+
+/// Pure, deterministic timeline operations (100% unit-testable).
+abstract final class TimelineOps {
+  /// Clamps an outgoing transition strictly to half the shorter adjacent clip.
+  static int effectiveTransitionMs(VideoClip current, VideoClip? next) {
+    if (next == null || !current.transitionOut.isActive) return 0;
+    final maxAllowed =
+        math.min(current.timelineDurationMs, next.timelineDurationMs) ~/ 2;
+    if (maxAllowed < ClipTransition.minDurationMs) return 0;
+    return math.min(current.transitionOut.clampedDurationMs, maxAllowed);
+  }
+
+  /// Computes sequential packed start/end ranges for the magnetic Video track,
+  /// overlapping adjacent clips by their effective outgoing transition length.
+  static List<VideoClipSlot> computeVideoSlots(List<VideoClip> clips) {
+    final slots = <VideoClipSlot>[];
+    var cursor = 0;
+    for (var i = 0; i < clips.length; i++) {
+      final clip = clips[i];
+      final duration = clip.timelineDurationMs;
+      final next = i + 1 < clips.length ? clips[i + 1] : null;
+      final overlap = effectiveTransitionMs(clip, next);
+      slots.add(
+        VideoClipSlot(
+          index: i,
+          clip: clip,
+          timelineStartMs: cursor,
+          timelineEndMs: cursor + duration,
+          outgoingTransitionMs: overlap,
+        ),
+      );
+      cursor += duration - overlap;
+    }
+    return slots;
+  }
+
+  /// Resolves active video clip, outgoing transition, PiP overlays, text
+  /// overlays, and audio clips at [playheadMs].
+  static ActiveTimelineFrame resolveAt(CutkelProject project, int playheadMs) {
+    final t = playheadMs < 0 ? 0 : playheadMs;
+    final slots = computeVideoSlots(project.videoClips);
+
+    VideoClipSlot? current;
+    VideoClipSlot? next;
+    int? videoSourceMs;
+    ActiveTransitionState? activeTransition;
+
+    for (var i = 0; i < slots.length; i++) {
+      final slot = slots[i];
+      final isLast = i == slots.length - 1;
+
+      if (slot.outgoingTransitionMs > 0 && i + 1 < slots.length) {
+        final overlapStart = slot.timelineEndMs - slot.outgoingTransitionMs;
+        if (t >= overlapStart && t < slot.timelineEndMs) {
+          final progress =
+              ((t - overlapStart) / slot.outgoingTransitionMs).clamp(0.0, 1.0);
+          activeTransition = ActiveTransitionState(
+            fromSlot: slot,
+            toSlot: slots[i + 1],
+            type: slot.clip.transitionOut.type,
+            durationMs: slot.outgoingTransitionMs,
+            progress: progress,
+          );
+          // Switch dominant clip at midpoint for crisp audio/metadata tracking.
+          current = progress < 0.5 ? slot : slots[i + 1];
+          next = progress < 0.5
+              ? slots[i + 1]
+              : (i + 2 < slots.length ? slots[i + 2] : null);
+          final localMs =
+              (t - current.timelineStartMs).clamp(0, current.timelineDurationMs);
+          videoSourceMs = current.clip.sourceInMs +
+              (localMs * current.clip.clampedSpeed).round();
+          if (videoSourceMs > current.clip.sourceOutMs) {
+            videoSourceMs = current.clip.sourceOutMs;
+          }
+          break;
+        }
+      }
+
+      if (t >= slot.timelineStartMs &&
+          (t < slot.timelineEndMs || (isLast && t <= slot.timelineEndMs))) {
+        current = slot;
+        final localMs =
+            (t - slot.timelineStartMs).clamp(0, slot.timelineDurationMs);
+        videoSourceMs =
+            slot.clip.sourceInMs + (localMs * slot.clip.clampedSpeed).round();
+        if (videoSourceMs > slot.clip.sourceOutMs) {
+          videoSourceMs = slot.clip.sourceOutMs;
+        }
+        if (i + 1 < slots.length) {
+          next = slots[i + 1];
+        }
+        break;
+      }
+    }
+
+    final activeOverlays = <ActiveOverlayClip>[];
+    for (final overlay in project.overlayClips) {
+      if (t >= overlay.timelineStartMs && t < overlay.timelineEndMs) {
+        final localMs = t - overlay.timelineStartMs;
+        final srcMs =
+            overlay.sourceInMs + (localMs * overlay.clampedSpeed).round();
+        activeOverlays.add(
+          ActiveOverlayClip(
+            clip: overlay,
+            sourceTimeMs: srcMs.clamp(overlay.sourceInMs, overlay.sourceOutMs),
+          ),
+        );
+      }
+    }
+
+    final activeTexts = <TextClip>[];
+    for (final text in project.textClips) {
+      if (t >= text.timelineStartMs && t < text.timelineEndMs) {
+        activeTexts.add(text);
+      }
+    }
+
+    final activeAudio = <ActiveAudioClip>[];
+    for (final audio in project.audioClips) {
+      if (t >= audio.timelineStartMs && t < audio.timelineEndMs) {
+        final localMs = t - audio.timelineStartMs;
+        final srcMs =
+            audio.sourceInMs + (localMs * audio.clampedSpeed).round();
+        activeAudio.add(
+          ActiveAudioClip(
+            clip: audio,
+            sourceTimeMs: srcMs.clamp(audio.sourceInMs, audio.sourceOutMs),
+          ),
+        );
+      }
+    }
+
+    return ActiveTimelineFrame(
+      playheadMs: t,
+      videoSlot: current,
+      videoSourceTimeMs: videoSourceMs,
+      nextVideoSlot: next,
+      activeTransition: activeTransition,
+      activeOverlays: activeOverlays,
+      activeTexts: activeTexts,
+      activeAudio: activeAudio,
+    );
+  }
+
+  /// Collects all snap anchor timestamps (0, clip starts, and clip ends).
+  static List<int> snapPoints(
+    CutkelProject project, {
+    String? excludeClipId,
+  }) {
+    final points = <int>{0};
+    for (final slot in computeVideoSlots(project.videoClips)) {
+      if (slot.clip.id == excludeClipId) continue;
+      points.add(slot.timelineStartMs);
+      points.add(slot.timelineEndMs);
+    }
+    for (final overlay in project.overlayClips) {
+      if (overlay.id == excludeClipId) continue;
+      points.add(overlay.timelineStartMs);
+      points.add(overlay.timelineEndMs);
+    }
+    for (final text in project.textClips) {
+      if (text.id == excludeClipId) continue;
+      points.add(text.timelineStartMs);
+      points.add(text.timelineEndMs);
+    }
+    for (final audio in project.audioClips) {
+      if (audio.id == excludeClipId) continue;
+      points.add(audio.timelineStartMs);
+      points.add(audio.timelineEndMs);
+    }
+    final sorted = points.toList()..sort();
+    return sorted;
+  }
+
+  /// Snaps [candidateMs] to the nearest point inside [thresholdMs].
+  static int snapTime(
+    int candidateMs,
+    List<int> anchors,
+    int thresholdMs,
+  ) {
+    var best = candidateMs;
+    var bestDist = thresholdMs + 1;
+    for (final anchor in anchors) {
+      final dist = (anchor - candidateMs).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = anchor;
+      }
+    }
+    return best < 0 ? 0 : best;
+  }
+
+  /// Splits the clip under [playheadMs] on the selected track (or falls back
+  /// to the Video clip spanning [playheadMs]).
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      splitAtPlayhead({
+    required CutkelProject project,
+    required int playheadMs,
+    required String newClipId,
+    SelectedClipRef? selected,
+  }) {
+    if (selected != null) {
+      switch (selected.track) {
+        case TrackKind.video:
+          final split = _splitVideoClip(
+            project: project,
+            clipId: selected.clipId,
+            playheadMs: playheadMs,
+            newClipId: newClipId,
+          );
+          if (split != null) return split;
+        case TrackKind.overlay:
+          final split = _splitOverlayClip(
+            project: project,
+            clipId: selected.clipId,
+            playheadMs: playheadMs,
+            newClipId: newClipId,
+          );
+          if (split != null) return split;
+        case TrackKind.audio:
+          final split = _splitAudioClip(
+            project: project,
+            clipId: selected.clipId,
+            playheadMs: playheadMs,
+            newClipId: newClipId,
+          );
+          if (split != null) return split;
+        case TrackKind.text:
+          final split = _splitTextClip(
+            project: project,
+            clipId: selected.clipId,
+            playheadMs: playheadMs,
+            newClipId: newClipId,
+          );
+          if (split != null) return split;
+      }
+    }
+
+    for (final slot in computeVideoSlots(project.videoClips)) {
+      if (playheadMs > slot.timelineStartMs &&
+          playheadMs < slot.timelineEndMs) {
+        return _splitVideoClip(
+          project: project,
+          clipId: slot.clip.id,
+          playheadMs: playheadMs,
+          newClipId: newClipId,
+        );
+      }
+    }
+    return null;
+  }
+
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      _splitVideoClip({
+    required CutkelProject project,
+    required String clipId,
+    required int playheadMs,
+    required String newClipId,
+  }) {
+    final slots = computeVideoSlots(project.videoClips);
+    final idx = slots.indexWhere((s) => s.clip.id == clipId);
+    if (idx < 0) return null;
+
+    final slot = slots[idx];
+    final leftTimelineMs = playheadMs - slot.timelineStartMs;
+    final rightTimelineMs = slot.timelineEndMs - playheadMs;
+    if (leftTimelineMs < EditorConstants.minClipDurationMs ||
+        rightTimelineMs < EditorConstants.minClipDurationMs) {
+      return null;
+    }
+
+    final clip = slot.clip;
+    final splitSourceMs =
+        clip.sourceInMs + (leftTimelineMs * clip.clampedSpeed).round();
+    if (splitSourceMs <= clip.sourceInMs || splitSourceMs >= clip.sourceOutMs) {
+      return null;
+    }
+
+    final left = clip.copyWith(
+      sourceOutMs: splitSourceMs,
+      transitionOut: ClipTransition.none,
+    );
+    final right = clip.copyWith(
+      id: newClipId,
+      sourceInMs: splitSourceMs,
+    );
+
+    final updated = List<VideoClip>.from(project.videoClips);
+    updated[idx] = left;
+    updated.insert(idx + 1, right);
+
+    return (
+      project: project.copyWith(videoClips: updated),
+      newSelection: SelectedClipRef(track: TrackKind.video, clipId: newClipId),
+    );
+  }
+
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      _splitOverlayClip({
+    required CutkelProject project,
+    required String clipId,
+    required int playheadMs,
+    required String newClipId,
+  }) {
+    final idx = project.overlayClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return null;
+
+    final clip = project.overlayClips[idx];
+    final leftTimelineMs = playheadMs - clip.timelineStartMs;
+    final rightTimelineMs = clip.timelineEndMs - playheadMs;
+    if (leftTimelineMs < EditorConstants.minClipDurationMs ||
+        rightTimelineMs < EditorConstants.minClipDurationMs) {
+      return null;
+    }
+
+    final splitSourceMs =
+        clip.sourceInMs + (leftTimelineMs * clip.clampedSpeed).round();
+    if (splitSourceMs <= clip.sourceInMs || splitSourceMs >= clip.sourceOutMs) {
+      return null;
+    }
+
+    final left = clip.copyWith(sourceOutMs: splitSourceMs);
+    final right = clip.copyWith(
+      id: newClipId,
+      timelineStartMs: playheadMs,
+      sourceInMs: splitSourceMs,
+    );
+
+    final updated = List<OverlayClip>.from(project.overlayClips);
+    updated[idx] = left;
+    updated.insert(idx + 1, right);
+
+    return (
+      project: project.copyWith(overlayClips: updated),
+      newSelection: SelectedClipRef(track: TrackKind.overlay, clipId: newClipId),
+    );
+  }
+
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      _splitAudioClip({
+    required CutkelProject project,
+    required String clipId,
+    required int playheadMs,
+    required String newClipId,
+  }) {
+    final idx = project.audioClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return null;
+
+    final clip = project.audioClips[idx];
+    final leftTimelineMs = playheadMs - clip.timelineStartMs;
+    final rightTimelineMs = clip.timelineEndMs - playheadMs;
+    if (leftTimelineMs < EditorConstants.minClipDurationMs ||
+        rightTimelineMs < EditorConstants.minClipDurationMs) {
+      return null;
+    }
+
+    final splitSourceMs =
+        clip.sourceInMs + (leftTimelineMs * clip.clampedSpeed).round();
+    if (splitSourceMs <= clip.sourceInMs || splitSourceMs >= clip.sourceOutMs) {
+      return null;
+    }
+
+    final left = clip.copyWith(sourceOutMs: splitSourceMs);
+    final right = clip.copyWith(
+      id: newClipId,
+      timelineStartMs: playheadMs,
+      sourceInMs: splitSourceMs,
+    );
+
+    final updated = List<AudioClip>.from(project.audioClips);
+    updated[idx] = left;
+    updated.insert(idx + 1, right);
+
+    return (
+      project: project.copyWith(audioClips: updated),
+      newSelection: SelectedClipRef(track: TrackKind.audio, clipId: newClipId),
+    );
+  }
+
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      _splitTextClip({
+    required CutkelProject project,
+    required String clipId,
+    required int playheadMs,
+    required String newClipId,
+  }) {
+    final idx = project.textClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return null;
+
+    final clip = project.textClips[idx];
+    final leftMs = playheadMs - clip.timelineStartMs;
+    final rightMs = clip.timelineEndMs - playheadMs;
+    if (leftMs < EditorConstants.minClipDurationMs ||
+        rightMs < EditorConstants.minClipDurationMs) {
+      return null;
+    }
+
+    final left = clip.copyWith(durationMs: leftMs);
+    final right = clip.copyWith(
+      id: newClipId,
+      timelineStartMs: playheadMs,
+      durationMs: rightMs,
+    );
+
+    final updated = List<TextClip>.from(project.textClips);
+    updated[idx] = left;
+    updated.insert(idx + 1, right);
+
+    return (
+      project: project.copyWith(textClips: updated),
+      newSelection: SelectedClipRef(track: TrackKind.text, clipId: newClipId),
+    );
+  }
+
+  static CutkelProject trimVideoClip({
+    required CutkelProject project,
+    required String clipId,
+    int? newSourceInMs,
+    int? newSourceOutMs,
+  }) {
+    final idx = project.videoClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return project;
+
+    final clip = project.videoClips[idx];
+    final asset = project.assetById(clip.assetId);
+    final maxSourceMs = asset?.type == MediaAssetType.image
+        ? EditorConstants.maxImageDurationMs
+        : (asset?.durationMs ?? clip.sourceOutMs);
+    final minSourceSpan =
+        (EditorConstants.minClipDurationMs * clip.clampedSpeed).ceil();
+
+    var inMs = newSourceInMs ?? clip.sourceInMs;
+    var outMs = newSourceOutMs ?? clip.sourceOutMs;
+
+    if (newSourceInMs != null && newSourceOutMs == null) {
+      inMs = inMs.clamp(0, (outMs - minSourceSpan).clamp(0, maxSourceMs));
+    } else if (newSourceOutMs != null && newSourceInMs == null) {
+      outMs = outMs.clamp(
+        (inMs + minSourceSpan).clamp(0, maxSourceMs),
+        maxSourceMs,
+      );
+    } else {
+      inMs = inMs.clamp(0, maxSourceMs);
+      outMs = outMs.clamp(
+        (inMs + minSourceSpan).clamp(0, maxSourceMs),
+        maxSourceMs,
+      );
+    }
+
+    if (outMs - inMs < minSourceSpan) return project;
+
+    final updated = List<VideoClip>.from(project.videoClips);
+    updated[idx] = clip.copyWith(sourceInMs: inMs, sourceOutMs: outMs);
+    return project.copyWith(videoClips: updated);
+  }
+
+  static CutkelProject trimOverlayClip({
+    required CutkelProject project,
+    required String clipId,
+    int? deltaStartTimelineMs,
+    int? deltaEndTimelineMs,
+  }) {
+    final idx = project.overlayClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return project;
+
+    final clip = project.overlayClips[idx];
+    final asset = project.assetById(clip.assetId);
+    final maxSourceMs = asset?.type == MediaAssetType.image
+        ? EditorConstants.maxImageDurationMs
+        : (asset?.durationMs ?? clip.sourceOutMs);
+    final minSourceSpan =
+        (EditorConstants.minClipDurationMs * clip.clampedSpeed).ceil();
+
+    var newStart = clip.timelineStartMs;
+    var newIn = clip.sourceInMs;
+    var newOut = clip.sourceOutMs;
+
+    if (deltaStartTimelineMs != null && deltaStartTimelineMs != 0) {
+      final earliestFromSource = asset?.type == MediaAssetType.image
+          ? 0
+          : clip.timelineStartMs - (clip.sourceInMs / clip.clampedSpeed).floor();
+      final latestFromMinLen =
+          clip.timelineEndMs - EditorConstants.minClipDurationMs;
+      final lowerBound = earliestFromSource > 0 ? earliestFromSource : 0;
+      newStart = (clip.timelineStartMs + deltaStartTimelineMs)
+          .clamp(lowerBound, latestFromMinLen);
+      final actualDelta = newStart - clip.timelineStartMs;
+      if (asset?.type != MediaAssetType.image) {
+        newIn = (clip.sourceInMs + (actualDelta * clip.clampedSpeed).round())
+            .clamp(0, (clip.sourceOutMs - minSourceSpan).clamp(0, maxSourceMs));
+      } else {
+        newOut = (clip.sourceOutMs - actualDelta)
+            .clamp(minSourceSpan, maxSourceMs);
+      }
+    } else if (deltaEndTimelineMs != null && deltaEndTimelineMs != 0) {
+      final sourceDelta = (deltaEndTimelineMs * clip.clampedSpeed).round();
+      newOut = (clip.sourceOutMs + sourceDelta).clamp(
+        (clip.sourceInMs + minSourceSpan).clamp(0, maxSourceMs),
+        maxSourceMs,
+      );
+    }
+
+    if (newOut - newIn < minSourceSpan) return project;
+
+    final updated = List<OverlayClip>.from(project.overlayClips);
+    updated[idx] = clip.copyWith(
+      timelineStartMs: newStart,
+      sourceInMs: newIn,
+      sourceOutMs: newOut,
+    );
+    return project.copyWith(overlayClips: updated);
+  }
+
+  static CutkelProject trimAudioClip({
+    required CutkelProject project,
+    required String clipId,
+    int? deltaStartTimelineMs,
+    int? deltaEndTimelineMs,
+  }) {
+    final idx = project.audioClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return project;
+
+    final clip = project.audioClips[idx];
+    final asset = project.assetById(clip.assetId);
+    final maxSourceMs = asset?.durationMs ?? clip.sourceOutMs;
+    final minSourceSpan =
+        (EditorConstants.minClipDurationMs * clip.clampedSpeed).ceil();
+
+    var newStart = clip.timelineStartMs;
+    var newIn = clip.sourceInMs;
+    var newOut = clip.sourceOutMs;
+
+    if (deltaStartTimelineMs != null && deltaStartTimelineMs != 0) {
+      final earliestFromSource =
+          clip.timelineStartMs - (clip.sourceInMs / clip.clampedSpeed).floor();
+      final latestFromMinLen =
+          clip.timelineEndMs - EditorConstants.minClipDurationMs;
+      final lowerBound = earliestFromSource > 0 ? earliestFromSource : 0;
+      newStart = (clip.timelineStartMs + deltaStartTimelineMs)
+          .clamp(lowerBound, latestFromMinLen);
+      final actualDeltaTimeline = newStart - clip.timelineStartMs;
+      newIn =
+          (clip.sourceInMs + (actualDeltaTimeline * clip.clampedSpeed).round())
+              .clamp(0, (clip.sourceOutMs - minSourceSpan).clamp(0, maxSourceMs));
+    } else if (deltaEndTimelineMs != null && deltaEndTimelineMs != 0) {
+      final sourceDelta = (deltaEndTimelineMs * clip.clampedSpeed).round();
+      newOut = (clip.sourceOutMs + sourceDelta).clamp(
+        (clip.sourceInMs + minSourceSpan).clamp(0, maxSourceMs),
+        maxSourceMs,
+      );
+    }
+
+    if (newOut - newIn < minSourceSpan) return project;
+
+    final updated = List<AudioClip>.from(project.audioClips);
+    updated[idx] = clip.copyWith(
+      timelineStartMs: newStart,
+      sourceInMs: newIn,
+      sourceOutMs: newOut,
+    );
+    return project.copyWith(audioClips: updated);
+  }
+
+  static CutkelProject trimTextClip({
+    required CutkelProject project,
+    required String clipId,
+    int? newStartMs,
+    int? newEndMs,
+  }) {
+    final idx = project.textClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return project;
+
+    final clip = project.textClips[idx];
+    var start = newStartMs ?? clip.timelineStartMs;
+    var end = newEndMs ?? clip.timelineEndMs;
+
+    if (newStartMs != null && newEndMs == null) {
+      start = start.clamp(0, end - EditorConstants.minClipDurationMs);
+    } else if (newEndMs != null && newStartMs == null) {
+      if (end < start + EditorConstants.minClipDurationMs) {
+        end = start + EditorConstants.minClipDurationMs;
+      }
+    } else {
+      start = start < 0 ? 0 : start;
+      if (end < start + EditorConstants.minClipDurationMs) {
+        end = start + EditorConstants.minClipDurationMs;
+      }
+    }
+
+    final updated = List<TextClip>.from(project.textClips);
+    updated[idx] = clip.copyWith(
+      timelineStartMs: start,
+      durationMs: end - start,
+    );
+    return project.copyWith(textClips: updated);
+  }
+
+  static CutkelProject reorderVideoClip({
+    required CutkelProject project,
+    required int oldIndex,
+    required int newIndex,
+  }) {
+    final list = List<VideoClip>.from(project.videoClips);
+    if (oldIndex < 0 || oldIndex >= list.length) return project;
+    final target = newIndex.clamp(0, list.length - 1);
+    if (oldIndex == target) return project;
+
+    final item = list.removeAt(oldIndex);
+    list.insert(target, item);
+    return project.copyWith(videoClips: list);
+  }
+
+  static CutkelProject deleteClip({
+    required CutkelProject project,
+    required SelectedClipRef target,
+  }) {
+    return switch (target.track) {
+      TrackKind.video => project.copyWith(
+          videoClips:
+              project.videoClips.where((c) => c.id != target.clipId).toList(),
+        ),
+      TrackKind.overlay => project.copyWith(
+          overlayClips:
+              project.overlayClips.where((c) => c.id != target.clipId).toList(),
+        ),
+      TrackKind.text => project.copyWith(
+          textClips:
+              project.textClips.where((c) => c.id != target.clipId).toList(),
+        ),
+      TrackKind.audio => project.copyWith(
+          audioClips:
+              project.audioClips.where((c) => c.id != target.clipId).toList(),
+        ),
+    };
+  }
+}

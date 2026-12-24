@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cutkel — Icon Concepts v2</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #09090b;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 44px 20px 60px;
+      gap: 32px;
+    }
+    header {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    h1 {
+      font-size: 26px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    p.sub {
+      color: #a1a1aa;
+      font-size: 14px;
+    }
+    .toggle-bar {
+      display: inline-flex;
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 10px;
+      padding: 4px;
+      gap: 4px;
+    }
+    .toggle-btn {
+      background: transparent;
+      color: #a1a1aa;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .toggle-btn.active {
+      background: #ffffff;
+      color: #09090b;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 24px;
+      width: 100%;
+      max-width: 1120px;
+    }
+    .card {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 18px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+    .preview-stage {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 16px;
+      width: 100%;
+      padding: 16px;
+      border: 1px dashed #27272a;
+      border-radius: 14px;
+      background: repeating-conic-gradient(#161619 0% 25%, #0e0e11 0% 50%) 50% / 16px 16px;
+    }
+    .icon-lg {
+      width: 152px;
+      height: 152px;
+      filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.45));
+    }
+    .icon-sm {
+      width: 52px;
+      height: 52px;
+      filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+    }
+    .icon-lg svg, .icon-sm svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .meta {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .card-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+    .card-desc {
+      font-size: 12.5px;
+      color: #a1a1aa;
+      line-height: 1.45;
+      min-height: 36px;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+    }
+    .btn {
+      flex: 1;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s ease, background 0.15s ease;
+    }
+    .btn-primary {
+      background: #ffffff;
+      color: #09090b;
+      border: 1px solid #ffffff;
+    }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-secondary {
+      background: transparent;
+      color: #ffffff;
+      border: 1px solid #27272a;
+    }
+    .btn-secondary:hover { background: #1c1c1f; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Cutkel — Icon Concepts v2</h1>
+    <p class="sub">Kosmoric Design System &bull; True Geometric Vectors &bull; Large + Home Screen Size Preview</p>
+  </header>
+
+  <div class="toggle-bar">
+    <button class="toggle-btn active" id="btnRounded" onclick="setShape(true)">Rounded (Kynstel Style)</button>
+    <button class="toggle-btn" id="btnSquare" onclick="setShape(false)">Square (Scankel Style)</button>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <script>
+    let isRounded = true;
+
+    const variants = [
+      {
+        id: "interlocking-clips",
+        title: "1. Interlocking Clips",
+        desc: "Woven twin video frames — direct geometric sibling to Kynstel's knot",
+        innerSvg: `
+          <rect x="242" y="242" width="380" height="380" rx="112" fill="none" stroke="#ffffff" stroke-width="54"/>
+          <line x1="560" y1="402" x2="684" y2="402" stroke="#09090b" stroke-width="98" stroke-linecap="butt"/>
+          <rect x="402" y="402" width="380" height="380" rx="112" fill="none" stroke="#ffffff" stroke-width="54"/>
+          <line x1="340" y1="622" x2="464" y2="622" stroke="#09090b" stroke-width="98" stroke-linecap="butt"/>
+          <line x1="330" y1="622" x2="474" y2="622" stroke="#ffffff" stroke-width="54" stroke-linecap="round"/>
+        `
+      },
+      {
+        id: "split-c",
+        title: "2. Split-C",
+        desc: "Bold circular C sliced cleanly into two offset halves (C + Cut)",
+        innerSvg: `
+          <path d="M 708.5 354.1 A 224 224 0 0 0 314.6 437.8" fill="none" stroke="#ffffff" stroke-width="58" stroke-linecap="round"/>
+          <path d="M 274.6 586.2 A 224 224 0 0 0 668.5 669.9" fill="none" stroke="#ffffff" stroke-width="58" stroke-linecap="round"/>
+        `
+      },
+      {
+        id: "c-play",
+        title: "3. C + Play",
+        desc: "Circular C wrapping an optically centered rounded Play symbol",
+        innerSvg: `
+          <path d="M 678.9 350.8 A 232 232 0 1 0 678.9 673.2" fill="none" stroke="#ffffff" stroke-width="56" stroke-linecap="round"/>
+          <path d="M 488 424 L 634 512 L 488 600 Z" fill="#ffffff" stroke="#ffffff" stroke-width="36" stroke-linejoin="round"/>
+        `
+      },
+      {
+        id: "ck-monogram",
+        title: "4. CK Cut Monogram",
+        desc: "Scankel's exact monoline stroke forming C + K / open cut blades",
+        innerSvg: `
+          <path d="M 520 294 L 404 294 A 116 116 0 0 0 288 410 L 288 614 A 116 116 0 0 0 404 730 L 520 730"
+                fill="none" stroke="#ffffff" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M 736 294 L 516 512 L 736 730"
+                fill="none" stroke="#ffffff" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+        `
+      }
+    ];
+
+    function buildSvg(variant, rounded) {
+      const bgRect = rounded
+        ? `<rect x="0" y="0" width="1024" height="1024" rx="224" ry="224" fill="#09090b"/>`
+        : `<rect x="0" y="0" width="1024" height="1024" fill="#09090b"/>`;
+
+      return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+        ${bgRect}
+        ${variant.innerSvg}
+      </svg>`;
+    }
+
+    function render() {
+      const grid = document.getElementById("grid");
+      grid.innerHTML = "";
+
+      variants.forEach((v) => {
+        const svgMarkup = buildSvg(v, isRounded);
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="preview-stage">
+            <div class="icon-lg">${svgMarkup}</div>
+            <div class="icon-sm" title="App icon size preview">${svgMarkup}</div>
+          </div>
+          <div class="meta">
+            <div class="card-title">${v.title}</div>
+            <div class="card-desc">${v.desc}</div>
+          </div>
+          <div class="actions">
+            <button class="btn btn-primary" onclick="downloadPng('${v.id}')">PNG 1024px</button>
+            <button class="btn btn-secondary" onclick="downloadSvg('${v.id}')">SVG</button>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    function setShape(rounded) {
+      isRounded = rounded;
+      document.getElementById("btnRounded").classList.toggle("active", rounded);
+      document.getElementById("btnSquare").classList.toggle("active", !rounded);
+      render();
+    }
+
+    function downloadSvg(id) {
+      const v = variants.find(x => x.id === id);
+      const svgMarkup = buildSvg(v, isRounded);
+      const blob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `cutkel-${id}${isRounded ? "-rounded" : ""}.svg`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function downloadPng(id) {
+      const v = variants.find(x => x.id === id);
+      const svgMarkup = buildSvg(v, isRounded);
+      const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(svgBlob);
+
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1024;
+        canvas.height = 1024;
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, 1024, 1024);
+        ctx.drawImage(img, 0, 0, 1024, 1024);
+        URL.revokeObjectURL(url);
+
+        canvas.toBlob((pngBlob) => {
+          const pngUrl = URL.createObjectURL(pngBlob);
+          const a = document.createElement("a");
+          a.href = pngUrl;
+          a.download = `cutkel-${id}${isRounded ? "-rounded" : ""}-1024.png`;
+          a.click();
+          URL.revokeObjectURL(pngUrl);
+        }, "image/png");
+      };
+      img.src = url;
+    }
+
+    render();
+  </script>
+</body>
+</html>

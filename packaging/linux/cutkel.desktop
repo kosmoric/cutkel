@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Cutkel
+Comment=Clean, fast, 100% offline, open-source video editor
+Exec=cutkel
+Icon=cutkel
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;AudioVideoEditing;
+StartupWMClass=cutkel

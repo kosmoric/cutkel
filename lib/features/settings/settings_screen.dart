@@ -1,0 +1,752 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/constants/editor_constants.dart';
+import '../../core/theme/app_theme.dart';
+import '../../services/providers.dart';
+import '../../services/storage/settings_models.dart';
+import '../shared/cutkel_logo.dart';
+
+/// Opens Cutkel's full minimalist monochrome Settings & About screen.
+Future<void> openCutkelSettingsScreen(BuildContext context) {
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => const SettingsScreen(),
+    ),
+  );
+}
+
+class SettingsScreen extends ConsumerStatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  String? _storagePath;
+  int? _totalBytes;
+  int? _cacheBytes;
+  bool _calculatingStorage = true;
+  bool _clearingCache = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStorage();
+  }
+
+  Future<void> _refreshStorage() async {
+    if (mounted) {
+      setState(() => _calculatingStorage = true);
+    }
+    try {
+      final repo = ref.read(projectRepositoryProvider);
+      final cache = ref.read(cacheManagerProvider);
+      final root = await repo.projectsRootPath();
+      final total = await cache.computeTotalStorageBytes(root);
+      final cached = await cache.computeTotalCacheBytes(root);
+      if (!mounted) return;
+      setState(() {
+        _storagePath = root;
+        _totalBytes = total;
+        _cacheBytes = cached;
+        _calculatingStorage = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _calculatingStorage = false);
+    }
+  }
+
+  Future<void> _clearCache() async {
+    setState(() => _clearingCache = true);
+    try {
+      final repo = ref.read(projectRepositoryProvider);
+      final cache = ref.read(cacheManagerProvider);
+      final root = await repo.projectsRootPath();
+      await cache.clearAllCaches(root);
+      await _refreshStorage();
+      if (mounted) _showToast('Cache cleared');
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
+  }
+
+  Future<void> _copyLink(String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (mounted) _showToast('Copied $url');
+  }
+
+  Future<void> _openExternalUrl(String url) async {
+    final fullUrl = url.startsWith('http://') || url.startsWith('https://')
+        ? url
+        : 'https://$url';
+    try {
+      if (Platform.isWindows) {
+        await Process.start(
+          'rundll32.exe',
+          <String>['url.dll,FileProtocolHandler', fullUrl],
+          runInShell: false,
+        );
+      } else if (Platform.isMacOS) {
+        await Process.start('open', <String>[fullUrl], runInShell: false);
+      } else if (Platform.isLinux) {
+        await Process.start('xdg-open', <String>[fullUrl], runInShell: false);
+      } else {
+        await _copyLink(fullUrl);
+      }
+    } catch (_) {
+      await _copyLink(fullUrl);
+    }
+  }
+
+  void _showToast(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(message),
+        ),
+      );
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settingsAsync = ref.watch(settingsProvider);
+    final ffmpegAsync = ref.watch(ffmpegStatusProvider);
+    final settings = settingsAsync.asData?.value ?? const CutkelSettings();
+
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: Column(
+        children: <Widget>[
+          _buildTopBar(context),
+          const Divider(height: 1, color: AppTheme.border),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      // 1. LOCAL STORAGE USED
+                      _sectionHeader('LOCAL STORAGE USED'),
+                      const SizedBox(height: 10),
+                      _buildStorageCard(),
+                      const SizedBox(height: 28),
+
+                      // 2. ABOUT
+                      _sectionHeader('ABOUT'),
+                      const SizedBox(height: 10),
+                      _buildAboutCard(),
+                      const SizedBox(height: 28),
+
+                      // 3. MORE BY KOSMORIC
+                      _sectionHeader('MORE BY KOSMORIC'),
+                      const SizedBox(height: 10),
+                      _buildMoreByKosmoricCard(),
+                      const SizedBox(height: 28),
+
+                      // 4. FFMPEG ENGINE (local diagnostics)
+                      _sectionHeader('FFMPEG ENGINE'),
+                      const SizedBox(height: 10),
+                      ffmpegAsync.when(
+                        loading: () => _cardContainer(
+                          child: const Row(
+                            children: <Widget>[
+                              SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppTheme.accent,
+                                ),
+                              ),
+                              SizedBox(width: 12),
+                              Text(
+                                'Checking local FFmpeg binaries...',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        error: (e, _) => _cardContainer(
+                          child: Text(
+                            e.toString(),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                        data: (status) => _buildFfmpegCard(status, settings),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar(BuildContext context) {
+    return Container(
+      height: 60,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      color: AppTheme.surface,
+      child: Row(
+        children: <Widget>[
+          IconButton(
+            tooltip: 'Back',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(
+              Icons.arrow_back,
+              size: 19,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Text(
+            'Settings',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.3,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStorageCard() {
+    final totalLabel = _totalBytes == null
+        ? '—'
+        : _formatBytes(_totalBytes!);
+    final cacheLabel = _cacheBytes == null
+        ? '—'
+        : _formatBytes(_cacheBytes!);
+
+    return _cardContainer(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 12, 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        _calculatingStorage ? 'Calculating...' : totalLabel,
+                        style: AppTheme.monoStyle.copyWith(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        'Projects & local cache (includes $cacheLabel cache)',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Recalculate storage',
+                  onPressed: _calculatingStorage ? null : _refreshStorage,
+                  icon: _calculatingStorage
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: AppTheme.textPrimary,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.refresh,
+                          size: 19,
+                          color: AppTheme.textPrimary,
+                        ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.border),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 16, 14),
+            child: Row(
+              children: <Widget>[
+                const Icon(
+                  Icons.folder_outlined,
+                  size: 16,
+                  color: AppTheme.textSecondary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _storagePath ?? 'Resolving local folder...',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 11,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                OutlinedButton(
+                  onPressed: _clearingCache ? null : _clearCache,
+                  child: Text(_clearingCache ? 'Clearing...' : 'Clear Cache'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAboutCard() {
+    return _cardContainer(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    const CutkelLogo(size: 46, showWordmark: false),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          const Text(
+                            EditorConstants.appName,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.3,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'v${EditorConstants.appVersion} · MIT License',
+                            style: AppTheme.monoStyle.copyWith(
+                              fontSize: 11.5,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'Built by Kosmoric — Free, Open-Source & Offline',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Zero ads · Zero watermarks · Zero accounts · 100% offline local storage.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.5,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.border),
+          _buildLinkRow(
+            icon: Icons.language_outlined,
+            title: 'Website',
+            subtitle: 'kynstel.pages.dev',
+            url: 'kynstel.pages.dev',
+          ),
+          const Divider(height: 1, color: AppTheme.border),
+          _buildLinkRow(
+            icon: Icons.code_outlined,
+            title: 'GitHub',
+            subtitle: 'github.com/kosmoric/cutkel',
+            url: 'github.com/kosmoric/cutkel',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMoreByKosmoricCard() {
+    return _cardContainer(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          _buildEcosystemRow(
+            icon: Icons.grid_view_outlined,
+            name: 'Kynstel',
+            description: 'AI platform by Kosmoric',
+            url: 'kynstel.pages.dev',
+          ),
+          const Divider(height: 1, color: AppTheme.border),
+          _buildEcosystemRow(
+            icon: Icons.document_scanner_outlined,
+            name: 'Scankel',
+            description: 'Free, offline document scanner',
+            url: 'github.com/kosmoric/scankel',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLinkRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String url,
+  }) {
+    return InkWell(
+      onTap: () => _copyLink(url),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+        child: Row(
+          children: <Widget>[
+            Icon(icon, size: 18, color: AppTheme.textPrimary),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 11,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Copy link',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _copyLink(url),
+              icon: const Icon(
+                Icons.copy_outlined,
+                size: 16,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEcosystemRow({
+    required IconData icon,
+    required String name,
+    required String description,
+    required String url,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: AppTheme.elevated,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Icon(icon, size: 18, color: AppTheme.textPrimary),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  name,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  description,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  url,
+                  style: AppTheme.monoStyle.copyWith(
+                    fontSize: 10.5,
+                    color: AppTheme.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          IconButton(
+            tooltip: 'Copy link',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _copyLink(url),
+            icon: const Icon(
+              Icons.copy_outlined,
+              size: 16,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+          const SizedBox(width: 4),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: const Size(0, 32),
+            ),
+            onPressed: () => _openExternalUrl(url),
+            child: const Text('Open', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFfmpegCard(FfmpegToolStatus status, CutkelSettings settings) {
+    return _cardContainer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                status.isAvailable
+                    ? Icons.check_circle_outline
+                    : Icons.error_outline,
+                size: 17,
+                color: status.isAvailable
+                    ? AppTheme.textPrimary
+                    : AppTheme.textSecondary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  status.isAvailable
+                      ? 'FFmpeg Ready (${status.sourceLabel})'
+                      : 'FFmpeg Not Found',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Re-check FFmpeg',
+                onPressed: () => ref.invalidate(ffmpegStatusProvider),
+                icon: const Icon(
+                  Icons.refresh,
+                  size: 17,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          if (status.versionLine != null) ...<Widget>[
+            const SizedBox(height: 5),
+            Text(
+              status.versionLine!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTheme.monoStyle.copyWith(
+                fontSize: 10.5,
+                color: AppTheme.textMuted,
+              ),
+            ),
+          ],
+          if (status.ffmpegPath != null) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(
+              status.ffmpegPath!,
+              style: AppTheme.monoStyle.copyWith(
+                fontSize: 10.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+          if (status.isAvailable) ...<Widget>[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              children: <Widget>[
+                _codecChip('libx264', status.hasLibx264),
+                _codecChip('aac', status.hasAac),
+              ],
+            ),
+          ],
+          if (status.errorMessage != null) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              status.errorMessage!,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              OutlinedButton.icon(
+                onPressed: () => _pickCustomFfmpeg(settings),
+                icon: const Icon(Icons.folder_outlined, size: 15),
+                label: const Text('Select ffmpeg Binary'),
+              ),
+              if (settings.customFfmpegPath != null) ...<Widget>[
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () async {
+                    await ref.read(settingsProvider.notifier).updateSettings(
+                          settings.copyWith(
+                            clearCustomFfmpegPath: true,
+                            clearCustomFfprobePath: true,
+                          ),
+                        );
+                    ref.invalidate(ffmpegStatusProvider);
+                  },
+                  child: const Text('Reset to Auto'),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _codecChip(String label, bool available) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppTheme.elevated,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: available ? AppTheme.textPrimary : AppTheme.border,
+        ),
+      ),
+      child: Text(
+        '$label ${available ? 'OK' : 'MISSING'}',
+        style: AppTheme.monoStyle.copyWith(
+          fontSize: 10,
+          color: available ? AppTheme.textPrimary : AppTheme.textMuted,
+        ),
+      ),
+    );
+  }
+
+  Widget _cardContainer({
+    required Widget child,
+    EdgeInsetsGeometry padding = const EdgeInsets.all(20),
+  }) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border, width: 1),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+
+  Widget _sectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 2),
+      child: Text(
+        title,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.9,
+          color: AppTheme.textSecondary,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickCustomFfmpeg(CutkelSettings settings) async {
+    final path = await ref
+        .read(mediaPickerProvider)
+        .pickExecutable(title: 'Select FFmpeg executable');
+    if (path == null || !mounted) return;
+    await ref.read(settingsProvider.notifier).updateSettings(
+          settings.copyWith(customFfmpegPath: path),
+        );
+    ref.invalidate(ffmpegStatusProvider);
+  }
+}

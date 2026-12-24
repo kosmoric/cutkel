@@ -1,0 +1,110 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+/// Manages per-project local cache files (filmstrip thumbnails, waveform peaks,
+/// cover thumbnails, and temporary export scripts/overlays).
+class CacheManager {
+  const CacheManager();
+
+  String thumbnailsDir(String projectDir, String assetId) =>
+      p.join(projectDir, 'cache', 'thumbnails', assetId);
+
+  String waveformPath(String projectDir, String assetId) =>
+      p.join(projectDir, 'cache', 'waveforms', '$assetId.json');
+
+  String coverPath(String projectDir) =>
+      p.join(projectDir, 'cache', 'cover.jpg');
+
+  String tempExportDir(String projectDir) =>
+      p.join(projectDir, 'cache', 'export_tmp');
+
+  Future<List<String>> listCachedThumbnails(
+    String projectDir,
+    String assetId,
+  ) async {
+    final dir = Directory(thumbnailsDir(projectDir, assetId));
+    if (!await dir.exists()) return const <String>[];
+    final files = await dir
+        .list()
+        .where((e) => e is File && e.path.toLowerCase().endsWith('.jpg'))
+        .map((e) => e.path)
+        .toList();
+    files.sort();
+    return files;
+  }
+
+  Future<List<double>?> loadWaveform(String projectDir, String assetId) async {
+    final file = File(waveformPath(projectDir, assetId));
+    if (!await file.exists()) return null;
+    try {
+      final raw = await file.readAsString();
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded.map((v) => (v as num).toDouble().clamp(0.0, 1.0)).toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveWaveform(
+    String projectDir,
+    String assetId,
+    List<double> peaks,
+  ) async {
+    final file = File(waveformPath(projectDir, assetId));
+    await file.parent.create(recursive: true);
+    await file.writeAsString(jsonEncode(peaks), flush: true);
+  }
+
+  /// Computes total bytes used by Cutkel under [projectsRoot] (projects + caches).
+  Future<int> computeTotalStorageBytes(String projectsRoot) async {
+    final rootDir = Directory(projectsRoot);
+    if (!await rootDir.exists()) return 0;
+    var bytes = 0;
+    await for (final f in rootDir.list(recursive: true, followLinks: false)) {
+      if (f is File) {
+        bytes += await f.length();
+      }
+    }
+    return bytes;
+  }
+
+  /// Computes total cache bytes across all projects under [projectsRoot].
+  Future<int> computeTotalCacheBytes(String projectsRoot) async {
+    final rootDir = Directory(projectsRoot);
+    if (!await rootDir.exists()) return 0;
+    var bytes = 0;
+    await for (final entry in rootDir.list(followLinks: false)) {
+      if (entry is! Directory) continue;
+      final cacheDir = Directory(p.join(entry.path, 'cache'));
+      if (!await cacheDir.exists()) continue;
+      await for (final f in cacheDir.list(recursive: true, followLinks: false)) {
+        if (f is File) {
+          bytes += await f.length();
+        }
+      }
+    }
+    return bytes;
+  }
+
+  /// Deletes all thumbnail, waveform, and temp export caches across projects.
+  Future<void> clearAllCaches(String projectsRoot) async {
+    final rootDir = Directory(projectsRoot);
+    if (!await rootDir.exists()) return;
+    await for (final entry in rootDir.list(followLinks: false)) {
+      if (entry is! Directory) continue;
+      final cacheDir = Directory(p.join(entry.path, 'cache'));
+      if (await cacheDir.exists()) {
+        await cacheDir.delete(recursive: true);
+      }
+    }
+  }
+
+  Future<void> cleanupDirectory(String path) async {
+    final dir = Directory(path);
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+  }
+}
