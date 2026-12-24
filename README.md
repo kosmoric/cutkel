@@ -40,7 +40,7 @@ Pre-built binaries are published automatically on version tags (`v*`) via GitHub
 - **Windows** — Portable `.zip` (includes `cutkel.exe` and bundled `ffmpeg.exe` / `ffprobe.exe`)
 - **Android** — `.apk`
 - **Linux** — `x64` `.tar.gz` (requires system `ffmpeg` and `libmpv`)
-- **macOS** — `.dmg`
+- **macOS** — Build from source (manual DMG workflow included; not auto-published while hosted macOS runners queue)
 
 Visit **[GitHub Releases](https://github.com/kosmoric/cutkel/releases/latest)** to download.
 
