@@ -2,10 +2,15 @@ import '../../domain/models/export_settings.dart';
 
 /// Incremental parser for FFmpeg's `-progress pipe:1` key=value stream.
 class FfmpegProgressParser {
-  FfmpegProgressParser({required this.totalDurationMs})
-      : _startedAt = DateTime.now();
+  FfmpegProgressParser({
+    required this.totalDurationMs,
+    this.activeStage = 'Encoding...',
+    this.finalizingStage = 'Finalizing...',
+  }) : _startedAt = DateTime.now();
 
   final int totalDurationMs;
+  final String activeStage;
+  final String finalizingStage;
   final DateTime _startedAt;
 
   int _processedMs = 0;
@@ -66,7 +71,7 @@ class FfmpegProgressParser {
           fps: _fps,
           speedLabel: _speedLabel,
           eta: eta,
-          stage: isEnd ? 'Finalizing MP4...' : 'Encoding MP4...',
+          stage: isEnd ? finalizingStage : activeStage,
         );
     }
 

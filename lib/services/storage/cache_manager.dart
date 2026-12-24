@@ -17,6 +17,20 @@ class CacheManager {
   String coverPath(String projectDir) =>
       p.join(projectDir, 'cache', 'cover.jpg');
 
+  String reversedDir(String projectDir) =>
+      p.join(projectDir, 'cache', 'reversed');
+
+  String reversedClipPath(
+    String projectDir,
+    String assetId,
+    int sourceInMs,
+    int sourceOutMs,
+  ) =>
+      p.join(
+        reversedDir(projectDir),
+        'rev_${assetId}_${sourceInMs}_$sourceOutMs.mp4',
+      );
+
   String tempExportDir(String projectDir) =>
       p.join(projectDir, 'cache', 'export_tmp');
 

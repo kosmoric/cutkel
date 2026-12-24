@@ -1,10 +1,10 @@
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
-  <p><strong>Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
+  <p><strong>v1.1.0 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
   <p>Clean, fast, minimalist video editor for Windows, Android, Linux, and macOS.</p>
   <p>
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>Download Latest Release</strong></a>
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>Download v1.1.0</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
@@ -21,26 +21,30 @@
 - **Pure editing** — no built-in music library, no stock media, no templates, no AI features or filters.
 - **Strict monochrome UI** — matte black-and-white Kosmoric design system (`#09090B` / `#111113` / `#27272A` / `#FFFFFF`).
 
-## Features
+## Features (v1.1.0)
 
-- **Project Manager** — Create, open, rename, search, sort, and delete local projects with atomic JSON persistence.
-- **Local Media Import** — Import your own video, image, and audio files with FFprobe metadata inspection, filmstrip thumbnails, and audio waveforms.
-- **Multi-Track Timeline** — Text, PiP Overlay, Video (magnetic sequential), and Audio tracks with adaptive ruler, zoom/fit, snap, drag-and-drop reorder, and Undo/Redo.
-- **Essential Editing** — Trim start/end, split at playhead, delete, mute & volume (`0%–200%`), speed (`0.25x–4x`), and aspect ratio (`16:9`, `9:16`, `1:1`).
-- **Transitions** — None, Crossfade, Fade to Black, Slide Left, and Slide Right (`0.2s–2.0s`) between adjacent clips.
-- **Color Adjustments** — Per-clip Brightness, Contrast, Saturation, and Exposure sliders with live preview and one-click Reset.
-- **Picture-in-Picture Overlays** — Secondary video/image track with drag-to-position, corner resize handle, opacity control, and color grading.
-- **Text Overlays** — Customizable font size, bold, alignment, color, background box & opacity, drag positioning, and duration — rasterized to PNG for exact WYSIWYG export parity.
-- **MP4 Export** — `720p` or `1080p`, `30` or `60` FPS (`H.264 / AAC`) with live progress bar, ETA, and safe cancellation.
+- **Project Manager** — Create, open, rename, search, sort, and delete local projects with atomic JSON persistence and 30-second auto-save.
+- **Local Media Import** — Import your own video, image, and audio files with FFprobe metadata inspection and filmstrip thumbnails.
+- **Multi-Track Timeline** — Text, Subtitle (`.srt`), PiP Overlay, Video (magnetic sequential), and Audio tracks with adaptive ruler, zoom/fit, magnetic snapping guide line, Undo/Redo, and responsive Desktop & Mobile layouts.
+- **Essential & Pro Editing** — Trim, split at playhead, delete, reorder, speed (`0.25x–4x`), mute & volume (`0%–200%`), aspect ratio (`16:9`, `9:16`, `1:1`), and **Desktop Keyboard Shortcuts** cheat-sheet (`?`).
+- **Keyframes (Transform & Opacity)** — Animate Scale, Position (X/Y), Rotation, and Opacity with linear or ease-in-out interpolation and white diamond markers on the timeline.
+- **Crop, Rotate, Flip & Canvas Background** — Per-clip freeform/preset crop, 90° rotate + fine straightening, horizontal/vertical flip, and **Solid Black / Solid White / Blurred Video** canvas fill.
+- **Transitions & Color Adjustments** — Crossfade, Fade to Black, Slide Left/Right (`0.2s–2.0s`), plus per-clip Brightness, Contrast, Saturation, and Exposure sliders.
+- **Picture-in-Picture Overlays** — Secondary video/image track with drag-to-position, resize handle, opacity, transform, color grading, and keyframes.
+- **Pro Audio Tools (Local Mic & Media Only)** — Monochrome **audio waveforms** on both Video and Audio clips, **Detach Audio**, local **Voiceover Recorder** (3-2-1 countdown + real-time level meter), and per-clip **Fade In / Fade Out** (`0.0s–5.0s`).
+- **Kurdish / Arabic RTL Text & Custom Fonts** — Full bidirectional shaping (Kurdish Sorani, Arabic, Persian, English) with alignment, line/letter spacing, outline/stroke, drop shadow, reusable local `.ttf` / `.otf` font importer, and Flutter HarfBuzz PNG rasterization for 100% WYSIWYG export (no broken FFmpeg `drawtext`).
+- **Manual `.srt` Subtitles & Text Animations** — UTF-8 `.srt` import/export, timeline editing, global subtitle styling (strictly manual, zero AI), and entrance/exit animations (`Fade`, `Slide Up`, `Slide Down`, `Scale Pop`).
+- **Freeze Frame, Snapshot & Reverse Clip** — Insert a resizable 3s freeze frame at the playhead, save high-res PNG snapshots, and reverse video + audio via cached FFmpeg clips.
+- **Pro Export (4K, Bitrate, GIF & Audio-Only)** — Export **MP4** (`720p`, `1080p`, `1440p 2K`, `2160p 4K` at `24/30/60 FPS` with Low / Balanced / High / Custom Mbps bitrate + live size estimate), palette-optimized **Animated GIF** (`10/15/24 FPS`), or **Audio-Only** (**MP3** / **WAV**) with progress bar, ETA, and safe cancellation.
 
 ## Downloads
 
-Pre-built binaries are published automatically on version tags (`v*`) via GitHub Actions:
+Pre-built binaries are published on version tags (`v*`) via GitHub Actions:
 
 - **Windows** — Portable `.zip` (includes `cutkel.exe` and bundled `ffmpeg.exe` / `ffprobe.exe`)
 - **Android** — `.apk`
-- **Linux** — `x64` `.tar.gz` (requires system `ffmpeg` and `libmpv`)
-- **macOS** — Build from source (manual DMG workflow included; not auto-published while hosted macOS runners queue)
+- **Linux** — `x64` `.tar.gz` (requires system `ffmpeg`, `libmpv`, and `pulseaudio-utils`)
+- **macOS** — Manual DMG workflow included (`workflow_dispatch` with `include_macos: true`), or build from source
 
 Visit **[GitHub Releases](https://github.com/kosmoric/cutkel/releases/latest)** to download.
 

@@ -2,12 +2,14 @@ import '../../core/constants/editor_constants.dart';
 import '../timeline/timeline_ops.dart';
 import 'aspect_ratio_preset.dart';
 import 'audio_clip.dart';
+import 'canvas_background.dart';
 import 'media_asset.dart';
 import 'overlay_clip.dart';
+import 'subtitle_entry.dart';
 import 'text_clip.dart';
 import 'video_clip.dart';
 
-enum TrackKind { video, overlay, text, audio }
+enum TrackKind { video, overlay, text, subtitle, audio }
 
 /// Lightweight reference identifying the currently selected clip on any track.
 class SelectedClipRef {
@@ -61,10 +63,13 @@ class CutkelProject {
     required this.updatedAtMs,
     this.schemaVersion = EditorConstants.projectSchemaVersion,
     this.aspectRatio = AspectRatioPreset.landscape16x9,
+    this.canvasBackground = CanvasBackgroundMode.solidBlack,
     this.assets = const <MediaAsset>[],
     this.videoClips = const <VideoClip>[],
     this.overlayClips = const <OverlayClip>[],
     this.textClips = const <TextClip>[],
+    this.subtitles = const <SubtitleEntry>[],
+    this.subtitleStyle = SubtitleStyle.defaults,
     this.audioClips = const <AudioClip>[],
     this.videoTrackMuted = false,
     this.audioTrackMuted = false,
@@ -76,10 +81,13 @@ class CutkelProject {
   final int createdAtMs;
   final int updatedAtMs;
   final AspectRatioPreset aspectRatio;
+  final CanvasBackgroundMode canvasBackground;
   final List<MediaAsset> assets;
   final List<VideoClip> videoClips;
   final List<OverlayClip> overlayClips;
   final List<TextClip> textClips;
+  final List<SubtitleEntry> subtitles;
+  final SubtitleStyle subtitleStyle;
   final List<AudioClip> audioClips;
   final bool videoTrackMuted;
   final bool audioTrackMuted;
@@ -99,6 +107,9 @@ class CutkelProject {
     }
     for (final clip in textClips) {
       if (clip.timelineEndMs > maxMs) maxMs = clip.timelineEndMs;
+    }
+    for (final sub in subtitles) {
+      if (sub.endMs > maxMs) maxMs = sub.endMs;
     }
     for (final clip in audioClips) {
       if (clip.timelineEndMs > maxMs) maxMs = clip.timelineEndMs;
@@ -141,6 +152,13 @@ class CutkelProject {
     return null;
   }
 
+  SubtitleEntry? subtitleById(String id) {
+    for (final sub in subtitles) {
+      if (sub.id == id) return sub;
+    }
+    return null;
+  }
+
   CutkelProject copyWith({
     int? schemaVersion,
     String? id,
@@ -148,10 +166,13 @@ class CutkelProject {
     int? createdAtMs,
     int? updatedAtMs,
     AspectRatioPreset? aspectRatio,
+    CanvasBackgroundMode? canvasBackground,
     List<MediaAsset>? assets,
     List<VideoClip>? videoClips,
     List<OverlayClip>? overlayClips,
     List<TextClip>? textClips,
+    List<SubtitleEntry>? subtitles,
+    SubtitleStyle? subtitleStyle,
     List<AudioClip>? audioClips,
     bool? videoTrackMuted,
     bool? audioTrackMuted,
@@ -163,10 +184,13 @@ class CutkelProject {
       createdAtMs: createdAtMs ?? this.createdAtMs,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       aspectRatio: aspectRatio ?? this.aspectRatio,
+      canvasBackground: canvasBackground ?? this.canvasBackground,
       assets: assets ?? this.assets,
       videoClips: videoClips ?? this.videoClips,
       overlayClips: overlayClips ?? this.overlayClips,
       textClips: textClips ?? this.textClips,
+      subtitles: subtitles ?? this.subtitles,
+      subtitleStyle: subtitleStyle ?? this.subtitleStyle,
       audioClips: audioClips ?? this.audioClips,
       videoTrackMuted: videoTrackMuted ?? this.videoTrackMuted,
       audioTrackMuted: audioTrackMuted ?? this.audioTrackMuted,
@@ -181,6 +205,7 @@ class CutkelProject {
         clipCount: videoClips.length +
             overlayClips.length +
             textClips.length +
+            subtitles.length +
             audioClips.length,
         updatedAtMs: updatedAtMs,
         createdAtMs: createdAtMs,
@@ -194,12 +219,15 @@ class CutkelProject {
         'createdAtMs': createdAtMs,
         'updatedAtMs': updatedAtMs,
         'aspectRatio': aspectRatio.id,
+        'canvasBackground': canvasBackground.name,
         'videoTrackMuted': videoTrackMuted,
         'audioTrackMuted': audioTrackMuted,
         'assets': assets.map((a) => a.toJson()).toList(),
         'videoClips': videoClips.map((c) => c.toJson()).toList(),
         'overlayClips': overlayClips.map((c) => c.toJson()).toList(),
         'textClips': textClips.map((c) => c.toJson()).toList(),
+        'subtitles': subtitles.map((s) => s.toJson()).toList(),
+        'subtitleStyle': subtitleStyle.toJson(),
         'audioClips': audioClips.map((c) => c.toJson()).toList(),
       };
 
@@ -214,6 +242,8 @@ class CutkelProject {
             .cast<Map<String, dynamic>>();
     final textJson = (json['textClips'] as List<dynamic>? ?? const <dynamic>[])
         .cast<Map<String, dynamic>>();
+    final subJson = (json['subtitles'] as List<dynamic>? ?? const <dynamic>[])
+        .cast<Map<String, dynamic>>();
     final audioJson =
         (json['audioClips'] as List<dynamic>? ?? const <dynamic>[])
             .cast<Map<String, dynamic>>();
@@ -225,12 +255,19 @@ class CutkelProject {
       createdAtMs: (json['createdAtMs'] as num?)?.round() ?? 0,
       updatedAtMs: (json['updatedAtMs'] as num?)?.round() ?? 0,
       aspectRatio: AspectRatioPreset.fromId(json['aspectRatio'] as String?),
+      canvasBackground: CanvasBackgroundMode.fromName(
+        json['canvasBackground'] as String?,
+      ),
       videoTrackMuted: json['videoTrackMuted'] as bool? ?? false,
       audioTrackMuted: json['audioTrackMuted'] as bool? ?? false,
       assets: assetsJson.map(MediaAsset.fromJson).toList(),
       videoClips: videoJson.map(VideoClip.fromJson).toList(),
       overlayClips: overlayJson.map(OverlayClip.fromJson).toList(),
       textClips: textJson.map(TextClip.fromJson).toList(),
+      subtitles: subJson.map(SubtitleEntry.fromJson).toList(),
+      subtitleStyle: SubtitleStyle.fromJson(
+        json['subtitleStyle'] as Map<String, dynamic>?,
+      ),
       audioClips: audioJson.map(AudioClip.fromJson).toList(),
     );
   }

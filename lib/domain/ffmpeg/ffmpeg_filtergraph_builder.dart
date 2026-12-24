@@ -1,10 +1,15 @@
+import 'dart:io';
+import 'dart:math' as math;
+
 import '../../core/errors/cutkel_exception.dart';
 import '../../core/utils/atempo_chain.dart';
 import '../../core/utils/timecode_formatter.dart';
+import '../models/canvas_background.dart';
 import '../models/export_settings.dart';
 import '../models/media_asset.dart';
 import '../models/project.dart';
 import '../models/text_clip.dart';
+import '../models/transform_keyframe.dart';
 import '../timeline/timeline_ops.dart';
 
 /// Rasterized transparent PNG overlay descriptor paired with a [TextClip].
@@ -12,14 +17,18 @@ class RasterizedTextOverlay {
   const RasterizedTextOverlay({
     required this.clip,
     required this.pngPath,
+    this.isTightBox = false,
   });
 
   final TextClip clip;
   final String pngPath;
+
+  /// True when rasterized tightly around the text box for keyframe animation.
+  final bool isTightBox;
 }
 
-/// Pure FFmpeg command-line plan (input args, filtergraph script text, output
-/// args) generated independently of process execution so it can be unit-tested.
+/// Pure FFmpeg command-line plan generated independently of process execution
+/// so it can be unit-tested cleanly.
 class FfmpegExportPlan {
   const FfmpegExportPlan({
     required this.inputArgs,
@@ -29,6 +38,7 @@ class FfmpegExportPlan {
     required this.outputWidth,
     required this.outputHeight,
     required this.fps,
+    this.format = ExportFormat.mp4,
   });
 
   final List<String> inputArgs;
@@ -38,6 +48,7 @@ class FfmpegExportPlan {
   final int outputWidth;
   final int outputHeight;
   final int fps;
+  final ExportFormat format;
 
   List<String> buildCliArgs({
     required String filterScriptPath,
@@ -52,46 +63,58 @@ class FfmpegExportPlan {
       ...inputArgs,
       '-/filter_complex',
       filterScriptPath,
-      '-map',
-      '[vout]',
-      '-map',
-      '[aout]',
+      if (!format.isAudioOnly) ...<String>['-map', '[vout]'],
+      if (format != ExportFormat.gif) ...<String>['-map', '[aout]'],
       ...outputArgs,
       tempOutputPath,
     ];
   }
 }
 
-/// Builds deterministic FFmpeg filtergraphs for Cutkel MP4 export:
-/// - Mixed video & image clips on the magnetic Video track
-/// - Exact letterboxed/pillarboxed scaling to `16:9` / `9:16` / `1:1`
+/// Builds deterministic FFmpeg filtergraphs for Cutkel v1.1.0 MP4 export:
+/// - Crop, Flip H/V, Rotate (90° steps + fine straightening angle)
+/// - Canvas background fill (`solidBlack`, `solidWhite`, `blurredVideo`)
 /// - Per-clip color adjustments (`eq` + `exposure`)
+/// - Keyframed Scale, Position, Rotation, and Opacity (linear & ease-in-out)
 /// - Adjacent clip transitions (`xfade` + `acrossfade`)
-/// - Speed control (`0.25x..4x`) with chained `atempo` stages
-/// - Mute & volume (`0%..200%`) with `alimiter` clipping protection
-/// - Separate Audio track mixed via `amix` (`normalize=0`)
-/// - Picture-in-Picture video/image `OverlayClip` compositing (position, scale, opacity, color)
-/// - Pixel-exact PNG `TextClip` overlays gated by `enable='between(t,s,e)'`
+/// - Speed (`0.25x..4x` chained `atempo`), Mute & Volume (`0%..200%` + `alimiter`)
+/// - Audio mixing (`amix normalize=0`), PiP Overlays, and Text PNG overlays
 abstract final class FfmpegFiltergraphBuilder {
   static FfmpegExportPlan build({
     required CutkelProject project,
     required ExportSettings settings,
     List<RasterizedTextOverlay> textOverlays = const <RasterizedTextOverlay>[],
   }) {
-    if (project.videoClips.isEmpty) {
+    final isAudioOnly = settings.format.isAudioOnly;
+    final hasVideoClips = project.videoClips.isNotEmpty;
+    final hasAudioClips = project.audioClips.isNotEmpty;
+
+    if (!isAudioOnly && !hasVideoClips) {
       throw const CutkelException(
         CutkelErrorCode.exportInvalidTimeline,
         'Add at least one video or image clip to the timeline before exporting.',
+      );
+    }
+    if (isAudioOnly && !hasVideoClips && !hasAudioClips) {
+      throw const CutkelException(
+        CutkelErrorCode.exportInvalidTimeline,
+        'Add at least one clip with audio to the timeline before exporting.',
       );
     }
 
     final dims = settings.dimensionsFor(project.aspectRatio);
     final width = dims.width;
     final height = dims.height;
-    final fps = settings.fps;
+    final fps = settings.format == ExportFormat.gif
+        ? settings.gifFps
+        : settings.fps;
 
     final slots = TimelineOps.computeVideoSlots(project.videoClips);
-    final totalDurationMs = slots.last.timelineEndMs;
+    final totalDurationMs = hasVideoClips
+        ? slots.last.timelineEndMs
+        : project.audioClips
+            .map((c) => c.timelineEndMs)
+            .fold<int>(0, math.max);
     if (totalDurationMs <= 0) {
       throw const CutkelException(
         CutkelErrorCode.exportInvalidTimeline,
@@ -104,81 +127,62 @@ abstract final class FfmpegFiltergraphBuilder {
     var nextInputIdx = 0;
 
     // 1. Video track clips (videos & still images).
-    for (var i = 0; i < slots.length; i++) {
-      final slot = slots[i];
-      final clip = slot.clip;
-      final asset = project.assetById(clip.assetId);
-      if (asset == null) {
-        throw CutkelException(
-          CutkelErrorCode.mediaMissing,
-          'Clip references a missing media asset (${clip.assetId}).',
-        );
-      }
-
-      final inputIdx = nextInputIdx++;
-      final clipTimelineSec =
-          TimecodeFormatter.formatFfmpegSeconds(slot.timelineDurationMs);
-      final speed = clip.clampedSpeed;
-      final colorFrag = clip.colorAdjustments.toFfmpegFilter();
-      final colorChain = colorFrag.isEmpty ? '' : ',$colorFrag';
-
-      if (asset.type == MediaAssetType.image) {
-        inputArgs.addAll(<String>[
-          '-loop',
-          '1',
-          '-t',
-          clipTimelineSec,
-          '-i',
-          asset.path,
-        ]);
-
-        filters.add(
-          '[$inputIdx:v]'
-          'scale=$width:$height:force_original_aspect_ratio=decrease,'
-          'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=black,'
-          'setsar=1,fps=$fps$colorChain,format=yuv420p,'
-          'trim=duration=$clipTimelineSec,setpts=PTS-STARTPTS,settb=AVTB'
-          '[v$i]',
-        );
-
-        filters.add(
-          'anullsrc=r=48000:cl=stereo,'
-          'atrim=duration=$clipTimelineSec,'
-          'asetpts=PTS-STARTPTS,'
-          'aformat=sample_fmts=fltp:channel_layouts=stereo'
-          '[a$i]',
-        );
-      } else {
-        const seekMarginMs = 2000;
-        final fastSeekMs =
-            clip.sourceInMs > seekMarginMs ? clip.sourceInMs - seekMarginMs : 0;
-        final localInMs = clip.sourceInMs - fastSeekMs;
-        final localOutMs = clip.sourceOutMs - fastSeekMs;
-
-        if (fastSeekMs > 0) {
-          inputArgs.addAll(<String>[
-            '-ss',
-            TimecodeFormatter.formatFfmpegSeconds(fastSeekMs),
-          ]);
+    if (!hasVideoClips && isAudioOnly) {
+      final totalSec = TimecodeFormatter.formatFfmpegSeconds(totalDurationMs);
+      filters.add(
+        'anullsrc=r=48000:cl=stereo,'
+        'atrim=duration=$totalSec,'
+        'asetpts=PTS-STARTPTS,'
+        'aformat=sample_fmts=fltp:channel_layouts=stereo'
+        '[avideo]',
+      );
+    } else {
+      for (var i = 0; i < slots.length; i++) {
+        final slot = slots[i];
+        final clip = slot.clip;
+        final asset = project.assetById(clip.assetId);
+        if (asset == null) {
+          throw CutkelException(
+            CutkelErrorCode.mediaMissing,
+            'Clip references a missing media asset (${clip.assetId}).',
+          );
         }
-        inputArgs.addAll(<String>['-i', asset.path]);
 
-        final inSec = TimecodeFormatter.formatFfmpegSeconds(localInMs);
-        final outSec = TimecodeFormatter.formatFfmpegSeconds(localOutMs);
-        final speedExpr = _formatNumber(speed);
+        final inputIdx = nextInputIdx++;
+        final clipTimelineSec =
+            TimecodeFormatter.formatFfmpegSeconds(slot.timelineDurationMs);
+        final speed = clip.clampedSpeed;
 
-        filters.add(
-          '[$inputIdx:v]'
-          'trim=start=$inSec:end=$outSec,'
-          'setpts=(PTS-STARTPTS)/$speedExpr,'
-          'scale=$width:$height:force_original_aspect_ratio=decrease,'
-          'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=black,'
-          'setsar=1,fps=$fps$colorChain,format=yuv420p,settb=AVTB'
-          '[v$i]',
-        );
+        final transformFrag = clip.transform.toFfmpegFilter();
+        final colorFrag = clip.colorAdjustments.toFfmpegFilter();
+        final preChain = <String>[
+          if (transformFrag.isNotEmpty) transformFrag,
+          if (colorFrag.isNotEmpty) colorFrag,
+        ].join(',');
+        final prePrefix = preChain.isEmpty ? '' : '$preChain,';
 
-        final effectiveVol = project.videoTrackMuted ? 0.0 : clip.effectiveVolume;
-        if (!asset.hasAudio || effectiveVol <= 0.0001) {
+        if (asset.type == MediaAssetType.image) {
+          if (!isAudioOnly) {
+            inputArgs.addAll(<String>[
+              '-loop',
+              '1',
+              '-t',
+              clipTimelineSec,
+              '-i',
+              asset.path,
+            ]);
+
+            filters.add(
+              '[$inputIdx:v]'
+              '${prePrefix}fps=$fps,setsar=1,'
+              'trim=duration=$clipTimelineSec,setpts=PTS-STARTPTS'
+              '[vraw$i]',
+            );
+          } else {
+            // Audio-only export skips image video decoding.
+            nextInputIdx--;
+          }
+
           filters.add(
             'anullsrc=r=48000:cl=stereo,'
             'atrim=duration=$clipTimelineSec,'
@@ -187,9 +191,207 @@ abstract final class FfmpegFiltergraphBuilder {
             '[a$i]',
           );
         } else {
-          final atempo = buildAtempoChain(speed);
+          final useReversedCache = clip.hasValidReversedCache &&
+              File(clip.reversedCachePath!).existsSync();
+          final sourcePath =
+              useReversedCache ? clip.reversedCachePath! : asset.path;
+          final effectiveInMs = useReversedCache ? 0 : clip.sourceInMs;
+          final effectiveOutMs =
+              useReversedCache ? clip.sourceDurationMs : clip.sourceOutMs;
+
+          const seekMarginMs = 2000;
+          final fastSeekMs = effectiveInMs > seekMarginMs
+              ? effectiveInMs - seekMarginMs
+              : 0;
+          final localInMs = effectiveInMs - fastSeekMs;
+          final localOutMs = effectiveOutMs - fastSeekMs;
+
+          if (fastSeekMs > 0) {
+            inputArgs.addAll(<String>[
+              '-ss',
+              TimecodeFormatter.formatFfmpegSeconds(fastSeekMs),
+            ]);
+          }
+          inputArgs.addAll(<String>['-i', sourcePath]);
+
+          final inSec = TimecodeFormatter.formatFfmpegSeconds(localInMs);
+          final outSec = TimecodeFormatter.formatFfmpegSeconds(localOutMs);
+          final speedExpr = _formatNumber(speed);
+          final inlineReverseV =
+              clip.isReversed && !useReversedCache ? 'reverse,' : '';
+          final inlineReverseA =
+              clip.isReversed && !useReversedCache ? 'areverse,' : '';
+
+          if (!isAudioOnly) {
+            filters.add(
+              '[$inputIdx:v]'
+              'trim=start=$inSec:end=$outSec,'
+              'setpts=PTS-STARTPTS,'
+              '$inlineReverseV'
+              'setpts=PTS/$speedExpr,'
+              '${prePrefix}fps=$fps,setsar=1'
+              '[vraw$i]',
+            );
+          }
+
+          final effectiveVol =
+              project.videoTrackMuted ? 0.0 : clip.effectiveVolume;
+          if (!asset.hasAudio || effectiveVol <= 0.0001) {
+            filters.add(
+              'anullsrc=r=48000:cl=stereo,'
+              'atrim=duration=$clipTimelineSec,'
+              'asetpts=PTS-STARTPTS,'
+              'aformat=sample_fmts=fltp:channel_layouts=stereo'
+              '[a$i]',
+            );
+          } else {
+            final atempo = buildAtempoChain(speed);
+            final volStr = _formatNumber(effectiveVol);
+            final limiter = effectiveVol > 1.0 ? ',alimiter=limit=0.95' : '';
+            final fadeChain = _buildAudioFadeFilter(
+              durationMs: slot.timelineDurationMs,
+              fadeInMs: clip.fadeInMs,
+              fadeOutMs: clip.fadeOutMs,
+            );
+            filters.add(
+              '[$inputIdx:a]'
+              'atrim=start=$inSec:end=$outSec,'
+              'asetpts=PTS-STARTPTS,'
+              '$inlineReverseA'
+              '$atempo,'
+              'volume=$volStr$limiter,'
+              'aresample=48000,'
+              'aformat=sample_fmts=fltp:channel_layouts=stereo,'
+              'apad=whole_dur=$clipTimelineSec,'
+              'atrim=duration=$clipTimelineSec$fadeChain'
+              '[a$i]',
+            );
+          }
+        }
+
+        // Fit clip onto canvas with chosen background fill (black / white / blur)
+        // and apply animated keyframes if present.
+        if (!isAudioOnly) {
+          _emitCanvasAndKeyframes(
+            filters: filters,
+            inputLabel: 'vraw$i',
+            outputLabel: 'v$i',
+            index: i,
+            width: width,
+            height: height,
+            fps: fps,
+            durationSec: clipTimelineSec,
+            bgMode: project.canvasBackground,
+            keyframes: clip.keyframes,
+          );
+        }
+      }
+
+      // 2. Join adjacent video track clips (concat or xfade/acrossfade).
+      final hasAnyTransition = slots.any((s) => s.outgoingTransitionMs > 0);
+      if (slots.length == 1) {
+        if (!isAudioOnly) filters.add('[v0]null[vbase]');
+        filters.add('[a0]anull[avideo]');
+      } else if (!hasAnyTransition) {
+        if (isAudioOnly) {
+          final concatLabels = StringBuffer();
+          for (var i = 0; i < slots.length; i++) {
+            concatLabels.write('[a$i]');
+          }
+          filters.add('${concatLabels}concat=n=${slots.length}:v=0:a=1[avideo]');
+        } else {
+          final concatLabels = StringBuffer();
+          for (var i = 0; i < slots.length; i++) {
+            concatLabels.write('[v$i][a$i]');
+          }
+          filters.add(
+            '${concatLabels}concat=n=${slots.length}:v=1:a=1[vbase][avideo]',
+          );
+        }
+      } else {
+        var prevV = 'v0';
+        var prevA = 'a0';
+        var accumDurationMs = slots[0].timelineDurationMs;
+
+        for (var i = 0; i < slots.length - 1; i++) {
+          final isLastPair = i == slots.length - 2;
+          final outV = isLastPair ? 'vbase' : 'vx$i';
+          final outA = isLastPair ? 'avideo' : 'ax$i';
+          final overlapMs = slots[i].outgoingTransitionMs;
+          final xfadeName = slots[i].clip.transitionOut.type.ffmpegName;
+
+          if (overlapMs > 0 && xfadeName != null) {
+            final offsetMs = accumDurationMs - overlapMs;
+            final dSec = TimecodeFormatter.formatFfmpegSeconds(overlapMs);
+            final offSec = TimecodeFormatter.formatFfmpegSeconds(offsetMs);
+            if (!isAudioOnly) {
+              filters.add(
+                '[$prevV][v${i + 1}]'
+                'xfade=transition=$xfadeName:duration=$dSec:offset=$offSec'
+                '[$outV]',
+              );
+            }
+            filters.add(
+              '[$prevA][a${i + 1}]'
+              'acrossfade=d=$dSec:c1=tri:c2=tri'
+              '[$outA]',
+            );
+            accumDurationMs =
+                accumDurationMs + slots[i + 1].timelineDurationMs - overlapMs;
+          } else {
+            if (isAudioOnly) {
+              filters.add('[$prevA][a${i + 1}]concat=n=2:v=0:a=1[$outA]');
+            } else {
+              filters.add(
+                '[$prevV][$prevA][v${i + 1}][a${i + 1}]concat=n=2:v=1:a=1[$outV][$outA]',
+              );
+            }
+            accumDurationMs = accumDurationMs + slots[i + 1].timelineDurationMs;
+          }
+
+          prevV = outV;
+          prevA = outA;
+        }
+      }
+    }
+
+    // 3. Separate Audio track clips mixed onto the base audio stream.
+    if (settings.format != ExportFormat.gif) {
+      final activeAudioLabels = <String>['[avideo]'];
+      if (!project.audioTrackMuted) {
+        var audioIdx = 0;
+        for (final audioClip in project.audioClips) {
+          if (audioClip.timelineStartMs >= totalDurationMs) continue;
+          final effectiveVol = audioClip.effectiveVolume;
+          if (effectiveVol <= 0.0001) continue;
+          final asset = project.assetById(audioClip.assetId);
+          if (asset == null) {
+            throw CutkelException(
+              CutkelErrorCode.mediaMissing,
+              'Audio clip references a missing media asset (${audioClip.assetId}).',
+            );
+          }
+
+          final inputIdx = nextInputIdx++;
+          inputArgs.addAll(<String>['-i', asset.path]);
+
+          final inSec =
+              TimecodeFormatter.formatFfmpegSeconds(audioClip.sourceInMs);
+          final outSec =
+              TimecodeFormatter.formatFfmpegSeconds(audioClip.sourceOutMs);
+          final atempo = buildAtempoChain(audioClip.clampedSpeed);
           final volStr = _formatNumber(effectiveVol);
           final limiter = effectiveVol > 1.0 ? ',alimiter=limit=0.95' : '';
+          final delayMs =
+              audioClip.timelineStartMs < 0 ? 0 : audioClip.timelineStartMs;
+          final fadeChain = _buildAudioFadeFilter(
+            durationMs: audioClip.timelineDurationMs,
+            fadeInMs: audioClip.fadeInMs,
+            fadeOutMs: audioClip.fadeOutMs,
+          );
+          final label = 'am$audioIdx';
+          audioIdx++;
+
           filters.add(
             '[$inputIdx:a]'
             'atrim=start=$inSec:end=$outSec,'
@@ -197,122 +399,68 @@ abstract final class FfmpegFiltergraphBuilder {
             '$atempo,'
             'volume=$volStr$limiter,'
             'aresample=48000,'
-            'aformat=sample_fmts=fltp:channel_layouts=stereo,'
-            'apad=whole_dur=$clipTimelineSec,'
-            'atrim=duration=$clipTimelineSec'
-            '[a$i]',
+            'aformat=sample_fmts=fltp:channel_layouts=stereo'
+            '$fadeChain,'
+            'adelay=$delayMs|$delayMs'
+            '[$label]',
           );
+          activeAudioLabels.add('[$label]');
         }
       }
-    }
 
-    // 2. Join adjacent video track clips (concat or xfade/acrossfade).
-    final hasAnyTransition =
-        slots.any((s) => s.outgoingTransitionMs > 0);
-    if (slots.length == 1) {
-      filters.add('[v0]null[vbase]');
-      filters.add('[a0]anull[avideo]');
-    } else if (!hasAnyTransition) {
-      final concatLabels = StringBuffer();
-      for (var i = 0; i < slots.length; i++) {
-        concatLabels.write('[v$i][a$i]');
-      }
-      filters.add(
-        '${concatLabels}concat=n=${slots.length}:v=1:a=1[vbase][avideo]',
-      );
-    } else {
-      var prevV = 'v0';
-      var prevA = 'a0';
-      var accumDurationMs = slots[0].timelineDurationMs;
-
-      for (var i = 0; i < slots.length - 1; i++) {
-        final isLastPair = i == slots.length - 2;
-        final outV = isLastPair ? 'vbase' : 'vx$i';
-        final outA = isLastPair ? 'avideo' : 'ax$i';
-        final overlapMs = slots[i].outgoingTransitionMs;
-        final xfadeName = slots[i].clip.transitionOut.type.ffmpegName;
-
-        if (overlapMs > 0 && xfadeName != null) {
-          final offsetMs = accumDurationMs - overlapMs;
-          final dSec = TimecodeFormatter.formatFfmpegSeconds(overlapMs);
-          final offSec = TimecodeFormatter.formatFfmpegSeconds(offsetMs);
-          filters.add(
-            '[$prevV][v${i + 1}]'
-            'xfade=transition=$xfadeName:duration=$dSec:offset=$offSec'
-            '[$outV]',
-          );
-          filters.add(
-            '[$prevA][a${i + 1}]'
-            'acrossfade=d=$dSec:c1=tri:c2=tri'
-            '[$outA]',
-          );
-          accumDurationMs = accumDurationMs + slots[i + 1].timelineDurationMs - overlapMs;
-        } else {
-          filters.add(
-            '[$prevV][$prevA][v${i + 1}][a${i + 1}]concat=n=2:v=1:a=1[$outV][$outA]',
-          );
-          accumDurationMs = accumDurationMs + slots[i + 1].timelineDurationMs;
-        }
-
-        prevV = outV;
-        prevA = outA;
-      }
-    }
-
-    // 3. Separate Audio track clips mixed onto the base audio stream.
-    final activeAudioLabels = <String>['[avideo]'];
-    if (!project.audioTrackMuted) {
-      var audioIdx = 0;
-      for (final audioClip in project.audioClips) {
-        if (audioClip.timelineStartMs >= totalDurationMs) continue;
-        final effectiveVol = audioClip.effectiveVolume;
-        if (effectiveVol <= 0.0001) continue;
-        final asset = project.assetById(audioClip.assetId);
-        if (asset == null) {
-          throw CutkelException(
-            CutkelErrorCode.mediaMissing,
-            'Audio clip references a missing media asset (${audioClip.assetId}).',
-          );
-        }
-
-        final inputIdx = nextInputIdx++;
-        inputArgs.addAll(<String>['-i', asset.path]);
-
-        final inSec =
-            TimecodeFormatter.formatFfmpegSeconds(audioClip.sourceInMs);
-        final outSec =
-            TimecodeFormatter.formatFfmpegSeconds(audioClip.sourceOutMs);
-        final atempo = buildAtempoChain(audioClip.clampedSpeed);
-        final volStr = _formatNumber(effectiveVol);
-        final limiter = effectiveVol > 1.0 ? ',alimiter=limit=0.95' : '';
-        final delayMs =
-            audioClip.timelineStartMs < 0 ? 0 : audioClip.timelineStartMs;
-        final label = 'am$audioIdx';
-        audioIdx++;
-
+      if (activeAudioLabels.length == 1) {
+        filters.add('[avideo]anull[aout]');
+      } else {
         filters.add(
-          '[$inputIdx:a]'
-          'atrim=start=$inSec:end=$outSec,'
-          'asetpts=PTS-STARTPTS,'
-          '$atempo,'
-          'volume=$volStr$limiter,'
-          'aresample=48000,'
-          'aformat=sample_fmts=fltp:channel_layouts=stereo,'
-          'adelay=$delayMs|$delayMs'
-          '[$label]',
+          '${activeAudioLabels.join()}'
+          'amix=inputs=${activeAudioLabels.length}:'
+          'duration=first:dropout_transition=0:normalize=0'
+          '[aout]',
         );
-        activeAudioLabels.add('[$label]');
       }
+    } else {
+      filters.add('[avideo]anullsink');
     }
 
-    if (activeAudioLabels.length == 1) {
-      filters.add('[avideo]anull[aout]');
-    } else {
-      filters.add(
-        '${activeAudioLabels.join()}'
-        'amix=inputs=${activeAudioLabels.length}:'
-        'duration=first:dropout_transition=0:normalize=0'
-        '[aout]',
+    final totalSec = TimecodeFormatter.formatFfmpegSeconds(totalDurationMs);
+
+    if (isAudioOnly) {
+      final audioKbps = settings.audioBitrateKbps;
+      final audioOutArgs = switch (settings.format) {
+        ExportFormat.mp3 => <String>[
+            '-t',
+            totalSec,
+            '-c:a',
+            'libmp3lame',
+            '-b:a',
+            '${audioKbps}k',
+            '-ar',
+            '48000',
+            '-ac',
+            '2',
+          ],
+        ExportFormat.wav => <String>[
+            '-t',
+            totalSec,
+            '-c:a',
+            'pcm_s16le',
+            '-ar',
+            '48000',
+            '-ac',
+            '2',
+          ],
+        _ => <String>[],
+      };
+
+      return FfmpegExportPlan(
+        inputArgs: inputArgs,
+        filterComplexScript: filters.join(';\n'),
+        outputArgs: audioOutArgs,
+        totalDurationMs: totalDurationMs,
+        outputWidth: 0,
+        outputHeight: 0,
+        fps: 0,
+        format: settings.format,
       );
     }
 
@@ -321,7 +469,10 @@ abstract final class FfmpegFiltergraphBuilder {
     var pipCount = 0;
     for (final pip in project.overlayClips) {
       if (pip.timelineStartMs >= totalDurationMs) continue;
-      if (pip.timelineDurationMs <= 0 || pip.opacity <= 0.001) continue;
+      if (pip.timelineDurationMs <= 0) continue;
+      final hasKfs = pip.keyframes.isNotEmpty;
+      if (!hasKfs && pip.opacity <= 0.001) continue;
+
       final asset = project.assetById(pip.assetId);
       if (asset == null) {
         throw CutkelException(
@@ -332,24 +483,29 @@ abstract final class FfmpegFiltergraphBuilder {
 
       final inputIdx = nextInputIdx++;
       final startMs = pip.timelineStartMs < 0 ? 0 : pip.timelineStartMs;
+      final startSecNum = startMs / 1000.0;
       final startSec = TimecodeFormatter.formatFfmpegSeconds(startMs);
       final clampedEndMs =
           pip.timelineEndMs > totalDurationMs ? totalDurationMs : pip.timelineEndMs;
       final endSec = TimecodeFormatter.formatFfmpegSeconds(clampedEndMs);
       final durSec =
           TimecodeFormatter.formatFfmpegSeconds(clampedEndMs - startMs);
-      final targetW = ((width * pip.scale) / 2).round() * 2;
-      final safeW = targetW < 16 ? 16 : targetW;
+      final baseW = ((width * pip.scale) / 2).round() * 2;
+      final safeBaseW = baseW < 16 ? 16 : baseW;
+
+      final transformFrag = pip.transform.toFfmpegFilter();
       final colorFrag = pip.colorAdjustments.toFfmpegFilter();
-      final colorChain = colorFrag.isEmpty ? '' : ',$colorFrag';
-      final alphaChain = pip.opacity < 0.999
-          ? ',format=rgba,colorchannelmixer=aa=${_formatNumber(pip.opacity)}'
-          : ',format=rgba';
+      final extras = <String>[
+        if (transformFrag.isNotEmpty) transformFrag,
+        if (colorFrag.isNotEmpty) colorFrag,
+      ].join(',');
+      final extrasChain = extras.isEmpty ? '' : ',$extras';
 
       final pipLabel = 'ov$pipCount';
       final nextLabel = 'vp$pipCount';
       pipCount++;
 
+      final chainParts = StringBuffer();
       if (asset.type == MediaAssetType.image) {
         inputArgs.addAll(<String>[
           '-loop',
@@ -359,12 +515,8 @@ abstract final class FfmpegFiltergraphBuilder {
           '-i',
           asset.path,
         ]);
-        filters.add(
-          '[$inputIdx:v]'
-          'scale=$safeW:-2,fps=$fps$colorChain$alphaChain,'
-          'setpts=PTS-STARTPTS+$startSec/TB'
-          '[$pipLabel]',
-        );
+        chainParts.write('[$inputIdx:v]fps=$fps$extrasChain,scale=$safeBaseW:-2');
+        chainParts.write(',setpts=PTS-STARTPTS+$startSec/TB');
       } else {
         const seekMarginMs = 2000;
         final fastSeekMs =
@@ -381,79 +533,184 @@ abstract final class FfmpegFiltergraphBuilder {
         final inSec = TimecodeFormatter.formatFfmpegSeconds(localInMs);
         final outSec = TimecodeFormatter.formatFfmpegSeconds(localOutMs);
         final speedExpr = _formatNumber(pip.clampedSpeed);
-        filters.add(
-          '[$inputIdx:v]'
-          'trim=start=$inSec:end=$outSec,'
+        chainParts.write(
+          '[$inputIdx:v]trim=start=$inSec:end=$outSec,'
           'setpts=(PTS-STARTPTS)/$speedExpr+$startSec/TB,'
-          'scale=$safeW:-2,fps=$fps$colorChain$alphaChain'
-          '[$pipLabel]',
+          'fps=$fps$extrasChain,scale=$safeBaseW:-2',
         );
       }
 
-      final xPos = _formatNumber(width * pip.positionX);
-      final yPos = _formatNumber(height * pip.positionY);
-      filters.add(
-        '[$currentVideoLabel][$pipLabel]'
-        "overlay=x='$xPos-w/2':y='$yPos-h/2':eof_action=pass:enable='between(t,$startSec,$endSec)'"
-        '[$nextLabel]',
-      );
+      if (hasKfs) {
+        final animFilters = _buildKeyframeOverlayModifiers(
+          keyframes: pip.keyframes,
+          clipStartSec: startSecNum,
+          fallbackOpacity: pip.opacity,
+          fallbackScale: 1.0,
+          timeVar: 't',
+        );
+        if (animFilters.isNotEmpty) {
+          chainParts.write(',$animFilters');
+        }
+        filters.add('$chainParts[$pipLabel]');
+
+        final pxExpr = KeyframeEvaluator.buildFfmpegExpr(
+          keyframes: pip.keyframes,
+          pick: (k) => k.positionX,
+          fallbackValue: pip.positionX,
+          clipStartSec: startSecNum,
+          timeVar: 't',
+        );
+        final pyExpr = KeyframeEvaluator.buildFfmpegExpr(
+          keyframes: pip.keyframes,
+          pick: (k) => k.positionY,
+          fallbackValue: pip.positionY,
+          clipStartSec: startSecNum,
+          timeVar: 't',
+        );
+        filters.add(
+          '[$currentVideoLabel][$pipLabel]'
+          "overlay=x='($width*($pxExpr))-w/2':y='($height*($pyExpr))-h/2':"
+          "eval=frame:eof_action=pass:enable='between(t,$startSec,$endSec)'"
+          '[$nextLabel]',
+        );
+      } else {
+        final alphaChain = pip.opacity < 0.999
+            ? ',format=rgba,colorchannelmixer=aa=${_formatNumber(pip.opacity)}'
+            : ',format=rgba';
+        filters.add('$chainParts$alphaChain[$pipLabel]');
+        final xPos = _formatNumber(width * pip.positionX);
+        final yPos = _formatNumber(height * pip.positionY);
+        filters.add(
+          '[$currentVideoLabel][$pipLabel]'
+          "overlay=x='$xPos-w/2':y='$yPos-h/2':eof_action=pass:enable='between(t,$startSec,$endSec)'"
+          '[$nextLabel]',
+        );
+      }
       currentVideoLabel = nextLabel;
     }
 
     // 5. Rasterized transparent PNG text overlays (top-most visual layer).
     var overlayCount = 0;
     for (final overlay in textOverlays) {
-      if (overlay.clip.timelineStartMs >= totalDurationMs) continue;
-      if (overlay.clip.durationMs <= 0) continue;
+      final clip = overlay.clip;
+      if (clip.timelineStartMs >= totalDurationMs) continue;
+      if (clip.durationMs <= 0) continue;
 
       final inputIdx = nextInputIdx++;
-      inputArgs.addAll(<String>['-i', overlay.pngPath]);
-
-      final startSec =
-          TimecodeFormatter.formatFfmpegSeconds(overlay.clip.timelineStartMs);
-      final clampedEndMs = overlay.clip.timelineEndMs > totalDurationMs
-          ? totalDurationMs
-          : overlay.clip.timelineEndMs;
+      final startMs = clip.timelineStartMs < 0 ? 0 : clip.timelineStartMs;
+      final startSecNum = startMs / 1000.0;
+      final startSec = TimecodeFormatter.formatFfmpegSeconds(startMs);
+      final clampedEndMs =
+          clip.timelineEndMs > totalDurationMs ? totalDurationMs : clip.timelineEndMs;
       final endSec = TimecodeFormatter.formatFfmpegSeconds(clampedEndMs);
-
+      final durSec =
+          TimecodeFormatter.formatFfmpegSeconds(clampedEndMs - startMs);
       final nextLabel = 'vt$overlayCount';
       overlayCount++;
 
-      filters.add(
-        '[$currentVideoLabel][$inputIdx:v]'
-        "overlay=0:0:enable='between(t,$startSec,$endSec)'"
-        '[$nextLabel]',
-      );
+      final exportKfs = clip.toExportKeyframes();
+      if (overlay.isTightBox && exportKfs.isNotEmpty) {
+        inputArgs.addAll(<String>[
+          '-loop',
+          '1',
+          '-t',
+          durSec,
+          '-i',
+          overlay.pngPath,
+        ]);
+        final animFilters = _buildKeyframeOverlayModifiers(
+          keyframes: exportKfs,
+          clipStartSec: startSecNum,
+          fallbackOpacity: 1.0,
+          fallbackScale: 1.0,
+          timeVar: 't',
+        );
+        final tLabel = 'tx$overlayCount';
+        final modChain = animFilters.isEmpty ? '' : ',$animFilters';
+        filters.add(
+          '[$inputIdx:v]fps=$fps,setpts=PTS-STARTPTS+$startSec/TB$modChain[$tLabel]',
+        );
+        final pxExpr = KeyframeEvaluator.buildFfmpegExpr(
+          keyframes: exportKfs,
+          pick: (k) => k.positionX,
+          fallbackValue: clip.positionX,
+          clipStartSec: startSecNum,
+          timeVar: 't',
+        );
+        final pyExpr = KeyframeEvaluator.buildFfmpegExpr(
+          keyframes: exportKfs,
+          pick: (k) => k.positionY,
+          fallbackValue: clip.positionY,
+          clipStartSec: startSecNum,
+          timeVar: 't',
+        );
+        filters.add(
+          '[$currentVideoLabel][$tLabel]'
+          "overlay=x='($width*($pxExpr))-w/2':y='($height*($pyExpr))-h/2':"
+          "eval=frame:eof_action=pass:enable='between(t,$startSec,$endSec)'"
+          '[$nextLabel]',
+        );
+      } else {
+        inputArgs.addAll(<String>['-i', overlay.pngPath]);
+        filters.add(
+          '[$currentVideoLabel][$inputIdx:v]'
+          "overlay=0:0:enable='between(t,$startSec,$endSec)'"
+          '[$nextLabel]',
+        );
+      }
       currentVideoLabel = nextLabel;
     }
 
-    filters.add('[$currentVideoLabel]format=yuv420p[vout]');
-
-    final totalSec = TimecodeFormatter.formatFfmpegSeconds(totalDurationMs);
-    final outputArgs = <String>[
-      '-t',
-      totalSec,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '20',
-      '-pix_fmt',
-      'yuv420p',
-      '-r',
-      '$fps',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
-      '-ar',
-      '48000',
-      '-ac',
-      '2',
-      '-movflags',
-      '+faststart',
-    ];
+    List<String> outputArgs;
+    if (settings.format == ExportFormat.gif) {
+      filters.add(
+        '[$currentVideoLabel]fps=${settings.gifFps},'
+        'scale=$width:$height:flags=lanczos,'
+        'split[g0][g1];'
+        '[g0]palettegen=stats_mode=diff[gp];'
+        '[g1][gp]paletteuse=dither=bayer:bayer_scale=5[vout]',
+      );
+      outputArgs = <String>[
+        '-t',
+        totalSec,
+        '-loop',
+        '0',
+      ];
+    } else {
+      filters.add('[$currentVideoLabel]format=yuv420p[vout]');
+      final videoKbps = settings.videoBitrateKbps;
+      final maxrateKbps = (videoKbps * 1.35).round();
+      final bufsizeKbps = videoKbps * 2;
+      final audioKbps = settings.audioBitrateKbps;
+      outputArgs = <String>[
+        '-t',
+        totalSec,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-b:v',
+        '${videoKbps}k',
+        '-maxrate',
+        '${maxrateKbps}k',
+        '-bufsize',
+        '${bufsizeKbps}k',
+        '-pix_fmt',
+        'yuv420p',
+        '-r',
+        '$fps',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '${audioKbps}k',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-movflags',
+        '+faststart',
+      ];
+    }
 
     return FfmpegExportPlan(
       inputArgs: inputArgs,
@@ -463,7 +720,227 @@ abstract final class FfmpegFiltergraphBuilder {
       outputWidth: width,
       outputHeight: height,
       fps: fps,
+      format: settings.format,
     );
+  }
+
+  static void _emitCanvasAndKeyframes({
+    required List<String> filters,
+    required String inputLabel,
+    required String outputLabel,
+    required int index,
+    required int width,
+    required int height,
+    required int fps,
+    required String durationSec,
+    required CanvasBackgroundMode bgMode,
+    required List<TransformKeyframe> keyframes,
+  }) {
+    final hasKeyframes = keyframes.isNotEmpty;
+
+    if (!hasKeyframes) {
+      switch (bgMode) {
+        case CanvasBackgroundMode.solidBlack:
+          filters.add(
+            '[$inputLabel]'
+            'scale=$width:$height:force_original_aspect_ratio=decrease,'
+            'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=black,'
+            'format=yuv420p,settb=AVTB'
+            '[$outputLabel]',
+          );
+        case CanvasBackgroundMode.solidWhite:
+          filters.add(
+            '[$inputLabel]'
+            'scale=$width:$height:force_original_aspect_ratio=decrease,'
+            'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=white,'
+            'format=yuv420p,settb=AVTB'
+            '[$outputLabel]',
+          );
+        case CanvasBackgroundMode.blurredVideo:
+          filters.add(
+            '[$inputLabel]split[vbgsrc$index][vfgsrc$index]',
+          );
+          filters.add(
+            '[vbgsrc$index]'
+            'scale=$width:$height:force_original_aspect_ratio=increase,'
+            'crop=$width:$height,boxblur=20:2'
+            '[vbg$index]',
+          );
+          filters.add(
+            '[vfgsrc$index]'
+            'scale=$width:$height:force_original_aspect_ratio=decrease'
+            '[vfg$index]',
+          );
+          filters.add(
+            '[vbg$index][vfg$index]overlay=(W-w)/2:(H-h)/2,'
+            'format=yuv420p,settb=AVTB'
+            '[$outputLabel]',
+          );
+      }
+      return;
+    }
+
+    // Animated video clip composited over the chosen canvas background.
+    final fgLabel = 'vfg$index';
+    final bgLabel = 'vbg$index';
+    if (bgMode == CanvasBackgroundMode.blurredVideo) {
+      filters.add('[$inputLabel]split[vbgsrc$index][vfgsrc$index]');
+      filters.add(
+        '[vbgsrc$index]'
+        'scale=$width:$height:force_original_aspect_ratio=increase,'
+        'crop=$width:$height,boxblur=20:2,format=yuv420p'
+        '[$bgLabel]',
+      );
+      filters.add(
+        '[vfgsrc$index]'
+        'scale=$width:$height:force_original_aspect_ratio=decrease'
+        '[$fgLabel]',
+      );
+    } else {
+      final colorName =
+          bgMode == CanvasBackgroundMode.solidWhite ? 'white' : 'black';
+      filters.add(
+        'color=c=$colorName:s=${width}x$height:r=$fps:d=$durationSec,'
+        'format=yuv420p[$bgLabel]',
+      );
+      filters.add(
+        '[$inputLabel]'
+        'scale=$width:$height:force_original_aspect_ratio=decrease'
+        '[$fgLabel]',
+      );
+    }
+
+    final animChain = _buildKeyframeOverlayModifiers(
+      keyframes: keyframes,
+      clipStartSec: 0.0,
+      fallbackOpacity: 1.0,
+      fallbackScale: 1.0,
+      timeVar: 't',
+    );
+        final animLabel = 'vka$index';
+        final modChain = animChain.isEmpty ? 'null' : animChain;
+        filters.add('[$fgLabel]$modChain[$animLabel]');
+
+    final pxExpr = KeyframeEvaluator.buildFfmpegExpr(
+      keyframes: keyframes,
+      pick: (k) => k.positionX,
+      fallbackValue: 0.5,
+      timeVar: 't',
+    );
+    final pyExpr = KeyframeEvaluator.buildFfmpegExpr(
+      keyframes: keyframes,
+      pick: (k) => k.positionY,
+      fallbackValue: 0.5,
+      timeVar: 't',
+    );
+
+    filters.add(
+      '[$bgLabel][$animLabel]'
+      "overlay=x='($width*($pxExpr))-w/2':y='($height*($pyExpr))-h/2':"
+      'eval=frame,format=yuv420p,settb=AVTB'
+      '[$outputLabel]',
+    );
+  }
+
+  /// Generates dynamic `scale`, `rotate`, and alpha `geq` filter stages for a
+  /// keyframed clip stream. Only emits expensive filters when properties vary.
+  static String _buildKeyframeOverlayModifiers({
+    required List<TransformKeyframe> keyframes,
+    required double clipStartSec,
+    required double fallbackOpacity,
+    required double fallbackScale,
+    required String timeVar,
+  }) {
+    final stages = <String>[];
+    final hasScale =
+        KeyframeEvaluator.hasVariation(keyframes, (k) => k.scale, fallbackScale);
+    final hasRot =
+        KeyframeEvaluator.hasVariation(keyframes, (k) => k.rotationDeg, 0.0);
+    final hasOpacity = KeyframeEvaluator.hasVariation(
+      keyframes,
+      (k) => k.opacity,
+      fallbackOpacity,
+    );
+
+    // IMPORTANT: `rotate` and `geq` require fixed frame dimensions, so they
+    // MUST execute BEFORE `scale=eval=frame` (which changes w/h per frame).
+    if (hasRot || hasOpacity) {
+      stages.add('format=yuva420p');
+    }
+
+    if (hasRot) {
+      final rotExpr = KeyframeEvaluator.buildFfmpegExpr(
+        keyframes: keyframes,
+        pick: (k) => k.rotationDeg,
+        fallbackValue: 0.0,
+        clipStartSec: clipStartSec,
+        timeVar: timeVar,
+      );
+      stages.add(
+        "rotate='($rotExpr)*PI/180':ow=iw:oh=ih:fillcolor=none",
+      );
+    }
+
+    if (hasOpacity) {
+      final opExpr = KeyframeEvaluator.buildFfmpegExpr(
+        keyframes: keyframes,
+        pick: (k) => k.opacity,
+        fallbackValue: fallbackOpacity,
+        clipStartSec: clipStartSec,
+        timeVar: 'T',
+      );
+      stages.add(
+        "geq=lum='p(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*($opExpr)'",
+      );
+    }
+
+    if (hasScale) {
+      final scaleExpr = KeyframeEvaluator.buildFfmpegExpr(
+        keyframes: keyframes,
+        pick: (k) => k.scale,
+        fallbackValue: fallbackScale,
+        clipStartSec: clipStartSec,
+        timeVar: timeVar,
+      );
+      stages.add(
+        "scale=w='max(16,trunc(iw*($scaleExpr)/2)*2)':"
+        "h='max(16,trunc(ih*($scaleExpr)/2)*2)':eval=frame",
+      );
+    }
+
+    if (!hasRot && !hasOpacity) {
+      stages.add('format=rgba');
+    }
+
+    return stages.join(',');
+  }
+
+  static String _buildAudioFadeFilter({
+    required int durationMs,
+    required int fadeInMs,
+    required int fadeOutMs,
+  }) {
+    if (durationMs <= 0) return '';
+    final parts = <String>[];
+    final maxFade = durationMs ~/ 2;
+    if (fadeInMs > 0) {
+      final safeIn = fadeInMs > maxFade ? maxFade : fadeInMs;
+      if (safeIn >= 20) {
+        parts.add(
+          'afade=t=in:st=0:d=${TimecodeFormatter.formatFfmpegSeconds(safeIn)}',
+        );
+      }
+    }
+    if (fadeOutMs > 0) {
+      final safeOut = fadeOutMs > maxFade ? maxFade : fadeOutMs;
+      if (safeOut >= 20) {
+        final startMs = (durationMs - safeOut).clamp(0, durationMs);
+        parts.add(
+          'afade=t=out:st=${TimecodeFormatter.formatFfmpegSeconds(startMs)}:d=${TimecodeFormatter.formatFfmpegSeconds(safeOut)}',
+        );
+      }
+    }
+    return parts.isEmpty ? '' : ',${parts.join(',')}';
   }
 
   static String _formatNumber(double value) {

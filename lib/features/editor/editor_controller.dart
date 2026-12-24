@@ -10,16 +10,22 @@ import '../../core/errors/cutkel_exception.dart';
 import '../../core/logging/local_logger.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
 import '../../domain/models/audio_clip.dart';
+import '../../domain/models/canvas_background.dart';
+import '../../domain/models/clip_transform.dart';
 import '../../domain/models/clip_transition.dart';
 import '../../domain/models/color_adjustments.dart';
 import '../../domain/models/media_asset.dart';
 import '../../domain/models/overlay_clip.dart';
 import '../../domain/models/project.dart';
+import '../../domain/models/subtitle_entry.dart';
 import '../../domain/models/text_clip.dart';
+import '../../domain/models/transform_keyframe.dart';
 import '../../domain/models/video_clip.dart';
+import '../../domain/subtitles/srt_codec.dart';
 import '../../domain/timeline/timeline_ops.dart';
 import '../../domain/timeline/undo_stack.dart';
 import '../../services/ffmpeg/ffmpeg_executor.dart';
+import '../../services/fonts/font_manager_service.dart';
 import '../../services/media_import/media_picker_service.dart';
 import '../../services/storage/cache_manager.dart';
 import '../../services/storage/project_repository.dart';
@@ -33,10 +39,13 @@ class EditorState {
     this.pixelsPerSecond = EditorConstants.defaultPixelsPerSecond,
     this.snapEnabled = true,
     this.isImporting = false,
+    this.isSaving = false,
+    this.lastSavedAt,
     this.canUndo = false,
     this.canRedo = false,
     this.thumbnailsByAssetId = const <String, List<String>>{},
     this.waveformsByAssetId = const <String, List<double>>{},
+    this.reversingClipIds = const <String>{},
     this.statusMessage,
     this.errorMessage,
   });
@@ -47,10 +56,13 @@ class EditorState {
   final double pixelsPerSecond;
   final bool snapEnabled;
   final bool isImporting;
+  final bool isSaving;
+  final DateTime? lastSavedAt;
   final bool canUndo;
   final bool canRedo;
   final Map<String, List<String>> thumbnailsByAssetId;
   final Map<String, List<double>> waveformsByAssetId;
+  final Set<String> reversingClipIds;
   final String? statusMessage;
   final String? errorMessage;
 
@@ -61,10 +73,13 @@ class EditorState {
     double? pixelsPerSecond,
     bool? snapEnabled,
     bool? isImporting,
+    bool? isSaving,
+    DateTime? lastSavedAt,
     bool? canUndo,
     bool? canRedo,
     Map<String, List<String>>? thumbnailsByAssetId,
     Map<String, List<double>>? waveformsByAssetId,
+    Set<String>? reversingClipIds,
     String? statusMessage,
     bool clearStatus = false,
     String? errorMessage,
@@ -77,10 +92,13 @@ class EditorState {
       pixelsPerSecond: pixelsPerSecond ?? this.pixelsPerSecond,
       snapEnabled: snapEnabled ?? this.snapEnabled,
       isImporting: isImporting ?? this.isImporting,
+      isSaving: isSaving ?? this.isSaving,
+      lastSavedAt: lastSavedAt ?? this.lastSavedAt,
       canUndo: canUndo ?? this.canUndo,
       canRedo: canRedo ?? this.canRedo,
       thumbnailsByAssetId: thumbnailsByAssetId ?? this.thumbnailsByAssetId,
       waveformsByAssetId: waveformsByAssetId ?? this.waveformsByAssetId,
+      reversingClipIds: reversingClipIds ?? this.reversingClipIds,
       statusMessage: clearStatus ? null : (statusMessage ?? this.statusMessage),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -88,8 +106,8 @@ class EditorState {
 }
 
 /// Manages the active Cutkel editor session: immutable project edits, undo/redo,
-/// debounced atomic JSON persistence, media probing, and background thumbnail /
-/// waveform caching.
+/// periodic 30-second + debounced atomic JSON auto-save, media probing,
+/// keyframe editing, and background thumbnail/waveform caching.
 class EditorSessionController extends ChangeNotifier {
   EditorSessionController({
     required this.projectId,
@@ -97,6 +115,7 @@ class EditorSessionController extends ChangeNotifier {
     required this._ffmpeg,
     required this._picker,
     required CacheManager cacheManager,
+    required this._fontManager,
     required this._logger,
   })  : _repo = repository,
         _cache = cacheManager;
@@ -106,7 +125,10 @@ class EditorSessionController extends ChangeNotifier {
   final FfmpegExecutor _ffmpeg;
   final MediaPickerService _picker;
   final CacheManager _cache;
+  final FontManagerService _fontManager;
   final LocalLogger _logger;
+
+  List<InstalledFont> get availableFonts => _fontManager.availableFonts;
   final Uuid _uuid = const Uuid();
   final UndoStack _undoStack = UndoStack();
 
@@ -120,6 +142,8 @@ class EditorSessionController extends ChangeNotifier {
   String? get loadError => _loadError;
 
   Timer? _saveDebounce;
+  Timer? _periodicAutoSave;
+  bool _isDirty = false;
   bool _gestureUndoPushed = false;
   bool _disposed = false;
 
@@ -129,11 +153,11 @@ class EditorSessionController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      await _fontManager.initialize();
       final project = await _repo.loadProject(projectId);
       final dir = await _repo.projectDirectoryPath(projectId);
       final settings = await _repo.loadSettings();
 
-      // Load any cached thumbnails/waveforms from disk.
       final thumbs = <String, List<String>>{};
       final waves = <String, List<double>>{};
       for (final asset in project.assets) {
@@ -153,13 +177,14 @@ class EditorSessionController extends ChangeNotifier {
         project: project,
         projectDir: dir,
         snapEnabled: settings.snapEnabled,
+        lastSavedAt: DateTime.now(),
         thumbnailsByAssetId: thumbs,
         waveformsByAssetId: waves,
       );
       _loading = false;
+      _startPeriodicAutoSave();
       notifyListeners();
 
-      // Regenerate missing caches in background for existing assets.
       for (final asset in project.assets) {
         if (asset.isMissing) continue;
         final needsThumbs = asset.type == MediaAssetType.video &&
@@ -177,6 +202,18 @@ class EditorSessionController extends ChangeNotifier {
     }
   }
 
+  void _startPeriodicAutoSave() {
+    _periodicAutoSave?.cancel();
+    _periodicAutoSave = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) {
+        if (_isDirty && !_disposed) {
+          unawaited(saveNow());
+        }
+      },
+    );
+  }
+
   void _commitProject(
     CutkelProject next, {
     bool recordUndo = true,
@@ -190,6 +227,7 @@ class EditorSessionController extends ChangeNotifier {
       _undoStack.push(s.project);
     }
 
+    _isDirty = true;
     _state = s.copyWith(
       project: next,
       selection: selection,
@@ -231,11 +269,25 @@ class EditorSessionController extends ChangeNotifier {
   Future<void> saveNow() async {
     _saveDebounce?.cancel();
     final s = _state;
-    if (s == null) return;
+    if (s == null || _disposed) return;
+    _state = s.copyWith(isSaving: true);
+    notifyListeners();
     try {
       await _repo.saveProject(s.project);
+      _isDirty = false;
+      if (!_disposed && _state != null) {
+        _state = _state!.copyWith(
+          isSaving: false,
+          lastSavedAt: DateTime.now(),
+        );
+        notifyListeners();
+      }
     } catch (e) {
       _logger.error('Editor', 'Autosave failed: $e');
+      if (!_disposed && _state != null) {
+        _state = _state!.copyWith(isSaving: false);
+        notifyListeners();
+      }
     }
   }
 
@@ -270,6 +322,12 @@ class EditorSessionController extends ChangeNotifier {
     _commitProject(s.project.copyWith(aspectRatio: preset));
   }
 
+  void setCanvasBackground(CanvasBackgroundMode mode) {
+    final s = _state;
+    if (s == null || s.project.canvasBackground == mode) return;
+    _commitProject(s.project.copyWith(canvasBackground: mode));
+  }
+
   void toggleVideoTrackMute() {
     final s = _state;
     if (s == null) return;
@@ -289,8 +347,14 @@ class EditorSessionController extends ChangeNotifier {
   void toggleSnap() {
     final s = _state;
     if (s == null) return;
-    _state = s.copyWith(snapEnabled: !s.snapEnabled);
+    final nextSnap = !s.snapEnabled;
+    _state = s.copyWith(snapEnabled: nextSnap);
     notifyListeners();
+    unawaited(
+      _repo.loadSettings().then(
+            (cur) => _repo.saveSettings(cur.copyWith(snapEnabled: nextSnap)),
+          ),
+    );
   }
 
   void setZoom(double pixelsPerSecond) {
@@ -393,7 +457,6 @@ class EditorSessionController extends ChangeNotifier {
 
       _commitProject(updatedProject, selection: newSelection);
 
-      // Kick off thumbnail & waveform caching in the background.
       final hadVisualClip = current.project.videoClips.isNotEmpty;
       var coverRequested = hadVisualClip;
       for (final asset in addedAssets) {
@@ -420,7 +483,8 @@ class EditorSessionController extends ChangeNotifier {
 
     try {
       if (asset.type == MediaAssetType.image) {
-        final thumbs = Map<String, List<String>>.from(_state!.thumbnailsByAssetId);
+        final thumbs =
+            Map<String, List<String>>.from(_state!.thumbnailsByAssetId);
         thumbs[asset.id] = <String>[asset.path];
         _state = _state?.copyWith(thumbnailsByAssetId: thumbs);
         notifyListeners();
@@ -477,7 +541,10 @@ class EditorSessionController extends ChangeNotifier {
         }
       }
     } catch (e) {
-      _logger.warn('Cache', 'Cache generation warning for ${asset.displayName}: $e');
+      _logger.warn(
+        'Cache',
+        'Cache generation warning for ${asset.displayName}: $e',
+      );
     }
   }
 
@@ -660,6 +727,23 @@ class EditorSessionController extends ChangeNotifier {
     _commitProject(updated, recordUndo: recordUndo);
   }
 
+  void trimOverlayClip(
+    String clipId, {
+    int? deltaStartTimelineMs,
+    int? deltaEndTimelineMs,
+    bool recordUndo = false,
+  }) {
+    final s = _state;
+    if (s == null) return;
+    final updated = TimelineOps.trimOverlayClip(
+      project: s.project,
+      clipId: clipId,
+      deltaStartTimelineMs: deltaStartTimelineMs,
+      deltaEndTimelineMs: deltaEndTimelineMs,
+    );
+    _commitProject(updated, recordUndo: recordUndo);
+  }
+
   void trimAudioClip(
     String clipId, {
     int? deltaStartTimelineMs,
@@ -694,21 +778,47 @@ class EditorSessionController extends ChangeNotifier {
     _commitProject(updated, recordUndo: recordUndo);
   }
 
-  void trimOverlayClip(
+  void updateVideoClip(
     String clipId, {
-    int? deltaStartTimelineMs,
-    int? deltaEndTimelineMs,
-    bool recordUndo = false,
+    double? speed,
+    double? volume,
+    bool? isMuted,
+    int? fadeInMs,
+    int? fadeOutMs,
+    int? imageDurationMs,
+    ColorAdjustments? colorAdjustments,
+    ClipTransform? transform,
+    List<TransformKeyframe>? keyframes,
+    ClipTransition? transitionOut,
+    bool recordUndo = true,
   }) {
     final s = _state;
     if (s == null) return;
-    final updated = TimelineOps.trimOverlayClip(
-      project: s.project,
-      clipId: clipId,
-      deltaStartTimelineMs: deltaStartTimelineMs,
-      deltaEndTimelineMs: deltaEndTimelineMs,
+    final updated = s.project.videoClips.map((c) {
+      if (c.id != clipId) return c;
+      return c.copyWith(
+        speed: speed,
+        volume: volume,
+        isMuted: isMuted,
+        fadeInMs: fadeInMs,
+        fadeOutMs: fadeOutMs,
+        colorAdjustments: colorAdjustments,
+        transform: transform,
+        keyframes: keyframes,
+        transitionOut: transitionOut,
+        sourceOutMs: imageDurationMs != null
+            ? c.sourceInMs +
+                imageDurationMs.clamp(
+                  EditorConstants.minClipDurationMs,
+                  EditorConstants.maxImageDurationMs,
+                )
+            : c.sourceOutMs,
+      );
+    }).toList();
+    _commitProject(
+      s.project.copyWith(videoClips: updated),
+      recordUndo: recordUndo,
     );
-    _commitProject(updated, recordUndo: recordUndo);
   }
 
   void updateOverlayClip(
@@ -720,6 +830,8 @@ class EditorSessionController extends ChangeNotifier {
     double? scale,
     double? opacity,
     ColorAdjustments? colorAdjustments,
+    ClipTransform? transform,
+    List<TransformKeyframe>? keyframes,
     int? imageDurationMs,
     bool recordUndo = true,
   }) {
@@ -737,6 +849,8 @@ class EditorSessionController extends ChangeNotifier {
         scale: scale,
         opacity: opacity,
         colorAdjustments: colorAdjustments,
+        transform: transform,
+        keyframes: keyframes,
         sourceOutMs: imageDurationMs != null
             ? c.sourceInMs +
                 imageDurationMs.clamp(
@@ -752,44 +866,14 @@ class EditorSessionController extends ChangeNotifier {
     );
   }
 
-  void updateVideoClip(
-    String clipId, {
-    double? speed,
-    double? volume,
-    bool? isMuted,
-    int? imageDurationMs,
-    ColorAdjustments? colorAdjustments,
-    ClipTransition? transitionOut,
-    bool recordUndo = true,
-  }) {
-    final s = _state;
-    if (s == null) return;
-    final updated = s.project.videoClips.map((c) {
-      if (c.id != clipId) return c;
-      return c.copyWith(
-        speed: speed,
-        volume: volume,
-        isMuted: isMuted,
-        colorAdjustments: colorAdjustments,
-        transitionOut: transitionOut,
-        sourceOutMs: imageDurationMs != null
-            ? c.sourceInMs +
-                imageDurationMs.clamp(
-                  EditorConstants.minClipDurationMs,
-                  EditorConstants.maxImageDurationMs,
-                )
-            : c.sourceOutMs,
-      );
-    }).toList();
-    _commitProject(s.project.copyWith(videoClips: updated), recordUndo: recordUndo);
-  }
-
   void updateAudioClip(
     String clipId, {
     int? timelineStartMs,
     double? speed,
     double? volume,
     bool? isMuted,
+    int? fadeInMs,
+    int? fadeOutMs,
     bool recordUndo = true,
   }) {
     final s = _state;
@@ -797,30 +881,49 @@ class EditorSessionController extends ChangeNotifier {
     final updated = s.project.audioClips.map((c) {
       if (c.id != clipId) return c;
       return c.copyWith(
-        timelineStartMs:
-            timelineStartMs != null ? (timelineStartMs < 0 ? 0 : timelineStartMs) : c.timelineStartMs,
+        timelineStartMs: timelineStartMs != null
+            ? (timelineStartMs < 0 ? 0 : timelineStartMs)
+            : c.timelineStartMs,
         speed: speed,
         volume: volume,
         isMuted: isMuted,
+        fadeInMs: fadeInMs,
+        fadeOutMs: fadeOutMs,
       );
     }).toList();
-    _commitProject(s.project.copyWith(audioClips: updated), recordUndo: recordUndo);
+    _commitProject(
+      s.project.copyWith(audioClips: updated),
+      recordUndo: recordUndo,
+    );
   }
 
   void updateTextClip(
     String clipId, {
     String? text,
+    String? fontFamily,
     double? fontSizeRatio,
     int? textColorArgb,
     bool? hasBackgroundBox,
     int? boxColorArgb,
     double? boxOpacity,
+    int? strokeColorArgb,
+    double? strokeWidthRatio,
+    bool? hasShadow,
+    double? shadowOpacity,
+    double? lineSpacing,
+    double? letterSpacing,
+    bool? isRtl,
+    bool clearIsRtl = false,
     double? positionX,
     double? positionY,
     OverlayTextAlign? alignment,
     bool? bold,
     int? timelineStartMs,
     int? durationMs,
+    TextAnimationType? enterAnimation,
+    TextAnimationType? exitAnimation,
+    int? animationDurationMs,
+    List<TransformKeyframe>? keyframes,
     bool recordUndo = true,
   }) {
     final s = _state;
@@ -829,15 +932,28 @@ class EditorSessionController extends ChangeNotifier {
       if (c.id != clipId) return c;
       return c.copyWith(
         text: text,
+        fontFamily: fontFamily,
         fontSizeRatio: fontSizeRatio,
         textColorArgb: textColorArgb,
         hasBackgroundBox: hasBackgroundBox,
         boxColorArgb: boxColorArgb,
         boxOpacity: boxOpacity,
+        strokeColorArgb: strokeColorArgb,
+        strokeWidthRatio: strokeWidthRatio,
+        hasShadow: hasShadow,
+        shadowOpacity: shadowOpacity,
+        lineSpacing: lineSpacing,
+        letterSpacing: letterSpacing,
+        isRtl: isRtl,
+        clearIsRtl: clearIsRtl,
         positionX: positionX,
         positionY: positionY,
         alignment: alignment,
         bold: bold,
+        enterAnimation: enterAnimation,
+        exitAnimation: exitAnimation,
+        animationDurationMs: animationDurationMs,
+        keyframes: keyframes,
         timelineStartMs: timelineStartMs != null
             ? (timelineStartMs < 0 ? 0 : timelineStartMs)
             : c.timelineStartMs,
@@ -848,7 +964,525 @@ class EditorSessionController extends ChangeNotifier {
             : c.durationMs,
       );
     }).toList();
-    _commitProject(s.project.copyWith(textClips: updated), recordUndo: recordUndo);
+    _commitProject(
+      s.project.copyWith(textClips: updated),
+      recordUndo: recordUndo,
+    );
+  }
+
+  /// Extracts a video clip's audio onto the Audio track and mutes the original.
+  void detachAudioFromVideo(String videoClipId) {
+    final s = _state;
+    if (s == null) return;
+    final res = TimelineOps.detachAudioFromVideoClip(
+      project: s.project,
+      videoClipId: videoClipId,
+      newAudioClipId: _uuid.v4(),
+    );
+    if (res == null) {
+      _state = s.copyWith(statusMessage: 'Selected clip has no audio stream.');
+      notifyListeners();
+      return;
+    }
+    _commitProject(res.project, selection: res.newSelection);
+    _state = _state?.copyWith(statusMessage: 'Audio detached to Audio track.');
+    notifyListeners();
+  }
+
+  /// Captures the exact preview frame at [playheadMs] as a local PNG and
+  /// inserts a configurable still-image clip (default 3s) right at the playhead.
+  Future<void> freezeFrameAtPlayhead(
+    int playheadMs, {
+    int durationMs = 3000,
+  }) async {
+    final s = _state;
+    if (s == null) return;
+    final frame = TimelineOps.resolveAt(s.project, playheadMs);
+    final slot = frame.videoSlot;
+    if (slot == null) {
+      _state = s.copyWith(
+        statusMessage: 'Move playhead onto a video or image clip to freeze.',
+      );
+      notifyListeners();
+      return;
+    }
+    final asset = s.project.assetById(slot.clip.assetId);
+    if (asset == null || asset.isMissing) {
+      _state = s.copyWith(errorMessage: 'Source media is missing on disk.');
+      notifyListeners();
+      return;
+    }
+
+    try {
+      MediaAsset freezeAsset;
+      if (asset.type == MediaAssetType.image) {
+        freezeAsset = asset;
+      } else {
+        final useRev = slot.clip.hasValidReversedCache &&
+            File(slot.clip.reversedCachePath!).existsSync();
+        final srcPath = useRev ? slot.clip.reversedCachePath! : asset.path;
+        final rawSeek = frame.videoSourceTimeMs ?? slot.clip.sourceInMs;
+        final seekMs = useRev
+            ? (rawSeek - slot.clip.sourceInMs)
+                .clamp(0, slot.clip.sourceDurationMs)
+            : rawSeek;
+        final mediaDir = Directory(p.join(s.projectDir, 'media'));
+        await mediaDir.create(recursive: true);
+        final outPath = p.join(
+          mediaDir.path,
+          'freeze_${DateTime.now().millisecondsSinceEpoch}.png',
+        );
+        await _ffmpeg.extractFullFramePng(
+          sourcePath: srcPath,
+          outputPath: outPath,
+          isImage: false,
+          seekMs: seekMs,
+        );
+        freezeAsset = await _ffmpeg.probeAsset(
+          assetId: _uuid.v4(),
+          filePath: outPath,
+        );
+      }
+
+      final current = _state;
+      if (current == null || _disposed) return;
+      final res = TimelineOps.insertFreezeFrame(
+        project: current.project,
+        freezeAsset: freezeAsset,
+        playheadMs: playheadMs,
+        freezeClipId: _uuid.v4(),
+        rightSplitClipId: _uuid.v4(),
+        durationMs: durationMs,
+      );
+
+      final thumbs =
+          Map<String, List<String>>.from(current.thumbnailsByAssetId);
+      thumbs[freezeAsset.id] = <String>[freezeAsset.path];
+      _state = current.copyWith(thumbnailsByAssetId: thumbs);
+      _commitProject(res.project, selection: res.newSelection);
+      _state = _state?.copyWith(
+        statusMessage: 'Inserted ${(durationMs / 1000).toStringAsFixed(1)}s freeze frame.',
+      );
+      notifyListeners();
+    } catch (e) {
+      _state = _state?.copyWith(errorMessage: 'Freeze frame failed: $e');
+      notifyListeners();
+    }
+  }
+
+  /// Exports the active frame at [playheadMs] as a high-res PNG snapshot to a
+  /// user-selected local folder.
+  Future<void> saveSnapshotAtPlayhead(int playheadMs) async {
+    final s = _state;
+    if (s == null) return;
+    final frame = TimelineOps.resolveAt(s.project, playheadMs);
+    final slot = frame.videoSlot;
+    if (slot == null) {
+      _state = s.copyWith(
+        statusMessage: 'Move playhead onto a video or image clip first.',
+      );
+      notifyListeners();
+      return;
+    }
+    final asset = s.project.assetById(slot.clip.assetId);
+    if (asset == null || asset.isMissing) {
+      _state = s.copyWith(errorMessage: 'Source media is missing on disk.');
+      notifyListeners();
+      return;
+    }
+
+    try {
+      final dir = await _picker.pickExportDirectory();
+      if (dir == null) return;
+
+      final safeName = s.project.name
+          .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
+          .trim();
+      final outPath = p.join(
+        dir,
+        '${safeName.isEmpty ? 'cutkel' : safeName}_frame_${playheadMs}ms.png',
+      );
+      final useRev = slot.clip.hasValidReversedCache &&
+          File(slot.clip.reversedCachePath!).existsSync();
+      final srcPath = useRev ? slot.clip.reversedCachePath! : asset.path;
+      final rawSeek = frame.videoSourceTimeMs ?? slot.clip.sourceInMs;
+      final seekMs = useRev
+          ? (rawSeek - slot.clip.sourceInMs)
+              .clamp(0, slot.clip.sourceDurationMs)
+          : rawSeek;
+
+      final vfParts = <String>[
+        if (!slot.clip.transform.isIdentity) slot.clip.transform.toFfmpegFilter(),
+        if (!slot.clip.colorAdjustments.isNeutral)
+          slot.clip.colorAdjustments.toFfmpegFilter(),
+      ].where((x) => x.isNotEmpty).join(',');
+
+      await _ffmpeg.extractFullFramePng(
+        sourcePath: srcPath,
+        outputPath: outPath,
+        isImage: asset.type == MediaAssetType.image,
+        seekMs: seekMs,
+        vfFilter: vfParts.isEmpty ? null : vfParts,
+      );
+      _state = _state?.copyWith(statusMessage: 'Saved snapshot to $outPath');
+      notifyListeners();
+    } catch (e) {
+      _state = _state?.copyWith(errorMessage: 'Snapshot export failed: $e');
+      notifyListeners();
+    }
+  }
+
+  /// Toggles video + audio reversal on a Video clip, generating a cached MP4
+  /// via FFmpeg in the background so playback stays fast and smooth.
+  Future<void> toggleReverseVideoClip(String clipId) async {
+    final s = _state;
+    if (s == null) return;
+    final clip = s.project.videoClipById(clipId);
+    if (clip == null) return;
+    final asset = s.project.assetById(clip.assetId);
+    if (asset == null || asset.type != MediaAssetType.video || asset.isMissing) {
+      _state = s.copyWith(
+        statusMessage: 'Reverse is available for local video clips.',
+      );
+      notifyListeners();
+      return;
+    }
+
+    if (clip.isReversed) {
+      final updated = s.project.videoClips
+          .map((c) => c.id == clipId ? c.copyWith(isReversed: false) : c)
+          .toList();
+      _commitProject(s.project.copyWith(videoClips: updated));
+      return;
+    }
+
+    // Check if an exact reversed cache already exists.
+    final cachePath = _cache.reversedClipPath(
+      s.projectDir,
+      asset.id,
+      clip.sourceInMs,
+      clip.sourceOutMs,
+    );
+    if (File(cachePath).existsSync()) {
+      final updated = s.project.videoClips.map((c) {
+        if (c.id != clipId) return c;
+        return c.copyWith(
+          isReversed: true,
+          reversedCachePath: cachePath,
+          reversedInMs: clip.sourceInMs,
+          reversedOutMs: clip.sourceOutMs,
+        );
+      }).toList();
+      _commitProject(s.project.copyWith(videoClips: updated));
+      return;
+    }
+
+    final busy = Set<String>.from(s.reversingClipIds)..add(clipId);
+    _state = s.copyWith(reversingClipIds: busy, clearError: true);
+    notifyListeners();
+
+    try {
+      final savedPath = await _ffmpeg.renderReversedClip(
+        sourcePath: asset.path,
+        outputPath: cachePath,
+        sourceInMs: clip.sourceInMs,
+        sourceOutMs: clip.sourceOutMs,
+        hasAudio: asset.hasAudio,
+      );
+      final current = _state;
+      if (current == null || _disposed) return;
+      final doneBusy = Set<String>.from(current.reversingClipIds)..remove(clipId);
+      final updated = current.project.videoClips.map((c) {
+        if (c.id != clipId) return c;
+        return c.copyWith(
+          isReversed: true,
+          reversedCachePath: savedPath,
+          reversedInMs: c.sourceInMs,
+          reversedOutMs: c.sourceOutMs,
+        );
+      }).toList();
+      _state = current.copyWith(reversingClipIds: doneBusy);
+      _commitProject(current.project.copyWith(videoClips: updated));
+      _state = _state?.copyWith(statusMessage: 'Clip reversed cleanly.');
+      notifyListeners();
+    } catch (e) {
+      final current = _state;
+      if (current == null || _disposed) return;
+      final doneBusy = Set<String>.from(current.reversingClipIds)..remove(clipId);
+      _state = current.copyWith(
+        reversingClipIds: doneBusy,
+        errorMessage: 'Reverse failed: $e',
+      );
+      notifyListeners();
+    }
+  }
+
+  /// Probes and imports a locally recorded voiceover `.wav` onto the Audio track.
+  Future<void> importRecordedVoiceover(
+    String filePath, {
+    required int timelineStartMs,
+  }) async {
+    final s = _state;
+    if (s == null) return;
+    try {
+      final asset = await _ffmpeg.probeAsset(
+        assetId: _uuid.v4(),
+        filePath: filePath,
+      );
+      final clipId = _uuid.v4();
+      final clip = AudioClip(
+        id: clipId,
+        assetId: asset.id,
+        timelineStartMs: timelineStartMs < 0 ? 0 : timelineStartMs,
+        sourceInMs: 0,
+        sourceOutMs: asset.durationMs,
+      );
+      final current = _state;
+      if (current == null || _disposed) return;
+      _commitProject(
+        current.project.copyWith(
+          assets: <MediaAsset>[...current.project.assets, asset],
+          audioClips: <AudioClip>[...current.project.audioClips, clip],
+        ),
+        selection: SelectedClipRef(track: TrackKind.audio, clipId: clipId),
+      );
+      unawaited(_extractAssetCache(asset, generateCover: false));
+      _state = _state?.copyWith(statusMessage: 'Voiceover added to Audio track.');
+      notifyListeners();
+    } catch (e) {
+      _state = _state?.copyWith(errorMessage: 'Failed to add voiceover: $e');
+      notifyListeners();
+    }
+  }
+
+  /// Imports a local `.ttf` / `.otf` font into Cutkel's shared fonts folder.
+  Future<InstalledFont?> importCustomFont() async {
+    try {
+      final path = await _picker.pickFontFile();
+      if (path == null) return null;
+      final font = await _fontManager.importFont(path);
+      _state = _state?.copyWith(
+        statusMessage: 'Imported font "${font.familyName}".',
+      );
+      notifyListeners();
+      return font;
+    } catch (e) {
+      _state = _state?.copyWith(errorMessage: 'Font import failed: $e');
+      notifyListeners();
+      return null;
+    }
+  }
+
+  void addSubtitleEntry({required int atMs, String text = 'Subtitle'}) {
+    final s = _state;
+    if (s == null) return;
+    final id = _uuid.v4();
+    final start = atMs < 0 ? 0 : atMs;
+    final entry = SubtitleEntry(
+      id: id,
+      startMs: start,
+      endMs: start + 2500,
+      text: text,
+    );
+    final updated = <SubtitleEntry>[...s.project.subtitles, entry]
+      ..sort((a, b) => a.startMs.compareTo(b.startMs));
+    _commitProject(
+      s.project.copyWith(subtitles: updated),
+      selection: SelectedClipRef(track: TrackKind.subtitle, clipId: id),
+    );
+  }
+
+  void updateSubtitleEntry(
+    String subId, {
+    int? startMs,
+    int? endMs,
+    String? text,
+    bool recordUndo = true,
+  }) {
+    final s = _state;
+    if (s == null) return;
+    final updated = s.project.subtitles.map((sub) {
+      if (sub.id != subId) return sub;
+      return sub.copyWith(startMs: startMs, endMs: endMs, text: text);
+    }).toList()
+      ..sort((a, b) => a.startMs.compareTo(b.startMs));
+    _commitProject(
+      s.project.copyWith(subtitles: updated),
+      recordUndo: recordUndo,
+    );
+  }
+
+  void trimSubtitleEntry(
+    String subId, {
+    int? newStartMs,
+    int? newEndMs,
+    bool recordUndo = false,
+  }) {
+    final s = _state;
+    if (s == null) return;
+    final updated = TimelineOps.trimSubtitle(
+      project: s.project,
+      subId: subId,
+      newStartMs: newStartMs,
+      newEndMs: newEndMs,
+    );
+    _commitProject(updated, recordUndo: recordUndo);
+  }
+
+  void updateSubtitleStyle(
+    SubtitleStyle style, {
+    bool recordUndo = true,
+  }) {
+    final s = _state;
+    if (s == null) return;
+    _commitProject(
+      s.project.copyWith(subtitleStyle: style),
+      recordUndo: recordUndo,
+    );
+  }
+
+  Future<void> importSrtFile() async {
+    final s = _state;
+    if (s == null) return;
+    try {
+      final path = await _picker.pickSrtFile();
+      if (path == null) return;
+      final raw = await File(path).readAsString();
+      final parsed = SrtCodec.parse(raw, idGenerator: _uuid.v4);
+      if (parsed.isEmpty) {
+        _state = s.copyWith(errorMessage: 'No valid subtitle entries found in .srt file.');
+        notifyListeners();
+        return;
+      }
+      _commitProject(
+        s.project.copyWith(subtitles: parsed),
+        selection: SelectedClipRef(
+          track: TrackKind.subtitle,
+          clipId: parsed.first.id,
+        ),
+      );
+      _state = _state?.copyWith(
+        statusMessage: 'Imported ${parsed.length} subtitles.',
+      );
+      notifyListeners();
+    } catch (e) {
+      _state = _state?.copyWith(errorMessage: 'Failed to import .srt: $e');
+      notifyListeners();
+    }
+  }
+
+  Future<void> exportSrtFile() async {
+    final s = _state;
+    if (s == null || s.project.subtitles.isEmpty) {
+      _state = s?.copyWith(statusMessage: 'Add subtitles before exporting .srt.');
+      notifyListeners();
+      return;
+    }
+    try {
+      final dir = await _picker.pickExportDirectory();
+      if (dir == null) return;
+      final safeName = s.project.name
+          .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
+          .trim();
+      final outPath =
+          p.join(dir, '${safeName.isEmpty ? 'cutkel_subtitles' : safeName}.srt');
+      await File(outPath).writeAsString(
+        SrtCodec.serialize(s.project.subtitles),
+        flush: true,
+      );
+      _state = _state?.copyWith(statusMessage: 'Exported .srt to $outPath');
+      notifyListeners();
+    } catch (e) {
+      _state = _state?.copyWith(errorMessage: 'Failed to export .srt: $e');
+      notifyListeners();
+    }
+  }
+
+  /// Adds or updates a transform/opacity keyframe on the selected clip at the
+  /// current [playheadMs].
+  void upsertKeyframeAtPlayhead(int playheadMs, {SelectedClipRef? target}) {
+    final s = _state;
+    final sel = target ?? s?.selection;
+    if (s == null || sel == null) return;
+
+    if (sel.track == TrackKind.video) {
+      final slots = TimelineOps.computeVideoSlots(s.project.videoClips);
+      final slotIdx = slots.indexWhere((sl) => sl.clip.id == sel.clipId);
+      if (slotIdx < 0) return;
+      final slot = slots[slotIdx];
+      final localMs =
+          (playheadMs - slot.timelineStartMs).clamp(0, slot.timelineDurationMs);
+      final ev = KeyframeEvaluator.evaluate(slot.clip.keyframes, localMs);
+      final nextKfs = KeyframeEvaluator.upsert(
+        slot.clip.keyframes,
+        TransformKeyframe(
+          id: _uuid.v4(),
+          timeOffsetMs: localMs,
+          scale: ev.scale,
+          positionX: ev.positionX,
+          positionY: ev.positionY,
+          rotationDeg: ev.rotationDeg,
+          opacity: ev.opacity,
+        ),
+      );
+      updateVideoClip(slot.clip.id, keyframes: nextKfs);
+    } else if (sel.track == TrackKind.overlay) {
+      final clip = s.project.overlayClipById(sel.clipId);
+      if (clip == null) return;
+      final localMs =
+          (playheadMs - clip.timelineStartMs).clamp(0, clip.timelineDurationMs);
+      final ev = KeyframeEvaluator.evaluate(
+        clip.keyframes,
+        localMs,
+        fallback: EvaluatedTransform(
+          scale: 1.0,
+          positionX: clip.positionX,
+          positionY: clip.positionY,
+          opacity: clip.opacity,
+        ),
+      );
+      final nextKfs = KeyframeEvaluator.upsert(
+        clip.keyframes,
+        TransformKeyframe(
+          id: _uuid.v4(),
+          timeOffsetMs: localMs,
+          scale: ev.scale,
+          positionX: ev.positionX,
+          positionY: ev.positionY,
+          rotationDeg: ev.rotationDeg,
+          opacity: ev.opacity,
+        ),
+      );
+      updateOverlayClip(clip.id, keyframes: nextKfs);
+    } else if (sel.track == TrackKind.text) {
+      final clip = s.project.textClipById(sel.clipId);
+      if (clip == null) return;
+      final localMs =
+          (playheadMs - clip.timelineStartMs).clamp(0, clip.durationMs);
+      final ev = KeyframeEvaluator.evaluate(
+        clip.keyframes,
+        localMs,
+        fallback: EvaluatedTransform(
+          scale: 1.0,
+          positionX: clip.positionX,
+          positionY: clip.positionY,
+          opacity: 1.0,
+        ),
+      );
+      final nextKfs = KeyframeEvaluator.upsert(
+        clip.keyframes,
+        TransformKeyframe(
+          id: _uuid.v4(),
+          timeOffsetMs: localMs,
+          scale: ev.scale,
+          positionX: ev.positionX,
+          positionY: ev.positionY,
+          rotationDeg: ev.rotationDeg,
+          opacity: ev.opacity,
+        ),
+      );
+      updateTextClip(clip.id, keyframes: nextKfs);
+    }
   }
 
   void toggleMuteSelected() {
@@ -873,6 +1507,7 @@ class EditorSessionController extends ChangeNotifier {
     if (s == null || !_undoStack.canUndo) return;
     final previous = _undoStack.undo(s.project);
     if (previous == null) return;
+    _isDirty = true;
     _state = s.copyWith(
       project: previous,
       canUndo: _undoStack.canUndo,
@@ -888,6 +1523,7 @@ class EditorSessionController extends ChangeNotifier {
     if (s == null || !_undoStack.canRedo) return;
     final next = _undoStack.redo(s.project);
     if (next == null) return;
+    _isDirty = true;
     _state = s.copyWith(
       project: next,
       canUndo: _undoStack.canUndo,
@@ -902,6 +1538,7 @@ class EditorSessionController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _saveDebounce?.cancel();
+    _periodicAutoSave?.cancel();
     super.dispose();
   }
 }

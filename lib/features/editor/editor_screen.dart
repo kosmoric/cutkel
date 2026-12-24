@@ -18,6 +18,8 @@ import 'editor_controller.dart';
 import 'widgets/clip_inspector.dart';
 import 'widgets/media_bin_panel.dart';
 import 'widgets/preview_stage.dart';
+import 'widgets/shortcuts_dialog.dart';
+import 'widgets/voiceover_dialog.dart';
 
 class EditorScreen extends ConsumerStatefulWidget {
   const EditorScreen({
@@ -38,7 +40,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   final FocusNode _shortcutFocus = FocusNode();
 
   int _activeDrawerTab = 0; // 0 = Media, 1 = Text, 2 = Audio
-  double _timelineHeight = 290;
+  double _timelineHeight = 334;
   String? _lastShownError;
   String? _lastShownStatus;
 
@@ -51,6 +53,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       ffmpeg: ref.read(ffmpegExecutorProvider),
       picker: ref.read(mediaPickerProvider),
       cacheManager: ref.read(cacheManagerProvider),
+      fontManager: ref.read(fontManagerProvider),
       logger: ref.read(localLoggerProvider),
     );
     _previewEngine = MediaKitPreviewEngine(
@@ -151,30 +154,39 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       _controller.toggleMuteSelected();
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.keyK && !ctrl) {
+      _controller.upsertKeyframeAtPlayhead(_previewEngine.playheadMs.value);
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.arrowLeft) {
-      final step = shift ? 1000 : 100;
+      // Frame-by-frame scrub (~1 frame at 30fps), or 0.5s with Shift.
+      final step = shift ? 500 : 33;
       unawaited(
         _previewEngine.seekTo(_previewEngine.playheadMs.value - step),
       );
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowRight) {
-      final step = shift ? 1000 : 100;
+      final step = shift ? 500 : 33;
       unawaited(
         _previewEngine.seekTo(_previewEngine.playheadMs.value + step),
       );
       return KeyEventResult.handled;
     }
-    if (ctrl &&
-        (key == LogicalKeyboardKey.equal ||
-            key == LogicalKeyboardKey.numpadAdd)) {
+    // Zoom timeline with plain +/- (or =) as well as Ctrl+±.
+    if (key == LogicalKeyboardKey.equal ||
+        key == LogicalKeyboardKey.add ||
+        key == LogicalKeyboardKey.numpadAdd) {
       _controller.zoomIn();
       return KeyEventResult.handled;
     }
-    if (ctrl &&
-        (key == LogicalKeyboardKey.minus ||
-            key == LogicalKeyboardKey.numpadSubtract)) {
+    if (key == LogicalKeyboardKey.minus ||
+        key == LogicalKeyboardKey.numpadSubtract) {
       _controller.zoomOut();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.slash && shift) {
+      unawaited(showShortcutsDialog(context));
       return KeyEventResult.handled;
     }
 
@@ -224,83 +236,188 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       onKeyEvent: _handleKeyEvent,
       child: Scaffold(
         backgroundColor: AppTheme.background,
-        body: Column(
-          children: <Widget>[
-            _buildTopBar(state),
-            const Divider(height: 1, color: AppTheme.border),
-            // Upper Precision Workbench
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  _buildLeftRail(),
-                  const VerticalDivider(width: 1, color: AppTheme.border),
-                  MediaBinPanel(
-                    controller: _controller,
-                    editorState: state,
-                    activeTab: _activeDrawerTab,
-                    onAddText: _addTextAtPlayhead,
-                    currentPlayheadMs: () => _previewEngine.playheadMs.value,
-                  ),
-                  const VerticalDivider(width: 1, color: AppTheme.border),
-                  Expanded(
-                    child: PreviewStage(
-                      previewEngine: _previewEngine,
-                      controller: _controller,
-                      editorState: state,
-                    ),
-                  ),
-                  const VerticalDivider(width: 1, color: AppTheme.border),
-                  ClipInspectorPanel(
-                    controller: _controller,
-                    editorState: state,
-                  ),
-                ],
-              ),
-            ),
-            // Resizable horizontal splitter
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragUpdate: (d) {
-                setState(() {
-                  _timelineHeight =
-                      (_timelineHeight - d.delta.dy).clamp(240.0, 480.0);
-                });
-              },
-              child: MouseRegion(
-                cursor: SystemMouseCursors.resizeUpDown,
-                child: Container(
-                  height: 5,
-                  color: AppTheme.border,
-                  alignment: Alignment.center,
-                  child: Container(
-                    width: 44,
-                    height: 1.5,
-                    decoration: BoxDecoration(
-                      color: AppTheme.textMuted,
-                      borderRadius: BorderRadius.circular(1),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            // Bottom Multi-Track Timeline
-            SizedBox(
-              height: _timelineHeight,
-              child: TimelinePanel(
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final isCompact = constraints.maxWidth < 940;
+            return Column(
+              children: <Widget>[
+                _buildTopBar(state, compact: isCompact),
+                const Divider(height: 1, color: AppTheme.border),
+                if (isCompact)
+                  Expanded(child: _buildMobileBody(state))
+                else
+                  Expanded(child: _buildDesktopBody(state)),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopBody(EditorState state) {
+    return Column(
+      children: <Widget>[
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _buildLeftRail(),
+              const VerticalDivider(width: 1, color: AppTheme.border),
+              MediaBinPanel(
                 controller: _controller,
                 editorState: state,
-                playheadMs: _previewEngine.playheadMs,
-                onSeek: (ms, {exact = true}) =>
-                    unawaited(_previewEngine.seekTo(ms, exact: exact)),
-                onSplit: () => _controller
-                    .splitAtPlayhead(_previewEngine.playheadMs.value),
+                activeTab: _activeDrawerTab,
                 onAddText: _addTextAtPlayhead,
-                onImportQuick: () => _controller.importMedia(
-                  filter: MediaImportFilter.all,
-                  autoAddToTimeline: true,
-                  playheadMs: _previewEngine.playheadMs.value,
+                onOpenVoiceover: _openVoiceoverRecorder,
+                currentPlayheadMs: () => _previewEngine.playheadMs.value,
+              ),
+              const VerticalDivider(width: 1, color: AppTheme.border),
+              Expanded(
+                child: PreviewStage(
+                  previewEngine: _previewEngine,
+                  controller: _controller,
+                  editorState: state,
                 ),
+              ),
+              const VerticalDivider(width: 1, color: AppTheme.border),
+              ValueListenableBuilder<int>(
+                valueListenable: _previewEngine.playheadMs,
+                builder: (context, ms, _) {
+                  return ClipInspectorPanel(
+                    controller: _controller,
+                    editorState: state,
+                    playheadMs: ms,
+                    onSeek: (target) =>
+                        unawaited(_previewEngine.seekTo(target, exact: true)),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        // Resizable horizontal splitter
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragUpdate: (d) {
+            setState(() {
+              _timelineHeight =
+                  (_timelineHeight - d.delta.dy).clamp(280.0, 520.0);
+            });
+          },
+          child: MouseRegion(
+            cursor: SystemMouseCursors.resizeUpDown,
+            child: Container(
+              height: 5,
+              color: AppTheme.border,
+              alignment: Alignment.center,
+              child: Container(
+                width: 44,
+                height: 1.5,
+                decoration: BoxDecoration(
+                  color: AppTheme.textMuted,
+                  borderRadius: BorderRadius.circular(1),
+                ),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(
+          height: _timelineHeight,
+          child: TimelinePanel(
+            controller: _controller,
+            editorState: state,
+            playheadMs: _previewEngine.playheadMs,
+            onSeek: (ms, {exact = true}) =>
+                unawaited(_previewEngine.seekTo(ms, exact: exact)),
+            onSplit: () =>
+                _controller.splitAtPlayhead(_previewEngine.playheadMs.value),
+            onAddText: _addTextAtPlayhead,
+            onOpenVoiceover: _openVoiceoverRecorder,
+            onImportQuick: () => _controller.importMedia(
+              filter: MediaImportFilter.all,
+              autoAddToTimeline: true,
+              playheadMs: _previewEngine.playheadMs.value,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Touch-friendly stacked layout for narrow windows & Android phones.
+  Widget _buildMobileBody(EditorState state) {
+    return Column(
+      children: <Widget>[
+        Expanded(
+          child: PreviewStage(
+            previewEngine: _previewEngine,
+            controller: _controller,
+            editorState: state,
+          ),
+        ),
+        const Divider(height: 1, color: AppTheme.border),
+        SizedBox(
+          height: 286,
+          child: TimelinePanel(
+            controller: _controller,
+            editorState: state,
+            playheadMs: _previewEngine.playheadMs,
+            onSeek: (ms, {exact = true}) =>
+                unawaited(_previewEngine.seekTo(ms, exact: exact)),
+            onSplit: () =>
+                _controller.splitAtPlayhead(_previewEngine.playheadMs.value),
+            onAddText: _addTextAtPlayhead,
+            onOpenVoiceover: _openVoiceoverRecorder,
+            onImportQuick: () => _controller.importMedia(
+              filter: MediaImportFilter.all,
+              autoAddToTimeline: true,
+              playheadMs: _previewEngine.playheadMs.value,
+            ),
+          ),
+        ),
+        const Divider(height: 1, color: AppTheme.border),
+        Container(
+          height: 56,
+          color: AppTheme.surface,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: <Widget>[
+              _mobileNavButton(Icons.perm_media_outlined, 'Media', () {
+                _openMobileDrawerSheet(0);
+              }),
+              _mobileNavButton(Icons.tune_outlined, 'Edit', () {
+                _openMobileInspectorSheet();
+              }),
+              _mobileNavButton(Icons.text_fields, 'Text', () {
+                _openMobileDrawerSheet(1);
+              }),
+              _mobileNavButton(Icons.graphic_eq, 'Audio', () {
+                _openMobileDrawerSheet(2);
+              }),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _mobileNavButton(IconData icon, String label, VoidCallback onTap) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(icon, size: 19, color: AppTheme.textPrimary),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10,
+                color: AppTheme.textSecondary,
               ),
             ),
           ],
@@ -309,11 +426,80 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
   }
 
-  Widget _buildTopBar(EditorState state) {
+  Future<void> _openMobileDrawerSheet(int tab) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+        side: BorderSide(color: AppTheme.border),
+      ),
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.72,
+        child: ListenableBuilder(
+          listenable: _controller,
+          builder: (ctx, _) {
+            final s = _controller.state;
+            if (s == null) return const SizedBox.shrink();
+            return MediaBinPanel(
+              controller: _controller,
+              editorState: s,
+              activeTab: tab,
+              onAddText: () {
+                _addTextAtPlayhead();
+                Navigator.of(ctx).pop();
+              },
+              onOpenVoiceover: () {
+                Navigator.of(ctx).pop();
+                unawaited(_openVoiceoverRecorder());
+              },
+              currentPlayheadMs: () => _previewEngine.playheadMs.value,
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMobileInspectorSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+        side: BorderSide(color: AppTheme.border),
+      ),
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.78,
+        child: ListenableBuilder(
+          listenable: _controller,
+          builder: (ctx, _) {
+            final s = _controller.state;
+            if (s == null) return const SizedBox.shrink();
+            return ValueListenableBuilder<int>(
+              valueListenable: _previewEngine.playheadMs,
+              builder: (_, ms, _) => ClipInspectorPanel(
+                controller: _controller,
+                editorState: s,
+                playheadMs: ms,
+                fullWidth: true,
+                onSeek: (target) =>
+                    unawaited(_previewEngine.seekTo(target, exact: true)),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar(EditorState state, {required bool compact}) {
     final project = state.project;
     return Container(
       height: 50,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12),
       color: AppTheme.surface,
       child: Row(
         children: <Widget>[
@@ -331,79 +517,96 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               color: AppTheme.textSecondary,
             ),
           ),
-          const SizedBox(width: 6),
-          const CutkelLogo(size: 22, showWordmark: false),
-          const SizedBox(width: 8),
-          InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: () => _promptRename(project.name),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 260),
-                    child: Text(
-                      project.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textPrimary,
+          if (!compact) ...<Widget>[
+            const SizedBox(width: 4),
+            const CutkelLogo(size: 22, showWordmark: false),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => _promptRename(project.name),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        project.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textPrimary,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  const Icon(
-                    Icons.edit_outlined,
-                    size: 13,
-                    color: AppTheme.textMuted,
-                  ),
-                ],
+                    if (!compact) ...<Widget>[
+                      const SizedBox(width: 5),
+                      const Icon(
+                        Icons.edit_outlined,
+                        size: 12.5,
+                        color: AppTheme.textMuted,
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
-          const Spacer(),
-          // Aspect ratio monochrome segmented switcher (16:9, 9:16, 1:1)
-          Container(
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: AppTheme.background,
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: AppTheme.border),
+          if (!compact) ...<Widget>[
+            const SizedBox(width: 8),
+            Text(
+              state.isSaving ? 'Saving...' : 'Saved',
+              style: AppTheme.monoStyle.copyWith(
+                fontSize: 10,
+                color: AppTheme.textMuted,
+              ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: AspectRatioPreset.values.map((preset) {
-                final active = project.aspectRatio == preset;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(5),
-                  onTap: () => _controller.setAspectRatio(preset),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: active ? AppTheme.accent : Colors.transparent,
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Text(
-                      preset.label,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: active ? AppTheme.onAccent : AppTheme.textMuted,
+          ],
+          const Spacer(),
+          // Aspect ratio segmented switcher
+          if (!compact) ...<Widget>[
+            Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: AppTheme.background,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: AspectRatioPreset.values.map((preset) {
+                  final active = project.aspectRatio == preset;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(5),
+                    onTap: () => _controller.setAspectRatio(preset),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: active ? AppTheme.accent : Colors.transparent,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        preset.label,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: active ? AppTheme.onAccent : AppTheme.textMuted,
+                        ),
                       ),
                     ),
-                  ),
-                );
-              }).toList(),
+                  );
+                }).toList(),
+              ),
             ),
-          ),
-          const SizedBox(width: 10),
+            const SizedBox(width: 8),
+          ],
           IconButton(
             tooltip: 'Undo (Ctrl+Z)',
             visualDensity: VisualDensity.compact,
@@ -416,16 +619,26 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             onPressed: state.canRedo ? _controller.redo : null,
             icon: const Icon(Icons.redo, size: 18),
           ),
+          if (!compact)
+            IconButton(
+              tooltip: 'Keyboard shortcuts (?)',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => showShortcutsDialog(context),
+              icon: const Icon(Icons.keyboard_outlined, size: 18),
+            ),
           IconButton(
             tooltip: 'Settings & About',
             visualDensity: VisualDensity.compact,
             onPressed: () => openCutkelSettingsScreen(context),
             icon: const Icon(Icons.settings_outlined, size: 18),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           FilledButton.icon(
             style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 10 : 14,
+                vertical: 8,
+              ),
               minimumSize: const Size(0, 34),
             ),
             onPressed: () async {
@@ -508,6 +721,31 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       atMs: _previewEngine.playheadMs.value,
       text: 'New Text',
     );
+  }
+
+  Future<void> _openVoiceoverRecorder() async {
+    final s = _controller.state;
+    if (s == null) return;
+    await _previewEngine.pause();
+    final startMs = _previewEngine.playheadMs.value;
+    if (!mounted) return;
+    final res = await showVoiceoverRecorderDialog(
+      context: context,
+      projectDir: s.projectDir,
+      startPlayheadMs: startMs,
+      onStartPlayback: () {
+        unawaited(_previewEngine.seekTo(startMs, exact: true).then((_) {
+          if (mounted) unawaited(_previewEngine.play());
+        }));
+      },
+      onStopPlayback: () => unawaited(_previewEngine.pause()),
+    );
+    if (res != null && mounted) {
+      await _controller.importRecordedVoiceover(
+        res.path,
+        timelineStartMs: res.startMs,
+      );
+    }
   }
 
   Future<void> _promptRename(String currentName) async {

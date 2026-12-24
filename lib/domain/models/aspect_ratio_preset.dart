@@ -40,16 +40,28 @@ enum AspectRatioPreset {
     return AspectRatioPreset.landscape16x9;
   }
 
-  /// Returns exact export dimensions for a target height tier (`720` or `1080`).
+  /// Returns exact export dimensions for a target short-side tier
+  /// (`720`, `1080`, `1440` / 2K, or `2160` / 4K).
   ({int width, int height}) exportDimensions(int shortSideOrTier) {
-    final is1080 = shortSideOrTier >= 1080;
+    final tier = shortSideOrTier >= 2160
+        ? 2160
+        : (shortSideOrTier >= 1440
+            ? 1440
+            : (shortSideOrTier >= 1080 ? 1080 : 720));
     return switch (this) {
-      AspectRatioPreset.landscape16x9 =>
-        is1080 ? (width: 1920, height: 1080) : (width: 1280, height: 720),
-      AspectRatioPreset.portrait9x16 =>
-        is1080 ? (width: 1080, height: 1920) : (width: 720, height: 1280),
-      AspectRatioPreset.square1x1 =>
-        is1080 ? (width: 1080, height: 1080) : (width: 720, height: 720),
+      AspectRatioPreset.landscape16x9 => switch (tier) {
+          2160 => (width: 3840, height: 2160),
+          1440 => (width: 2560, height: 1440),
+          1080 => (width: 1920, height: 1080),
+          _ => (width: 1280, height: 720),
+        },
+      AspectRatioPreset.portrait9x16 => switch (tier) {
+          2160 => (width: 2160, height: 3840),
+          1440 => (width: 1440, height: 2560),
+          1080 => (width: 1080, height: 1920),
+          _ => (width: 720, height: 1280),
+        },
+      AspectRatioPreset.square1x1 => (width: tier, height: tier),
     };
   }
 }

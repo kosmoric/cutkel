@@ -5,16 +5,25 @@ import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 
 import '../../domain/ffmpeg/ffmpeg_filtergraph_builder.dart';
+import '../../domain/models/subtitle_entry.dart';
 import '../../domain/models/text_clip.dart';
 
-/// Shared geometry/typography metrics for rendering a [TextClip] identically in
-/// both the live Flutter preview widget and exported transparent PNG overlays.
+/// Shared geometry/typography metrics for rendering [TextClip] and
+/// [SubtitleEntry] overlays identically in both live preview (Flutter HarfBuzz)
+/// and exported transparent PNG overlays.
+///
+/// Supports full bidirectional & RTL shaping (Kurdish Sorani, Arabic, Persian,
+/// mixed RTL/LTR), custom `.ttf`/`.otf` font families, outline/stroke,
+/// line spacing, letter spacing, background box, and drop shadow.
 abstract final class TextOverlayStyleHelper {
   static TextAlign toTextAlign(OverlayTextAlign align) => switch (align) {
         OverlayTextAlign.left => TextAlign.left,
         OverlayTextAlign.center => TextAlign.center,
         OverlayTextAlign.right => TextAlign.right,
       };
+
+  static TextDirection toTextDirection(TextClip clip) =>
+      clip.effectiveIsRtl ? TextDirection.rtl : TextDirection.ltr;
 
   static double fontSizeForHeight(TextClip clip, double canvasHeight) =>
       (clip.fontSizeRatio * canvasHeight).clamp(8.0, canvasHeight * 0.35);
@@ -25,36 +34,90 @@ abstract final class TextOverlayStyleHelper {
       );
 
   static double boxRadiusForFont(double fontSize) => fontSize * 0.18;
+
+  static double strokeWidthForFont(TextClip clip, double fontSize) =>
+      clip.strokeWidthRatio <= 0.001
+          ? 0.0
+          : (clip.strokeWidthRatio * fontSize).clamp(0.5, fontSize * 0.22);
+
+  static List<Shadow>? shadowsFor(TextClip clip, double fontSize) {
+    if (!clip.hasShadow || clip.shadowOpacity <= 0.01) return null;
+    return <Shadow>[
+      Shadow(
+        color: Color(0xFF000000).withValues(alpha: clip.shadowOpacity),
+        blurRadius: fontSize * 0.14,
+        offset: Offset(0, fontSize * 0.055),
+      ),
+    ];
+  }
+
+  static TextStyle buildFillStyle(TextClip clip, double fontSize) => TextStyle(
+        fontFamily: clip.fontFamily,
+        fontSize: fontSize,
+        fontWeight: clip.bold ? FontWeight.w700 : FontWeight.w500,
+        color: Color(clip.textColorArgb),
+        height: clip.lineSpacing,
+        letterSpacing: clip.letterSpacing,
+        shadows: clip.hasBackgroundBox ? null : shadowsFor(clip, fontSize),
+      );
+
+  static TextStyle buildStrokeStyle(TextClip clip, double fontSize) =>
+      TextStyle(
+        fontFamily: clip.fontFamily,
+        fontSize: fontSize,
+        fontWeight: clip.bold ? FontWeight.w700 : FontWeight.w500,
+        height: clip.lineSpacing,
+        letterSpacing: clip.letterSpacing,
+        foreground: ui.Paint()
+          ..style = ui.PaintingStyle.stroke
+          ..strokeWidth = strokeWidthForFont(clip, fontSize)
+          ..strokeJoin = ui.StrokeJoin.round
+          ..color = Color(clip.strokeColorArgb),
+      );
 }
 
-/// Rasterizes [TextClip] items into full-canvas transparent PNGs using Dart's
-/// `Canvas` + `TextPainter` so FFmpeg's `overlay` filter produces 100%
-/// pixel-identical WYSIWYG parity (safe with Unicode, emojis, RTL, quotes,
-/// colons, `%`, and multi-line text).
+/// Rasterizes styled [TextClip] and `.srt` [SubtitleEntry] layers into
+/// high-resolution transparent PNGs using Flutter's native HarfBuzz shaping
+/// engine — guaranteeing 100% pixel-identical Kurdish Sorani / Arabic / Persian
+/// RTL rendering without raw FFmpeg `drawtext`.
 class TextOverlayRasterizer {
   const TextOverlayRasterizer();
 
   Future<List<RasterizedTextOverlay>> rasterizeAll({
     required List<TextClip> clips,
+    List<SubtitleEntry> subtitles = const <SubtitleEntry>[],
+    SubtitleStyle subtitleStyle = SubtitleStyle.defaults,
     required int canvasWidth,
     required int canvasHeight,
     required String outputDir,
   }) async {
-    if (clips.isEmpty) return const <RasterizedTextOverlay>[];
+    final allClips = <TextClip>[
+      ...clips,
+      ...subtitles.map(subtitleStyle.toTextClip),
+    ];
+    if (allClips.isEmpty) return const <RasterizedTextOverlay>[];
     await Directory(outputDir).create(recursive: true);
 
     final overlays = <RasterizedTextOverlay>[];
-    for (var i = 0; i < clips.length; i++) {
-      final clip = clips[i];
+    for (var i = 0; i < allClips.length; i++) {
+      final clip = allClips[i];
       if (clip.text.trim().isEmpty) continue;
       final outPath = p.join(outputDir, 'text_overlay_$i.png');
+      final isAnimated = clip.needsAnimatedExport;
       await _renderClipToPng(
         clip: clip,
         canvasWidth: canvasWidth,
         canvasHeight: canvasHeight,
+        tightBox: isAnimated,
         outputPath: outPath,
       );
-      overlays.add(RasterizedTextOverlay(clip: clip, pngPath: outPath));
+      overlays.add(
+        RasterizedTextOverlay(
+          clip: clip,
+          pngPath: outPath,
+          isTightBox: isAnimated,
+        ),
+      );
     }
     return overlays;
   }
@@ -63,52 +126,62 @@ class TextOverlayRasterizer {
     required TextClip clip,
     required int canvasWidth,
     required int canvasHeight,
+    required bool tightBox,
     required String outputPath,
   }) async {
-    final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, canvasWidth.toDouble(), canvasHeight.toDouble()),
-    );
-
     final fontSize =
         TextOverlayStyleHelper.fontSizeForHeight(clip, canvasHeight.toDouble());
     final padding = TextOverlayStyleHelper.boxPaddingForFont(fontSize);
+    final strokeW = TextOverlayStyleHelper.strokeWidthForFont(clip, fontSize);
     final maxTextWidth = (canvasWidth * 0.88) - padding.horizontal;
+    final direction = TextOverlayStyleHelper.toTextDirection(clip);
+    final align = TextOverlayStyleHelper.toTextAlign(clip.alignment);
 
-    final painter = TextPainter(
+    final fillPainter = TextPainter(
       text: TextSpan(
         text: clip.text,
-        style: TextStyle(
-          fontFamily: 'Inter',
-          fontSize: fontSize,
-          fontWeight: clip.bold ? FontWeight.w700 : FontWeight.w500,
-          color: Color(clip.textColorArgb),
-          height: 1.2,
-          shadows: clip.hasBackgroundBox
-              ? null
-              : <Shadow>[
-                  Shadow(
-                    color: const Color(0xCC000000),
-                    blurRadius: fontSize * 0.14,
-                    offset: Offset(0, fontSize * 0.05),
-                  ),
-                ],
-        ),
+        style: TextOverlayStyleHelper.buildFillStyle(clip, fontSize),
       ),
-      textAlign: TextOverlayStyleHelper.toTextAlign(clip.alignment),
-      textDirection: TextDirection.ltr,
+      textAlign: align,
+      textDirection: direction,
     )..layout(maxWidth: maxTextWidth > 20 ? maxTextWidth : 20);
 
-    final boxWidth = painter.width + padding.horizontal;
-    final boxHeight = painter.height + padding.vertical;
+    TextPainter? strokePainter;
+    if (strokeW > 0.01) {
+      strokePainter = TextPainter(
+        text: TextSpan(
+          text: clip.text,
+          style: TextOverlayStyleHelper.buildStrokeStyle(clip, fontSize),
+        ),
+        textAlign: align,
+        textDirection: direction,
+      )..layout(maxWidth: maxTextWidth > 20 ? maxTextWidth : 20);
+    }
 
-    final centerX = clip.positionX * canvasWidth;
-    final centerY = clip.positionY * canvasHeight;
-    final left = (centerX - boxWidth / 2)
-        .clamp(0.0, (canvasWidth - boxWidth).clamp(0.0, double.infinity));
-    final top = (centerY - boxHeight / 2)
-        .clamp(0.0, (canvasHeight - boxHeight).clamp(0.0, double.infinity));
+    final boxWidth = fillPainter.width + padding.horizontal + strokeW;
+    final boxHeight = fillPainter.height + padding.vertical + strokeW;
+
+    final outW = tightBox
+        ? (((boxWidth + 12) / 2).ceil() * 2).clamp(16, canvasWidth * 2)
+        : canvasWidth;
+    final outH = tightBox
+        ? (((boxHeight + 12) / 2).ceil() * 2).clamp(16, canvasHeight * 2)
+        : canvasHeight;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()),
+    );
+
+    final left = tightBox
+        ? (outW - boxWidth) / 2
+        : ((clip.positionX * canvasWidth) - boxWidth / 2)
+            .clamp(0.0, (canvasWidth - boxWidth).clamp(0.0, double.infinity));
+    final top = tightBox
+        ? (outH - boxHeight) / 2
+        : ((clip.positionY * canvasHeight) - boxHeight / 2)
+            .clamp(0.0, (canvasHeight - boxHeight).clamp(0.0, double.infinity));
 
     if (clip.hasBackgroundBox) {
       final baseColor = Color(clip.boxColorArgb);
@@ -125,10 +198,15 @@ class TextOverlayRasterizer {
       );
     }
 
-    painter.paint(canvas, Offset(left + padding.left, top + padding.top));
+    final textOffset = Offset(
+      left + padding.left + strokeW / 2,
+      top + padding.top + strokeW / 2,
+    );
+    strokePainter?.paint(canvas, textOffset);
+    fillPainter.paint(canvas, textOffset);
 
     final picture = recorder.endRecording();
-    final image = await picture.toImage(canvasWidth, canvasHeight);
+    final image = await picture.toImage(outW, outH);
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     picture.dispose();

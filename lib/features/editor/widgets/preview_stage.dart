@@ -1,13 +1,16 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
+import '../../../domain/models/clip_transform.dart';
 import '../../../domain/models/media_asset.dart';
 import '../../../domain/models/overlay_clip.dart';
 import '../../../domain/models/project.dart';
 import '../../../domain/models/text_clip.dart';
+import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/timeline/timeline_ops.dart';
 import '../../../services/ffmpeg/text_overlay_rasterizer.dart';
 import '../../../services/preview/preview_engine.dart';
@@ -137,6 +140,7 @@ class PreviewStage extends StatelessWidget {
                                   return _InteractivePipOverlay(
                                     clip: clip,
                                     asset: asset,
+                                    playheadMs: ms,
                                     previewEngine: previewEngine,
                                     canvasWidth: canvasW,
                                     canvasHeight: canvasH,
@@ -177,46 +181,74 @@ class PreviewStage extends StatelessWidget {
                               );
                             },
                           ),
-                          // Live draggable TextClip overlays (top-most layer)
+                          // Live draggable TextClip overlays (RTL/bidi + animations)
                           ValueListenableBuilder<int>(
                             valueListenable: previewEngine.playheadMs,
                             builder: (context, ms, _) {
                               final frame = TimelineOps.resolveAt(project, ms);
                               return Stack(
-                                children: frame.activeTexts.map((clip) {
-                                  final selected = editorState.selection ==
-                                      SelectedClipRef(
-                                        track: TrackKind.text,
-                                        clipId: clip.id,
-                                      );
-                                  return _InteractiveTextOverlay(
-                                    clip: clip,
-                                    canvasWidth: canvasW,
-                                    canvasHeight: canvasH,
-                                    selected: selected,
-                                    onTap: () => controller.selectClip(
-                                      SelectedClipRef(
-                                        track: TrackKind.text,
-                                        clipId: clip.id,
+                                children: <Widget>[
+                                  ...frame.activeSubtitles.map((sub) {
+                                    final asText =
+                                        project.subtitleStyle.toTextClip(sub);
+                                    final selected = editorState.selection ==
+                                        SelectedClipRef(
+                                          track: TrackKind.subtitle,
+                                          clipId: sub.id,
+                                        );
+                                    return _InteractiveTextOverlay(
+                                      clip: asText,
+                                      playheadMs: ms,
+                                      canvasWidth: canvasW,
+                                      canvasHeight: canvasH,
+                                      selected: selected,
+                                      onTap: () => controller.selectClip(
+                                        SelectedClipRef(
+                                          track: TrackKind.subtitle,
+                                          clipId: sub.id,
+                                        ),
                                       ),
-                                    ),
-                                    onDragStart: controller.beginGesture,
-                                    onDragEnd: controller.endGesture,
-                                    onDragDelta: (dx, dy) {
-                                      final current = editorState.project
-                                          .textClipById(clip.id);
-                                      if (current == null) return;
-                                      controller.updateTextClip(
-                                        clip.id,
-                                        positionX:
-                                            current.positionX + dx / canvasW,
-                                        positionY:
-                                            current.positionY + dy / canvasH,
-                                        recordUndo: false,
-                                      );
-                                    },
-                                  );
-                                }).toList(),
+                                      onDragStart: () {},
+                                      onDragEnd: () {},
+                                      onDragDelta: (_, _) {},
+                                    );
+                                  }),
+                                  ...frame.activeTexts.map((clip) {
+                                    final selected = editorState.selection ==
+                                        SelectedClipRef(
+                                          track: TrackKind.text,
+                                          clipId: clip.id,
+                                        );
+                                    return _InteractiveTextOverlay(
+                                      clip: clip,
+                                      playheadMs: ms,
+                                      canvasWidth: canvasW,
+                                      canvasHeight: canvasH,
+                                      selected: selected,
+                                      onTap: () => controller.selectClip(
+                                        SelectedClipRef(
+                                          track: TrackKind.text,
+                                          clipId: clip.id,
+                                        ),
+                                      ),
+                                      onDragStart: controller.beginGesture,
+                                      onDragEnd: controller.endGesture,
+                                      onDragDelta: (dx, dy) {
+                                        final current = editorState.project
+                                            .textClipById(clip.id);
+                                        if (current == null) return;
+                                        controller.updateTextClip(
+                                          clip.id,
+                                          positionX:
+                                              current.positionX + dx / canvasW,
+                                          positionY:
+                                              current.positionY + dy / canvasH,
+                                          recordUndo: false,
+                                        );
+                                      },
+                                    );
+                                  }),
+                                ],
                               );
                             },
                           ),
@@ -300,6 +332,20 @@ class PreviewStage extends StatelessWidget {
             ),
           ),
           const Spacer(),
+          IconButton(
+            tooltip: 'Save snapshot PNG',
+            visualDensity: VisualDensity.compact,
+            onPressed: project.videoClips.isEmpty
+                ? null
+                : () => controller
+                    .saveSnapshotAtPlayhead(previewEngine.playheadMs.value),
+            icon: const Icon(
+              Icons.camera_alt_outlined,
+              size: 18,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+          const SizedBox(width: 4),
           _PreviewMuteButton(previewEngine: previewEngine),
         ],
       ),
@@ -337,10 +383,29 @@ class _PreviewMuteButtonState extends State<_PreviewMuteButton> {
   }
 }
 
+class _NormalizedCropClipper extends CustomClipper<Rect> {
+  const _NormalizedCropClipper(this.transform);
+  final ClipTransform transform;
+
+  @override
+  Rect getClip(Size size) {
+    final l = size.width * transform.cropLeft;
+    final t = size.height * transform.cropTop;
+    final r = size.width * (1.0 - transform.cropRight);
+    final b = size.height * (1.0 - transform.cropBottom);
+    return Rect.fromLTRB(l, t, r > l ? r : l + 1, b > t ? b : t + 1);
+  }
+
+  @override
+  bool shouldReclip(covariant _NormalizedCropClipper oldClipper) =>
+      oldClipper.transform != transform;
+}
+
 class _InteractivePipOverlay extends StatelessWidget {
   const _InteractivePipOverlay({
     required this.clip,
     required this.asset,
+    required this.playheadMs,
     required this.previewEngine,
     required this.canvasWidth,
     required this.canvasHeight,
@@ -354,6 +419,7 @@ class _InteractivePipOverlay extends StatelessWidget {
 
   final OverlayClip clip;
   final MediaAsset asset;
+  final int playheadMs;
   final PreviewEngine previewEngine;
   final double canvasWidth;
   final double canvasHeight;
@@ -366,15 +432,38 @@ class _InteractivePipOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pipW = (canvasWidth * clip.scale).clamp(24.0, canvasWidth);
+    final localMs =
+        (playheadMs - clip.timelineStartMs).clamp(0, clip.timelineDurationMs);
+    final kf = KeyframeEvaluator.evaluate(
+      clip.keyframes,
+      localMs,
+      fallback: EvaluatedTransform(
+        scale: 1.0,
+        positionX: clip.positionX,
+        positionY: clip.positionY,
+        rotationDeg: 0.0,
+        opacity: clip.opacity,
+      ),
+    );
+    final effectivePosX = clip.keyframes.isNotEmpty ? kf.positionX : clip.positionX;
+    final effectivePosY = clip.keyframes.isNotEmpty ? kf.positionY : clip.positionY;
+    final effectiveScale =
+        (clip.scale * (clip.keyframes.isNotEmpty ? kf.scale : 1.0))
+            .clamp(0.08, 2.0);
+    final effectiveOpacity =
+        (clip.keyframes.isNotEmpty ? kf.opacity : clip.opacity).clamp(0.0, 1.0);
+    final totalRotDeg =
+        clip.transform.totalRotationDeg + (clip.keyframes.isNotEmpty ? kf.rotationDeg : 0.0);
+
+    final pipW = (canvasWidth * effectiveScale).clamp(24.0, canvasWidth * 1.5);
     final aspect = (asset.width != null &&
             asset.height != null &&
             asset.height! > 0)
         ? asset.width! / asset.height!
         : (16 / 9);
-    final pipH = (pipW / aspect).clamp(18.0, canvasHeight);
-    final left = (clip.positionX * canvasWidth) - (pipW / 2);
-    final top = (clip.positionY * canvasHeight) - (pipH / 2);
+    final pipH = (pipW / aspect).clamp(18.0, canvasHeight * 1.5);
+    final left = (effectivePosX * canvasWidth) - (pipW / 2);
+    final top = (effectivePosY * canvasHeight) - (pipH / 2);
 
     Widget media = asset.type == MediaAssetType.image
         ? Image.file(
@@ -384,9 +473,28 @@ class _InteractivePipOverlay extends StatelessWidget {
           )
         : previewEngine.buildOverlayVideoSurface(clip.id, fit: BoxFit.contain);
 
+    if (clip.transform.hasCrop) {
+      media = ClipRect(
+        clipper: _NormalizedCropClipper(clip.transform),
+        child: media,
+      );
+    }
+    if (clip.transform.flipHorizontal || clip.transform.flipVertical) {
+      media = Transform.scale(
+        scaleX: clip.transform.flipHorizontal ? -1.0 : 1.0,
+        scaleY: clip.transform.flipVertical ? -1.0 : 1.0,
+        child: media,
+      );
+    }
     if (!clip.colorAdjustments.isNeutral) {
       media = ColorFiltered(
         colorFilter: ColorFilter.matrix(clip.colorAdjustments.toColorMatrix()),
+        child: media,
+      );
+    }
+    if (totalRotDeg.abs() >= 0.05) {
+      media = Transform.rotate(
+        angle: totalRotDeg * math.pi / 180.0,
         child: media,
       );
     }
@@ -417,14 +525,13 @@ class _InteractivePipOverlay extends StatelessWidget {
                         : null,
                   ),
                   child: Opacity(
-                    opacity: clip.opacity.clamp(0.0, 1.0),
+                    opacity: effectiveOpacity,
                     child: media,
                   ),
                 ),
               ),
             ),
           ),
-          // Bottom-right corner resize handle when selected
           if (selected)
             Positioned(
               right: -6,
@@ -456,6 +563,7 @@ class _InteractivePipOverlay extends StatelessWidget {
 class _InteractiveTextOverlay extends StatelessWidget {
   const _InteractiveTextOverlay({
     required this.clip,
+    required this.playheadMs,
     required this.canvasWidth,
     required this.canvasHeight,
     required this.selected,
@@ -466,6 +574,7 @@ class _InteractiveTextOverlay extends StatelessWidget {
   });
 
   final TextClip clip;
+  final int playheadMs;
   final double canvasWidth;
   final double canvasHeight;
   final bool selected;
@@ -476,59 +585,98 @@ class _InteractiveTextOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final localMs =
+        (playheadMs - clip.timelineStartMs).clamp(0, clip.durationMs);
+    final hasKfs = clip.keyframes.isNotEmpty;
+    final kf = KeyframeEvaluator.evaluate(
+      clip.keyframes,
+      localMs,
+      fallback: EvaluatedTransform(
+        scale: 1.0,
+        positionX: clip.positionX,
+        positionY: clip.positionY,
+        rotationDeg: 0.0,
+        opacity: 1.0,
+      ),
+    );
+
+    final posX = hasKfs ? kf.positionX : clip.positionX;
+    final anim = clip.evaluateAnimation(localMs);
+    final posY =
+        (hasKfs ? kf.positionY : clip.positionY) + (hasKfs ? 0.0 : anim.offsetYFraction);
+    final scale =
+        ((hasKfs ? kf.scale : 1.0) * (hasKfs ? 1.0 : anim.scale)).clamp(0.1, 4.0);
+    final rotRad = hasKfs ? kf.rotationDeg * math.pi / 180.0 : 0.0;
+    final opacity =
+        ((hasKfs ? kf.opacity : 1.0) * (hasKfs ? 1.0 : anim.opacity)).clamp(0.0, 1.0);
+
     final fontSize =
         TextOverlayStyleHelper.fontSizeForHeight(clip, canvasHeight);
     final padding = TextOverlayStyleHelper.boxPaddingForFont(fontSize);
     final radius = TextOverlayStyleHelper.boxRadiusForFont(fontSize);
     final align = TextOverlayStyleHelper.toTextAlign(clip.alignment);
+    final direction = TextOverlayStyleHelper.toTextDirection(clip);
+    final strokeW = TextOverlayStyleHelper.strokeWidthForFont(clip, fontSize);
 
-    return Align(
-      alignment: Alignment(
-        (clip.positionX * 2) - 1,
-        (clip.positionY * 2) - 1,
-      ),
-      child: GestureDetector(
-        onTap: onTap,
-        onPanStart: (_) {
-          onTap();
-          onDragStart();
-        },
-        onPanUpdate: (d) => onDragDelta(d.delta.dx, d.delta.dy),
-        onPanEnd: (_) => onDragEnd(),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.move,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: canvasWidth * 0.88),
-            child: Container(
-              padding: padding,
-              decoration: BoxDecoration(
-                color: clip.hasBackgroundBox
-                    ? Color(clip.boxColorArgb)
-                        .withValues(alpha: clip.boxOpacity.clamp(0.0, 1.0))
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(radius),
-                border: selected
-                    ? Border.all(color: AppTheme.accent, width: 1.5)
-                    : null,
-              ),
-              child: Text(
+    final textWidget = strokeW > 0.01
+        ? Stack(
+            children: <Widget>[
+              Text(
                 clip.text,
                 textAlign: align,
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: fontSize,
-                  fontWeight: clip.bold ? FontWeight.w700 : FontWeight.w500,
-                  color: Color(clip.textColorArgb),
-                  height: 1.2,
-                  shadows: clip.hasBackgroundBox
-                      ? null
-                      : <Shadow>[
-                          Shadow(
-                            color: const Color(0xCC000000),
-                            blurRadius: fontSize * 0.14,
-                            offset: Offset(0, fontSize * 0.05),
-                          ),
-                        ],
+                textDirection: direction,
+                style: TextOverlayStyleHelper.buildStrokeStyle(clip, fontSize),
+              ),
+              Text(
+                clip.text,
+                textAlign: align,
+                textDirection: direction,
+                style: TextOverlayStyleHelper.buildFillStyle(clip, fontSize),
+              ),
+            ],
+          )
+        : Text(
+            clip.text,
+            textAlign: align,
+            textDirection: direction,
+            style: TextOverlayStyleHelper.buildFillStyle(clip, fontSize),
+          );
+
+    return Align(
+      alignment: Alignment((posX * 2) - 1, (posY * 2) - 1),
+      child: Opacity(
+        opacity: opacity,
+        child: Transform.rotate(
+          angle: rotRad,
+          child: Transform.scale(
+            scale: scale,
+            child: GestureDetector(
+              onTap: onTap,
+              onPanStart: (_) {
+                onTap();
+                onDragStart();
+              },
+              onPanUpdate: (d) => onDragDelta(d.delta.dx, d.delta.dy),
+              onPanEnd: (_) => onDragEnd(),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.move,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: canvasWidth * 0.88),
+                  child: Container(
+                    padding: padding,
+                    decoration: BoxDecoration(
+                      color: clip.hasBackgroundBox
+                          ? Color(clip.boxColorArgb).withValues(
+                              alpha: clip.boxOpacity.clamp(0.0, 1.0),
+                            )
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(radius),
+                      border: selected
+                          ? Border.all(color: AppTheme.accent, width: 1.5)
+                          : null,
+                    ),
+                    child: textWidget,
+                  ),
                 ),
               ),
             ),

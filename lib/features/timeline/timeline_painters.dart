@@ -87,7 +87,8 @@ class TimelineRulerPainter extends CustomPainter {
       oldDelegate.totalWidthPx != totalWidthPx;
 }
 
-/// Renders crisp monochrome peak waveform bars for an Audio clip.
+/// Renders crisp monochrome peak waveform bars for an Audio or Video clip,
+/// including visual fade-in / fade-out tapering when configured.
 class AudioWaveformPainter extends CustomPainter {
   const AudioWaveformPainter({
     required this.peaks,
@@ -96,6 +97,8 @@ class AudioWaveformPainter extends CustomPainter {
     this.outRatio = 1.0,
     this.volume = 1.0,
     this.isMuted = false,
+    this.fadeInRatio = 0.0,
+    this.fadeOutRatio = 0.0,
   });
 
   final List<double> peaks;
@@ -104,6 +107,8 @@ class AudioWaveformPainter extends CustomPainter {
   final double outRatio;
   final double volume;
   final bool isMuted;
+  final double fadeInRatio;
+  final double fadeOutRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -124,8 +129,10 @@ class AudioWaveformPainter extends CustomPainter {
 
     final barStep = 3.5;
     final barCount = (size.width / barStep).floor().clamp(1, 500);
-    final gain = isMuted ? 0.14 : volume.clamp(0.0, 2.0);
+    final baseGain = isMuted ? 0.14 : volume.clamp(0.0, 2.0);
     final maxHalf = (size.height * 0.42).clamp(2.0, size.height);
+    final fi = fadeInRatio.clamp(0.0, 0.9);
+    final fo = fadeOutRatio.clamp(0.0, 0.9);
 
     final barPaint = Paint()
       ..color = isMuted
@@ -136,11 +143,38 @@ class AudioWaveformPainter extends CustomPainter {
 
     for (var i = 0; i < barCount; i++) {
       final frac = i / barCount;
+      var fadeGain = 1.0;
+      if (fi > 0 && frac < fi) {
+        fadeGain *= (frac / fi).clamp(0.0, 1.0);
+      }
+      if (fo > 0 && frac > 1.0 - fo) {
+        fadeGain *= ((1.0 - frac) / fo).clamp(0.0, 1.0);
+      }
       final peakIdx = (startIdx + (frac * sliceLen).floor())
           .clamp(0, peaks.length - 1);
-      final amp = (peaks[peakIdx] * gain).clamp(0.05, 1.0) * maxHalf;
+      final amp = (peaks[peakIdx] * baseGain * fadeGain).clamp(0.04, 1.0) * maxHalf;
       final x = i * barStep + 1.5;
       canvas.drawLine(Offset(x, midY - amp), Offset(x, midY + amp), barPaint);
+    }
+
+    if (fi > 0 || fo > 0) {
+      final fadePaint = Paint()
+        ..color = AppTheme.accent.withValues(alpha: 0.45)
+        ..strokeWidth = 1.0;
+      if (fi > 0) {
+        canvas.drawLine(
+          Offset(0, size.height - 1),
+          Offset(size.width * fi, 1),
+          fadePaint,
+        );
+      }
+      if (fo > 0) {
+        canvas.drawLine(
+          Offset(size.width * (1.0 - fo), 1),
+          Offset(size.width, size.height - 1),
+          fadePaint,
+        );
+      }
     }
   }
 
@@ -151,5 +185,7 @@ class AudioWaveformPainter extends CustomPainter {
       oldDelegate.inRatio != inRatio ||
       oldDelegate.outRatio != outRatio ||
       oldDelegate.volume != volume ||
-      oldDelegate.isMuted != isMuted;
+      oldDelegate.isMuted != isMuted ||
+      oldDelegate.fadeInRatio != fadeInRatio ||
+      oldDelegate.fadeOutRatio != fadeOutRatio;
 }

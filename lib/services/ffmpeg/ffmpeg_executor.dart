@@ -51,6 +51,28 @@ abstract class FfmpegExecutor {
     int seekMs = 500,
   });
 
+  /// Extracts a high-resolution lossless PNG frame at [seekMs] (used for
+  /// Freeze Frame and Save Snapshot / Thumbnail actions).
+  Future<void> extractFullFramePng({
+    required String sourcePath,
+    required String outputPath,
+    required bool isImage,
+    int seekMs = 0,
+    String? vfFilter,
+  });
+
+  /// Generates a cached reversed MP4 (video + optional audio) for the trimmed
+  /// range `[sourceInMs, sourceOutMs]` so reversed playback stays smooth.
+  Future<String> renderReversedClip({
+    required String sourcePath,
+    required String outputPath,
+    required int sourceInMs,
+    required int sourceOutMs,
+    required bool hasAudio,
+    void Function(ExportProgress progress)? onProgress,
+    FfmpegCancelToken? cancelToken,
+  });
+
   Future<List<double>> extractWaveformPeaks({
     required String sourcePath,
     int bucketCount = 160,

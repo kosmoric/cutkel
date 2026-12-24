@@ -11,6 +11,8 @@ class AudioClip {
     this.speed = EditorConstants.defaultSpeed,
     this.volume = EditorConstants.defaultVolume,
     this.isMuted = false,
+    this.fadeInMs = 0,
+    this.fadeOutMs = 0,
   });
 
   final String id;
@@ -22,6 +24,10 @@ class AudioClip {
   final double volume;
   final bool isMuted;
 
+  /// Fade-in / fade-out durations (`0..5000 ms`).
+  final int fadeInMs;
+  final int fadeOutMs;
+
   int get sourceDurationMs {
     final diff = sourceOutMs - sourceInMs;
     return diff > 0 ? diff : 0;
@@ -30,12 +36,26 @@ class AudioClip {
   double get clampedSpeed =>
       speed.clamp(EditorConstants.minSpeed, EditorConstants.maxSpeed);
 
-  double get effectiveVolume =>
-      isMuted ? 0.0 : volume.clamp(EditorConstants.minVolume, EditorConstants.maxVolume);
+  double get effectiveVolume => isMuted
+      ? 0.0
+      : volume.clamp(EditorConstants.minVolume, EditorConstants.maxVolume);
 
   int get timelineDurationMs => (sourceDurationMs / clampedSpeed).round();
 
   int get timelineEndMs => timelineStartMs + timelineDurationMs;
+
+  double fadeGainAt(int localMs) {
+    final dur = timelineDurationMs;
+    if (dur <= 0) return 1.0;
+    var gain = 1.0;
+    if (fadeInMs > 0 && localMs < fadeInMs) {
+      gain *= (localMs / fadeInMs).clamp(0.0, 1.0);
+    }
+    if (fadeOutMs > 0 && localMs > dur - fadeOutMs) {
+      gain *= ((dur - localMs) / fadeOutMs).clamp(0.0, 1.0);
+    }
+    return gain;
+  }
 
   AudioClip copyWith({
     String? id,
@@ -46,6 +66,8 @@ class AudioClip {
     double? speed,
     double? volume,
     bool? isMuted,
+    int? fadeInMs,
+    int? fadeOutMs,
   }) {
     return AudioClip(
       id: id ?? this.id,
@@ -56,6 +78,8 @@ class AudioClip {
       speed: speed ?? this.speed,
       volume: volume ?? this.volume,
       isMuted: isMuted ?? this.isMuted,
+      fadeInMs: (fadeInMs ?? this.fadeInMs).clamp(0, 5000),
+      fadeOutMs: (fadeOutMs ?? this.fadeOutMs).clamp(0, 5000),
     );
   }
 
@@ -68,6 +92,8 @@ class AudioClip {
         'speed': speed,
         'volume': volume,
         'isMuted': isMuted,
+        'fadeInMs': fadeInMs,
+        'fadeOutMs': fadeOutMs,
       };
 
   factory AudioClip.fromJson(Map<String, dynamic> json) => AudioClip(
@@ -81,5 +107,7 @@ class AudioClip {
         volume: ((json['volume'] as num?)?.toDouble() ?? 1.0)
             .clamp(EditorConstants.minVolume, EditorConstants.maxVolume),
         isMuted: json['isMuted'] as bool? ?? false,
+        fadeInMs: ((json['fadeInMs'] as num?)?.round() ?? 0).clamp(0, 5000),
+        fadeOutMs: ((json['fadeOutMs'] as num?)?.round() ?? 0).clamp(0, 5000),
       );
 }

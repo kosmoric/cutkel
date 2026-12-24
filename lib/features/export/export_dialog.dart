@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../core/errors/cutkel_exception.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/timecode_formatter.dart';
+import '../../domain/ffmpeg/ffmpeg_filtergraph_builder.dart';
 import '../../domain/models/export_settings.dart';
 import '../../domain/models/project.dart';
 import '../../services/ffmpeg/ffmpeg_executor.dart';
@@ -40,8 +41,12 @@ class _ExportDialog extends ConsumerStatefulWidget {
 
 class _ExportDialogState extends ConsumerState<_ExportDialog> {
   ExportSettings _settings = const ExportSettings(
+    format: ExportFormat.mp4,
     resolution: ExportResolution.fhd1080,
     fps: 30,
+    gifFps: 15,
+    quality: ExportQuality.balanced,
+    customBitrateMbps: 10.0,
   );
   late final TextEditingController _fileNameCtrl;
   String? _outputDir;
@@ -82,32 +87,67 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
     super.dispose();
   }
 
+  int get _effectiveDurationMs {
+    final vidDur = widget.project.videoDurationMs;
+    if (vidDur > 0) return vidDur;
+    if (_settings.format.isAudioOnly) {
+      return widget.project.audioClips.fold<int>(
+        0,
+        (maxVal, c) => c.timelineEndMs > maxVal ? c.timelineEndMs : maxVal,
+      );
+    }
+    return 0;
+  }
+
   @override
   Widget build(BuildContext context) {
     final dims = _settings.dimensionsFor(widget.project.aspectRatio);
-    final canExport = widget.project.videoClips.isNotEmpty;
+    final hasVideo = widget.project.videoClips.isNotEmpty;
+    final hasAudio = widget.project.audioClips.isNotEmpty;
+    final canExport = _settings.format.isAudioOnly
+        ? (hasVideo || hasAudio)
+        : hasVideo;
 
     return AlertDialog(
-      title: const Row(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      title: Row(
         children: <Widget>[
-          Icon(Icons.ios_share, size: 19, color: AppTheme.textPrimary),
-          SizedBox(width: 9),
-          Text('Export MP4'),
+          const Icon(Icons.ios_share, size: 19, color: AppTheme.textPrimary),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Text(
+              'Export ${_settings.format.label}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
-      content: SizedBox(
-        width: 480,
-        child: _result != null
-            ? _buildDoneView(_result!)
-            : (_isExporting
-                ? _buildProgressView()
-                : _buildConfigView(dims, canExport)),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 540),
+        child: SizedBox(
+          width: 500,
+          child: SingleChildScrollView(
+            child: _result != null
+                ? _buildDoneView(_result!)
+                : (_isExporting
+                    ? _buildProgressView()
+                    : _buildConfigView(dims, canExport)),
+          ),
+        ),
       ),
       actions: _buildActions(canExport),
     );
   }
 
   Widget _buildConfigView(({int width, int height}) dims, bool canExport) {
+    final fmt = _settings.format;
+    final durMs = _effectiveDurationMs;
+    final estSize = _settings.formatEstimatedSize(
+      durationMs: durMs,
+      aspectRatio: widget.project.aspectRatio,
+    );
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -121,77 +161,255 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: AppTheme.borderStrong),
             ),
-            child: const Row(
+            child: Row(
               children: <Widget>[
-                Icon(Icons.info_outline, size: 16, color: AppTheme.textPrimary),
-                SizedBox(width: 8),
+                const Icon(
+                  Icons.info_outline,
+                  size: 16,
+                  color: AppTheme.textPrimary,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Your video track is empty. Add at least one video or image clip before exporting.',
-                    style: TextStyle(fontSize: 12, color: AppTheme.textPrimary),
+                    fmt.isAudioOnly
+                        ? 'Your timeline has no clips with audio yet.'
+                        : 'Your video track is empty. Add at least one video or image clip before exporting.',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textPrimary,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-        _label('Resolution'),
+
+        // Format Selector
+        _label('Format'),
         const SizedBox(height: 7),
         Row(
-          children: ExportResolution.values.map((res) {
-            final selected = _settings.resolution == res;
+          children: ExportFormat.values.map((option) {
+            final selected = fmt == option;
             return Expanded(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+                padding: EdgeInsets.only(
+                  right: option == ExportFormat.values.last ? 0 : 6,
+                ),
                 child: _choiceButton(
-                  title: res.label,
-                  subtitle: res == ExportResolution.hd720
-                      ? 'Fast & smaller'
-                      : 'Full HD sharp',
+                  title: option.label,
+                  subtitle: option.subtitle,
                   selected: selected,
+                  compact: true,
                   onTap: () => setState(
-                    () => _settings = _settings.copyWith(resolution: res),
+                    () => _settings = _settings.copyWith(format: option),
                   ),
                 ),
               ),
             );
           }).toList(),
         ),
-        const SizedBox(height: 18),
-        _label('Frame Rate'),
-        const SizedBox(height: 7),
-        Row(
-          children: <int>[30, 60].map((fps) {
-            final selected = _settings.fps == fps;
-            return Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: _choiceButton(
-                  title: '$fps FPS',
-                  subtitle: fps == 30 ? 'Standard' : 'Smooth motion',
-                  selected: selected,
-                  onTap: () => setState(
-                    () => _settings = _settings.copyWith(fps: fps),
+
+        // Resolution Selector (MP4 & GIF)
+        if (!fmt.isAudioOnly) ...<Widget>[
+          const SizedBox(height: 16),
+          _label(
+            fmt == ExportFormat.gif
+                ? 'Source Scale (auto-capped for safe GIF memory)'
+                : 'Resolution',
+          ),
+          const SizedBox(height: 7),
+          Row(
+            children: ExportResolution.values.map((res) {
+              final selected = _settings.resolution == res;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: res == ExportResolution.values.last ? 0 : 6,
+                  ),
+                  child: _choiceButton(
+                    title: res.label,
+                    subtitle: res.subtitle,
+                    selected: selected,
+                    compact: true,
+                    onTap: () => setState(
+                      () => _settings = _settings.copyWith(resolution: res),
+                    ),
                   ),
                 ),
+              );
+            }).toList(),
+          ),
+        ],
+
+        // Frame Rate Selector
+        if (fmt == ExportFormat.mp4) ...<Widget>[
+          const SizedBox(height: 16),
+          _label('Frame Rate'),
+          const SizedBox(height: 7),
+          Row(
+            children: <int>[24, 30, 60].map((fps) {
+              final selected = _settings.fps == fps;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: fps == 60 ? 0 : 6),
+                  child: _choiceButton(
+                    title: '$fps FPS',
+                    subtitle: fps == 24
+                        ? 'Cinema'
+                        : (fps == 30 ? 'Standard' : 'Smooth'),
+                    selected: selected,
+                    compact: true,
+                    onTap: () => setState(
+                      () => _settings = _settings.copyWith(fps: fps),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ] else if (fmt == ExportFormat.gif) ...<Widget>[
+          const SizedBox(height: 16),
+          _label('GIF Frame Rate'),
+          const SizedBox(height: 7),
+          Row(
+            children: <int>[10, 15, 24].map((fps) {
+              final selected = _settings.gifFps == fps;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: fps == 24 ? 0 : 6),
+                  child: _choiceButton(
+                    title: '$fps FPS',
+                    subtitle: fps == 10
+                        ? 'Smallest'
+                        : (fps == 15 ? 'Balanced' : 'Fluid'),
+                    selected: selected,
+                    compact: true,
+                    onTap: () => setState(
+                      () => _settings = _settings.copyWith(gifFps: fps),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+
+        // Quality / Bitrate Control (MP4 & MP3)
+        if (fmt == ExportFormat.mp4 || fmt == ExportFormat.mp3) ...<Widget>[
+          const SizedBox(height: 16),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: <Widget>[
+              _label('Quality / Bitrate'),
+              Text(
+                fmt == ExportFormat.mp4
+                    ? '${(_settings.videoBitrateKbps / 1000).toStringAsFixed(1)} Mbps video · ${_settings.audioBitrateKbps} kbps audio'
+                    : '${_settings.audioBitrateKbps} kbps MP3',
+                style: AppTheme.monoStyle.copyWith(
+                  fontSize: 10.5,
+                  color: AppTheme.textMuted,
+                ),
               ),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 18),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: AppTheme.background,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Row(
+              children: ExportQuality.values
+                  .where((q) => fmt == ExportFormat.mp4 || q != ExportQuality.custom)
+                  .map((q) {
+                final active = _settings.quality == q;
+                return Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => setState(
+                      () => _settings = _settings.copyWith(quality: q),
+                    ),
+                    child: Container(
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      decoration: BoxDecoration(
+                        color: active ? AppTheme.accent : Colors.transparent,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          q.label,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight:
+                                active ? FontWeight.w600 : FontWeight.w500,
+                            color: active
+                                ? AppTheme.onAccent
+                                : AppTheme.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          if (fmt == ExportFormat.mp4 &&
+              _settings.quality == ExportQuality.custom) ...<Widget>[
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Slider(
+                    value: _settings.customBitrateMbps.clamp(1.0, 80.0),
+                    min: 1.0,
+                    max: 80.0,
+                    divisions: 79,
+                    onChanged: (v) => setState(
+                      () => _settings =
+                          _settings.copyWith(customBitrateMbps: v),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 68,
+                  child: Text(
+                    '${_settings.customBitrateMbps.round()} Mbps',
+                    textAlign: TextAlign.right,
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 11.5,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+
+        const SizedBox(height: 16),
         _label('Output File Name'),
         const SizedBox(height: 7),
         TextField(
           controller: _fileNameCtrl,
-          decoration: const InputDecoration(suffixText: '.mp4'),
+          decoration: InputDecoration(suffixText: '.${fmt.extension}'),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         _label('Output Folder'),
         const SizedBox(height: 7),
         Row(
           children: <Widget>[
             Expanded(
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
                 decoration: BoxDecoration(
                   color: AppTheme.elevated,
                   borderRadius: BorderRadius.circular(7),
@@ -215,7 +433,9 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
             ),
           ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
+
+        // Live summary & estimated size readout
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
@@ -223,20 +443,32 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: AppTheme.border),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 4,
             children: <Widget>[
               Text(
-                '${dims.width} × ${dims.height} • ${_settings.fps} fps • H.264 / AAC',
+                switch (fmt) {
+                  ExportFormat.mp4 =>
+                    '${dims.width}×${dims.height} · ${_settings.fps} fps · H.264 / AAC',
+                  ExportFormat.gif =>
+                    '${dims.width}×${dims.height} · ${_settings.gifFps} fps · Palette GIF',
+                  ExportFormat.mp3 =>
+                    '48 kHz Stereo · ${_settings.audioBitrateKbps} kbps MP3',
+                  ExportFormat.wav => '48 kHz · 16-bit Stereo PCM WAV',
+                },
                 style: AppTheme.monoStyle.copyWith(
-                  fontSize: 11,
+                  fontSize: 10.5,
                   color: AppTheme.textSecondary,
                 ),
               ),
               Text(
-                TimecodeFormatter.formatCompact(widget.project.videoDurationMs),
+                '${TimecodeFormatter.formatCompact(durMs)} · $estSize',
                 style: AppTheme.monoStyle.copyWith(
                   fontSize: 11,
+                  fontWeight: FontWeight.w600,
                   color: AppTheme.textPrimary,
                 ),
               ),
@@ -262,7 +494,10 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          prog?.stage ?? 'Preparing text overlays...',
+          prog?.stage ??
+              (_settings.format.isAudioOnly
+                  ? 'Preparing audio mix...'
+                  : 'Preparing overlays & filtergraph...'),
           style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 14),
@@ -289,7 +524,8 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
             ),
             Text(
               [
-                if (prog?.fps != null) '${prog!.fps!.toStringAsFixed(0)} fps',
+                if (prog?.fps != null && !_settings.format.isAudioOnly)
+                  '${prog!.fps!.toStringAsFixed(0)} fps',
                 if (prog?.speedLabel != null) prog!.speedLabel!,
                 TimecodeFormatter.formatEta(prog?.eta),
               ].join(' • '),
@@ -305,7 +541,9 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
   }
 
   Widget _buildDoneView(ExportResult res) {
-    final sizeMb = (res.fileSizeBytes / (1024 * 1024)).toStringAsFixed(2);
+    final sizeMb = res.fileSizeBytes < 1024 * 1024
+        ? '${(res.fileSizeBytes / 1024).toStringAsFixed(0)} KB'
+        : '${(res.fileSizeBytes / (1024 * 1024)).toStringAsFixed(2)} MB';
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -345,7 +583,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
               ),
               const SizedBox(height: 6),
               Text(
-                '$sizeMb MB • ${TimecodeFormatter.formatCompact(res.durationMs)} • rendered in ${res.elapsed.inSeconds}s',
+                '$sizeMb • ${TimecodeFormatter.formatCompact(res.durationMs)} • rendered in ${res.elapsed.inSeconds}s',
                 style: const TextStyle(
                   fontSize: 11.5,
                   color: AppTheme.textMuted,
@@ -390,7 +628,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
       FilledButton.icon(
         onPressed: canExport && _outputDir != null ? _startExport : null,
         icon: const Icon(Icons.ios_share, size: 16),
-        label: const Text('Export MP4'),
+        label: Text('Export ${_settings.format.label}'),
       ),
     ];
   }
@@ -398,7 +636,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
   Widget _label(String text) => Text(
         text,
         style: const TextStyle(
-          fontSize: 12,
+          fontSize: 11.5,
           fontWeight: FontWeight.w500,
           color: AppTheme.textSecondary,
         ),
@@ -409,12 +647,16 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
     required String subtitle,
     required bool selected,
     required VoidCallback onTap,
+    bool compact = false,
   }) {
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+        padding: EdgeInsets.symmetric(
+          vertical: compact ? 9 : 11,
+          horizontal: compact ? 6 : 12,
+        ),
         decoration: BoxDecoration(
           color: selected ? AppTheme.accent : AppTheme.elevated,
           borderRadius: BorderRadius.circular(8),
@@ -424,20 +666,28 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
         ),
         child: Column(
           children: <Widget>[
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: selected ? AppTheme.onAccent : AppTheme.textPrimary,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                title,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: compact ? 12.5 : 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? AppTheme.onAccent : AppTheme.textPrimary,
+                ),
               ),
             ),
             const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: selected ? AppTheme.onAccent : AppTheme.textMuted,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                subtitle,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: compact ? 9.5 : 10.5,
+                  color: selected ? AppTheme.onAccent : AppTheme.textMuted,
+                ),
               ),
             ),
           ],
@@ -463,11 +713,15 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
     final dir = _outputDir;
     if (dir == null) return;
 
+    final ext = _settings.format.extension;
     final rawName = _fileNameCtrl.text.trim();
-    final baseName = rawName.isEmpty ? 'cutkel_export' : rawName;
-    final safeName = baseName.toLowerCase().endsWith('.mp4')
-        ? baseName
-        : '$baseName.mp4';
+    var baseName = rawName.isEmpty ? 'cutkel_export' : rawName;
+    for (final oldExt in <String>['.mp4', '.gif', '.mp3', '.wav']) {
+      if (baseName.toLowerCase().endsWith(oldExt)) {
+        baseName = baseName.substring(0, baseName.length - oldExt.length);
+      }
+    }
+    final safeName = '$baseName.$ext';
     final outputPath = p.join(dir, safeName);
 
     final cancelToken = FfmpegCancelToken();
@@ -483,13 +737,16 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
 
     try {
       final dims = _settings.dimensionsFor(widget.project.aspectRatio);
-      final rasterizer = ref.read(textOverlayRasterizerProvider);
-      final overlays = await rasterizer.rasterizeAll(
-        clips: widget.project.textClips,
-        canvasWidth: dims.width,
-        canvasHeight: dims.height,
-        outputDir: p.join(tempDir, 'text'),
-      );
+      final overlays = _settings.format.isAudioOnly
+          ? const <RasterizedTextOverlay>[]
+          : await ref.read(textOverlayRasterizerProvider).rasterizeAll(
+                clips: widget.project.textClips,
+                subtitles: widget.project.subtitles,
+                subtitleStyle: widget.project.subtitleStyle,
+                canvasWidth: dims.width,
+                canvasHeight: dims.height,
+                outputDir: p.join(tempDir, 'text'),
+              );
 
       final executor = ref.read(ffmpegExecutorProvider);
       final result = await executor.exportProject(

@@ -6,6 +6,7 @@ import '../models/clip_transition.dart';
 import '../models/media_asset.dart';
 import '../models/overlay_clip.dart';
 import '../models/project.dart';
+import '../models/subtitle_entry.dart';
 import '../models/text_clip.dart';
 import '../models/video_clip.dart';
 
@@ -79,6 +80,7 @@ class ActiveTimelineFrame {
     this.activeTransition,
     this.activeOverlays = const <ActiveOverlayClip>[],
     this.activeTexts = const <TextClip>[],
+    this.activeSubtitles = const <SubtitleEntry>[],
     this.activeAudio = const <ActiveAudioClip>[],
   });
 
@@ -89,6 +91,7 @@ class ActiveTimelineFrame {
   final ActiveTransitionState? activeTransition;
   final List<ActiveOverlayClip> activeOverlays;
   final List<TextClip> activeTexts;
+  final List<SubtitleEntry> activeSubtitles;
   final List<ActiveAudioClip> activeAudio;
 }
 
@@ -209,6 +212,13 @@ abstract final class TimelineOps {
       }
     }
 
+    final activeSubtitles = <SubtitleEntry>[];
+    for (final sub in project.subtitles) {
+      if (t >= sub.startMs && t < sub.endMs) {
+        activeSubtitles.add(sub);
+      }
+    }
+
     final activeAudio = <ActiveAudioClip>[];
     for (final audio in project.audioClips) {
       if (t >= audio.timelineStartMs && t < audio.timelineEndMs) {
@@ -232,6 +242,7 @@ abstract final class TimelineOps {
       activeTransition: activeTransition,
       activeOverlays: activeOverlays,
       activeTexts: activeTexts,
+      activeSubtitles: activeSubtitles,
       activeAudio: activeAudio,
     );
   }
@@ -256,6 +267,11 @@ abstract final class TimelineOps {
       if (text.id == excludeClipId) continue;
       points.add(text.timelineStartMs);
       points.add(text.timelineEndMs);
+    }
+    for (final sub in project.subtitles) {
+      if (sub.id == excludeClipId) continue;
+      points.add(sub.startMs);
+      points.add(sub.endMs);
     }
     for (final audio in project.audioClips) {
       if (audio.id == excludeClipId) continue;
@@ -325,6 +341,14 @@ abstract final class TimelineOps {
             clipId: selected.clipId,
             playheadMs: playheadMs,
             newClipId: newClipId,
+          );
+          if (split != null) return split;
+        case TrackKind.subtitle:
+          final split = _splitSubtitleEntry(
+            project: project,
+            subId: selected.clipId,
+            playheadMs: playheadMs,
+            newSubId: newClipId,
           );
           if (split != null) return split;
       }
@@ -504,6 +528,215 @@ abstract final class TimelineOps {
       project: project.copyWith(textClips: updated),
       newSelection: SelectedClipRef(track: TrackKind.text, clipId: newClipId),
     );
+  }
+
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      _splitSubtitleEntry({
+    required CutkelProject project,
+    required String subId,
+    required int playheadMs,
+    required String newSubId,
+  }) {
+    final idx = project.subtitles.indexWhere((s) => s.id == subId);
+    if (idx < 0) return null;
+
+    final sub = project.subtitles[idx];
+    final leftMs = playheadMs - sub.startMs;
+    final rightMs = sub.endMs - playheadMs;
+    if (leftMs < EditorConstants.minClipDurationMs ||
+        rightMs < EditorConstants.minClipDurationMs) {
+      return null;
+    }
+
+    final left = sub.copyWith(endMs: playheadMs);
+    final right = sub.copyWith(
+      id: newSubId,
+      startMs: playheadMs,
+      endMs: sub.endMs,
+    );
+
+    final updated = List<SubtitleEntry>.from(project.subtitles);
+    updated[idx] = left;
+    updated.insert(idx + 1, right);
+    updated.sort((a, b) => a.startMs.compareTo(b.startMs));
+
+    return (
+      project: project.copyWith(subtitles: updated),
+      newSelection: SelectedClipRef(track: TrackKind.subtitle, clipId: newSubId),
+    );
+  }
+
+  /// Extracts a video clip's audio stream into an independent [AudioClip] on
+  /// the Audio track and mutes the original video clip.
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      detachAudioFromVideoClip({
+    required CutkelProject project,
+    required String videoClipId,
+    required String newAudioClipId,
+  }) {
+    final slots = computeVideoSlots(project.videoClips);
+    final idx = slots.indexWhere((s) => s.clip.id == videoClipId);
+    if (idx < 0) return null;
+    final slot = slots[idx];
+    final asset = project.assetById(slot.clip.assetId);
+    if (asset == null || asset.type != MediaAssetType.video || !asset.hasAudio) {
+      return null;
+    }
+
+    final clip = slot.clip;
+    final detached = AudioClip(
+      id: newAudioClipId,
+      assetId: clip.assetId,
+      timelineStartMs: slot.timelineStartMs,
+      sourceInMs: clip.sourceInMs,
+      sourceOutMs: clip.sourceOutMs,
+      speed: clip.speed,
+      volume: clip.volume,
+      isMuted: false,
+      fadeInMs: clip.fadeInMs,
+      fadeOutMs: clip.fadeOutMs,
+    );
+
+    final updatedVideo = List<VideoClip>.from(project.videoClips);
+    updatedVideo[idx] = clip.copyWith(isMuted: true);
+
+    return (
+      project: project.copyWith(
+        videoClips: updatedVideo,
+        audioClips: <AudioClip>[...project.audioClips, detached],
+      ),
+      newSelection:
+          SelectedClipRef(track: TrackKind.audio, clipId: newAudioClipId),
+    );
+  }
+
+  /// Inserts a still-image freeze-frame clip at [playheadMs] on the Video
+  /// track, splitting the active clip when [playheadMs] falls inside it.
+  static ({CutkelProject project, SelectedClipRef newSelection})
+      insertFreezeFrame({
+    required CutkelProject project,
+    required MediaAsset freezeAsset,
+    required int playheadMs,
+    required String freezeClipId,
+    required String rightSplitClipId,
+    int durationMs = 3000,
+  }) {
+    final safeDuration = durationMs.clamp(
+      EditorConstants.minClipDurationMs,
+      EditorConstants.maxImageDurationMs,
+    );
+    final freezeClipBase = VideoClip(
+      id: freezeClipId,
+      assetId: freezeAsset.id,
+      sourceInMs: 0,
+      sourceOutMs: safeDuration,
+    );
+
+    final updatedAssets = project.assets.any((a) => a.id == freezeAsset.id)
+        ? project.assets
+        : <MediaAsset>[...project.assets, freezeAsset];
+    final updatedVideo = List<VideoClip>.from(project.videoClips);
+
+    if (updatedVideo.isEmpty) {
+      updatedVideo.add(freezeClipBase);
+      return (
+        project: project.copyWith(
+          assets: updatedAssets,
+          videoClips: updatedVideo,
+        ),
+        newSelection:
+            SelectedClipRef(track: TrackKind.video, clipId: freezeClipId),
+      );
+    }
+
+    final frame = resolveAt(project, playheadMs);
+    final slot = frame.videoSlot;
+    if (slot == null) {
+      updatedVideo.add(freezeClipBase);
+      return (
+        project: project.copyWith(
+          assets: updatedAssets,
+          videoClips: updatedVideo,
+        ),
+        newSelection:
+            SelectedClipRef(track: TrackKind.video, clipId: freezeClipId),
+      );
+    }
+
+    final orig = slot.clip;
+    final freezeClip = freezeClipBase.copyWith(
+      colorAdjustments: orig.colorAdjustments,
+      transform: orig.transform,
+    );
+
+    final leftTimelineMs = playheadMs - slot.timelineStartMs;
+    final rightTimelineMs = slot.timelineEndMs - playheadMs;
+
+    if (leftTimelineMs >= EditorConstants.minClipDurationMs &&
+        rightTimelineMs >= EditorConstants.minClipDurationMs) {
+      final splitSourceMs =
+          orig.sourceInMs + (leftTimelineMs * orig.clampedSpeed).round();
+      if (splitSourceMs > orig.sourceInMs && splitSourceMs < orig.sourceOutMs) {
+        final left = orig.copyWith(
+          sourceOutMs: splitSourceMs,
+          transitionOut: ClipTransition.none,
+          clearReversedCache: orig.isReversed,
+        );
+        final right = orig.copyWith(
+          id: rightSplitClipId,
+          sourceInMs: splitSourceMs,
+          clearReversedCache: orig.isReversed,
+        );
+        updatedVideo[slot.index] = left;
+        updatedVideo.insert(slot.index + 1, freezeClip);
+        updatedVideo.insert(slot.index + 2, right);
+        return (
+          project: project.copyWith(
+            assets: updatedAssets,
+            videoClips: updatedVideo,
+          ),
+          newSelection:
+              SelectedClipRef(track: TrackKind.video, clipId: freezeClipId),
+        );
+      }
+    }
+
+    final insertIdx =
+        leftTimelineMs < EditorConstants.minClipDurationMs
+            ? slot.index
+            : slot.index + 1;
+    updatedVideo.insert(insertIdx, freezeClip);
+    return (
+      project: project.copyWith(
+        assets: updatedAssets,
+        videoClips: updatedVideo,
+      ),
+      newSelection:
+          SelectedClipRef(track: TrackKind.video, clipId: freezeClipId),
+    );
+  }
+
+  static CutkelProject trimSubtitle({
+    required CutkelProject project,
+    required String subId,
+    int? newStartMs,
+    int? newEndMs,
+  }) {
+    final idx = project.subtitles.indexWhere((s) => s.id == subId);
+    if (idx < 0) return project;
+    final sub = project.subtitles[idx];
+    var start = newStartMs ?? sub.startMs;
+    var end = newEndMs ?? sub.endMs;
+    if (newStartMs != null && newEndMs == null) {
+      start = start.clamp(0, end - EditorConstants.minClipDurationMs);
+    } else if (newEndMs != null && newStartMs == null) {
+      if (end < start + EditorConstants.minClipDurationMs) {
+        end = start + EditorConstants.minClipDurationMs;
+      }
+    }
+    final updated = List<SubtitleEntry>.from(project.subtitles);
+    updated[idx] = sub.copyWith(startMs: start, endMs: end);
+    return project.copyWith(subtitles: updated);
   }
 
   static CutkelProject trimVideoClip({
@@ -720,6 +953,10 @@ abstract final class TimelineOps {
       TrackKind.text => project.copyWith(
           textClips:
               project.textClips.where((c) => c.id != target.clipId).toList(),
+        ),
+      TrackKind.subtitle => project.copyWith(
+          subtitles:
+              project.subtitles.where((s) => s.id != target.clipId).toList(),
         ),
       TrackKind.audio => project.copyWith(
           audioClips:

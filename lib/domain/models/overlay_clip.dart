@@ -1,5 +1,7 @@
 import '../../core/constants/editor_constants.dart';
+import 'clip_transform.dart';
 import 'color_adjustments.dart';
+import 'transform_keyframe.dart';
 
 /// Secondary Picture-in-Picture video or image overlay clip placed freely
 /// above the main Video track (below Text overlays).
@@ -16,6 +18,8 @@ class OverlayClip {
     this.scale = 0.34,
     this.opacity = 1.0,
     this.colorAdjustments = ColorAdjustments.neutral,
+    this.transform = ClipTransform.none,
+    this.keyframes = const <TransformKeyframe>[],
   });
 
   final String id;
@@ -36,6 +40,8 @@ class OverlayClip {
   final double opacity;
 
   final ColorAdjustments colorAdjustments;
+  final ClipTransform transform;
+  final List<TransformKeyframe> keyframes;
 
   int get sourceDurationMs {
     final diff = sourceOutMs - sourceInMs;
@@ -61,6 +67,8 @@ class OverlayClip {
     double? scale,
     double? opacity,
     ColorAdjustments? colorAdjustments,
+    ClipTransform? transform,
+    List<TransformKeyframe>? keyframes,
   }) {
     return OverlayClip(
       id: id ?? this.id,
@@ -74,6 +82,8 @@ class OverlayClip {
       scale: (scale ?? this.scale).clamp(0.1, 1.0),
       opacity: (opacity ?? this.opacity).clamp(0.0, 1.0),
       colorAdjustments: colorAdjustments ?? this.colorAdjustments,
+      transform: transform ?? this.transform,
+      keyframes: keyframes ?? this.keyframes,
     );
   }
 
@@ -89,6 +99,8 @@ class OverlayClip {
         'scale': scale,
         'opacity': opacity,
         'colorAdjustments': colorAdjustments.toJson(),
+        'transform': transform.toJson(),
+        'keyframes': keyframes.map((k) => k.toJson()).toList(),
       };
 
   factory OverlayClip.fromJson(Map<String, dynamic> json) => OverlayClip(
@@ -109,5 +121,12 @@ class OverlayClip {
         colorAdjustments: ColorAdjustments.fromJson(
           json['colorAdjustments'] as Map<String, dynamic>?,
         ),
+        transform: ClipTransform.fromJson(
+          json['transform'] as Map<String, dynamic>?,
+        ),
+        keyframes: (json['keyframes'] as List<dynamic>? ?? const <dynamic>[])
+            .cast<Map<String, dynamic>>()
+            .map(TransformKeyframe.fromJson)
+            .toList(),
       );
 }

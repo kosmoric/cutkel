@@ -259,6 +259,178 @@ class CliFfmpegExecutor implements FfmpegExecutor {
   }
 
   @override
+  Future<void> extractFullFramePng({
+    required String sourcePath,
+    required String outputPath,
+    required bool isImage,
+    int seekMs = 0,
+    String? vfFilter,
+  }) async {
+    final paths = await _requirePaths();
+    await File(outputPath).parent.create(recursive: true);
+
+    final args = <String>[
+      '-y',
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      if (!isImage && seekMs > 0) ...<String>[
+        '-ss',
+        (seekMs / 1000.0).toStringAsFixed(3),
+      ],
+      '-i',
+      sourcePath,
+      if (vfFilter != null && vfFilter.trim().isNotEmpty) ...<String>[
+        '-vf',
+        vfFilter,
+      ],
+      '-frames:v',
+      '1',
+      outputPath,
+    ];
+
+    final res = await Process.run(paths.ffmpegPath, args, runInShell: false);
+    if (res.exitCode != 0) {
+      if (!isImage && seekMs > 0) {
+        await extractFullFramePng(
+          sourcePath: sourcePath,
+          outputPath: outputPath,
+          isImage: true,
+          seekMs: 0,
+          vfFilter: vfFilter,
+        );
+        return;
+      }
+      throw CutkelException(
+        CutkelErrorCode.ffmpegFailed,
+        'Failed to capture frame PNG.',
+        details: res.stderr.toString().trim(),
+      );
+    }
+  }
+
+  @override
+  Future<String> renderReversedClip({
+    required String sourcePath,
+    required String outputPath,
+    required int sourceInMs,
+    required int sourceOutMs,
+    required bool hasAudio,
+    void Function(ExportProgress progress)? onProgress,
+    FfmpegCancelToken? cancelToken,
+  }) async {
+    final outFile = File(outputPath);
+    if (await outFile.exists() && await outFile.length() > 1024) {
+      return outputPath;
+    }
+
+    final paths = await _requirePaths();
+    await outFile.parent.create(recursive: true);
+    final partPath = '$outputPath.part.mp4';
+    final partFile = File(partPath);
+    if (await partFile.exists()) {
+      await partFile.delete();
+    }
+
+    final durMs = math.max(100, sourceOutMs - sourceInMs);
+    final inSec = (sourceInMs / 1000.0).toStringAsFixed(3);
+    final outSec = (sourceOutMs / 1000.0).toStringAsFixed(3);
+
+    final filter = hasAudio
+        ? '[0:v]trim=start=$inSec:end=$outSec,setpts=PTS-STARTPTS,reverse[v];'
+            '[0:a]atrim=start=$inSec:end=$outSec,asetpts=PTS-STARTPTS,areverse,'
+            'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a]'
+        : '[0:v]trim=start=$inSec:end=$outSec,setpts=PTS-STARTPTS,reverse[v]';
+
+    final args = <String>[
+      '-y',
+      '-hide_banner',
+      '-nostats',
+      '-progress',
+      'pipe:1',
+      '-i',
+      sourcePath,
+      '-filter_complex',
+      filter,
+      '-map',
+      '[v]',
+      if (hasAudio) ...<String>['-map', '[a]'],
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '18',
+      '-pix_fmt',
+      'yuv420p',
+      if (hasAudio) ...<String>['-c:a', 'aac', '-b:a', '192k'],
+      '-movflags',
+      '+faststart',
+      partPath,
+    ];
+
+    final process = await Process.start(
+      paths.ffmpegPath,
+      args,
+      runInShell: false,
+    );
+
+    var cancelled = false;
+    cancelToken?.onCancel(() {
+      cancelled = true;
+      process.kill();
+    });
+
+    final parser = FfmpegProgressParser(
+      totalDurationMs: durMs,
+      activeStage: 'Reversing clip...',
+      finalizingStage: 'Saving reversed cache...',
+    );
+    final stderrLines = <String>[];
+
+    final stdoutSub = process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      final update = parser.parseLine(line);
+      if (update != null) onProgress?.call(update);
+    });
+
+    final stderrSub = process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      if (stderrLines.length >= 40) stderrLines.removeAt(0);
+      stderrLines.add(line);
+    });
+
+    final exitCode = await process.exitCode;
+    await stdoutSub.cancel();
+    await stderrSub.cancel();
+
+    if (cancelled || (cancelToken?.isCancelled ?? false)) {
+      if (await partFile.exists()) await partFile.delete();
+      throw const CutkelException(
+        CutkelErrorCode.ffmpegCancelled,
+        'Reverse cancelled.',
+      );
+    }
+
+    if (exitCode != 0) {
+      if (await partFile.exists()) await partFile.delete();
+      throw CutkelException(
+        CutkelErrorCode.ffmpegFailed,
+        'Failed to reverse clip (exit code $exitCode).',
+        details: stderrLines.takeLast(10).join('\n'),
+      );
+    }
+
+    if (await outFile.exists()) await outFile.delete();
+    await partFile.rename(outputPath);
+    return outputPath;
+  }
+
+  @override
   Future<List<double>> extractWaveformPeaks({
     required String sourcePath,
     int bucketCount = 160,
@@ -348,7 +520,7 @@ class CliFfmpegExecutor implements FfmpegExecutor {
 
     final outputFile = File(outputPath);
     await outputFile.parent.create(recursive: true);
-    final partPath = '$outputPath.part.mp4';
+    final partPath = '$outputPath.part.${settings.format.extension}';
     final partFile = File(partPath);
     if (await partFile.exists()) {
       await partFile.delete();
@@ -361,7 +533,7 @@ class CliFfmpegExecutor implements FfmpegExecutor {
 
     _logger.info(
       'Export',
-      'Starting FFmpeg export (${plan.outputWidth}x${plan.outputHeight}@${plan.fps}fps, ${plan.totalDurationMs}ms)',
+      'Starting FFmpeg ${settings.format.label} export (${plan.outputWidth}x${plan.outputHeight}@${plan.fps}fps, ${plan.totalDurationMs}ms)',
     );
 
     final stopwatch = Stopwatch()..start();
@@ -377,7 +549,19 @@ class CliFfmpegExecutor implements FfmpegExecutor {
       process.kill();
     });
 
-    final parser = FfmpegProgressParser(totalDurationMs: plan.totalDurationMs);
+    final stageLabel = switch (settings.format) {
+      ExportFormat.mp4 => 'Encoding MP4...',
+      ExportFormat.gif => 'Generating optimized GIF...',
+      ExportFormat.mp3 => 'Exporting MP3 audio...',
+      ExportFormat.wav => 'Exporting WAV audio...',
+    };
+    final doneLabel = 'Finalizing ${settings.format.label}...';
+
+    final parser = FfmpegProgressParser(
+      totalDurationMs: plan.totalDurationMs,
+      activeStage: stageLabel,
+      finalizingStage: doneLabel,
+    );
     final stderrLines = <String>[];
 
     final stdoutSub = process.stdout

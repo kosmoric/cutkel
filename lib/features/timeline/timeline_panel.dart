@@ -11,7 +11,10 @@ import '../../domain/models/clip_transition.dart';
 import '../../domain/models/media_asset.dart';
 import '../../domain/models/overlay_clip.dart';
 import '../../domain/models/project.dart';
+import '../../domain/models/subtitle_entry.dart';
 import '../../domain/models/text_clip.dart';
+import '../../domain/models/transform_keyframe.dart';
+import '../../domain/models/video_clip.dart';
 import '../../domain/timeline/timeline_ops.dart';
 import '../editor/editor_controller.dart';
 import 'timeline_painters.dart';
@@ -26,6 +29,7 @@ class TimelinePanel extends StatefulWidget {
     required this.onSplit,
     required this.onAddText,
     required this.onImportQuick,
+    required this.onOpenVoiceover,
   });
 
   final EditorSessionController controller;
@@ -35,6 +39,7 @@ class TimelinePanel extends StatefulWidget {
   final VoidCallback onSplit;
   final VoidCallback onAddText;
   final VoidCallback onImportQuick;
+  final VoidCallback onOpenVoiceover;
 
   @override
   State<TimelinePanel> createState() => _TimelinePanelState();
@@ -44,13 +49,15 @@ class _TimelinePanelState extends State<TimelinePanel> {
   static const double _headerWidth = 108;
   static const double _rulerHeight = 28;
   static const double _textLaneHeight = 36;
+  static const double _subLaneHeight = 32;
   static const double _overlayLaneHeight = 42;
-  static const double _videoLaneHeight = 64;
+  static const double _videoLaneHeight = 68;
   static const double _audioLaneHeight = 54;
   static const double _trimHandleWidth = 7;
 
   final ScrollController _hScrollCtrl = ScrollController();
   double _lastViewportWidth = 800;
+  int? _activeSnapGuideMs;
 
   @override
   void dispose() {
@@ -58,14 +65,37 @@ class _TimelinePanelState extends State<TimelinePanel> {
     super.dispose();
   }
 
-  int _snapIfEnabled(int rawMs, {String? excludeClipId}) {
+  int _snapIfEnabled(int rawMs, {String? excludeClipId, bool showGuide = false}) {
     final s = widget.editorState;
-    if (!s.snapEnabled) return rawMs < 0 ? 0 : rawMs;
+    final clamped = rawMs < 0 ? 0 : rawMs;
+    if (!s.snapEnabled) {
+      if (showGuide && _activeSnapGuideMs != null) {
+        setState(() => _activeSnapGuideMs = null);
+      }
+      return clamped;
+    }
     final thresholdMs =
         ((EditorConstants.snapThresholdPx / s.pixelsPerSecond) * 1000).round();
-    final anchors =
-        TimelineOps.snapPoints(s.project, excludeClipId: excludeClipId);
-    return TimelineOps.snapTime(rawMs, anchors, thresholdMs);
+    final anchors = <int>{
+      ...TimelineOps.snapPoints(s.project, excludeClipId: excludeClipId),
+      widget.playheadMs.value,
+    }.toList()
+      ..sort();
+    final snapped = TimelineOps.snapTime(clamped, anchors, thresholdMs);
+    if (showGuide) {
+      final didSnap = snapped != clamped;
+      final nextGuide = didSnap ? snapped : null;
+      if (_activeSnapGuideMs != nextGuide) {
+        setState(() => _activeSnapGuideMs = nextGuide);
+      }
+    }
+    return snapped;
+  }
+
+  void _clearSnapGuide() {
+    if (_activeSnapGuideMs != null) {
+      setState(() => _activeSnapGuideMs = null);
+    }
   }
 
   int _dxToMs(double dx) =>
@@ -121,6 +151,11 @@ class _TimelinePanelState extends State<TimelinePanel> {
                                       height: 1,
                                       color: AppTheme.border,
                                     ),
+                                    _buildSubtitleLane(project, contentWidth),
+                                    const Divider(
+                                      height: 1,
+                                      color: AppTheme.border,
+                                    ),
                                     _buildOverlayLane(project, contentWidth),
                                     const Divider(
                                       height: 1,
@@ -143,6 +178,20 @@ class _TimelinePanelState extends State<TimelinePanel> {
                                     ),
                                   ],
                                 ),
+                                // Subtle white magnetic snap guide line
+                                if (_activeSnapGuideMs != null)
+                                  Positioned(
+                                    left: _msToPx(_activeSnapGuideMs!) - 0.5,
+                                    top: 0,
+                                    bottom: 0,
+                                    child: IgnorePointer(
+                                      child: Container(
+                                        width: 1,
+                                        color: AppTheme.accent
+                                            .withValues(alpha: 0.72),
+                                      ),
+                                    ),
+                                  ),
                                 // Pure white Playhead line & handle
                                 ValueListenableBuilder<int>(
                                   valueListenable: widget.playheadMs,
@@ -202,90 +251,127 @@ class _TimelinePanelState extends State<TimelinePanel> {
     final hasSelection = state.selection != null;
     return Container(
       height: 42,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       color: AppTheme.surface,
-      child: Row(
-        children: <Widget>[
-          IconButton(
-            tooltip: 'Undo (Ctrl+Z)',
-            visualDensity: VisualDensity.compact,
-            onPressed: state.canUndo ? widget.controller.undo : null,
-            icon: const Icon(Icons.undo, size: 17),
-          ),
-          IconButton(
-            tooltip: 'Redo (Ctrl+Y)',
-            visualDensity: VisualDensity.compact,
-            onPressed: state.canRedo ? widget.controller.redo : null,
-            icon: const Icon(Icons.redo, size: 17),
-          ),
-          const SizedBox(width: 6),
-          Container(width: 1, height: 18, color: AppTheme.border),
-          const SizedBox(width: 10),
-          _toolButton(
-            icon: Icons.content_cut,
-            label: 'Split',
-            tooltip: 'Split clip at playhead (S / Ctrl+B)',
-            onTap: widget.onSplit,
-          ),
-          const SizedBox(width: 6),
-          _toolButton(
-            icon: Icons.delete_outline,
-            label: 'Delete',
-            tooltip: 'Delete selected clip (Del)',
-            enabled: hasSelection,
-            onTap: hasSelection ? widget.controller.deleteSelected : null,
-          ),
-          const SizedBox(width: 6),
-          _toolButton(
-            icon: Icons.text_fields,
-            label: 'Text',
-            tooltip: 'Add text overlay at playhead',
-            onTap: widget.onAddText,
-          ),
-          const SizedBox(width: 12),
-          Container(width: 1, height: 18, color: AppTheme.border),
-          const SizedBox(width: 12),
-          _toolButton(
-            icon: Icons.align_horizontal_left,
-            label: 'Snap',
-            tooltip: 'Snap edges & playhead to clips',
-            active: state.snapEnabled,
-            onTap: widget.controller.toggleSnap,
-          ),
-          const Spacer(),
-          IconButton(
-            tooltip: 'Zoom out (Ctrl+-)',
-            visualDensity: VisualDensity.compact,
-            onPressed: widget.controller.zoomOut,
-            icon: const Icon(Icons.zoom_out, size: 17),
-          ),
-          SizedBox(
-            width: 120,
-            child: Slider(
-              value: state.pixelsPerSecond.clamp(
-                EditorConstants.minPixelsPerSecond,
-                EditorConstants.maxPixelsPerSecond,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            IconButton(
+              tooltip: 'Undo (Ctrl+Z)',
+              visualDensity: VisualDensity.compact,
+              onPressed: state.canUndo ? widget.controller.undo : null,
+              icon: const Icon(Icons.undo, size: 17),
+            ),
+            IconButton(
+              tooltip: 'Redo (Ctrl+Y)',
+              visualDensity: VisualDensity.compact,
+              onPressed: state.canRedo ? widget.controller.redo : null,
+              icon: const Icon(Icons.redo, size: 17),
+            ),
+            const SizedBox(width: 6),
+            Container(width: 1, height: 18, color: AppTheme.border),
+            const SizedBox(width: 8),
+            _toolButton(
+              icon: Icons.content_cut,
+              label: 'Split',
+              tooltip: 'Split clip at playhead (S / Ctrl+B)',
+              onTap: widget.onSplit,
+            ),
+            const SizedBox(width: 6),
+            _toolButton(
+              icon: Icons.delete_outline,
+              label: 'Delete',
+              tooltip: 'Delete selected clip (Del)',
+              enabled: hasSelection,
+              onTap: hasSelection ? widget.controller.deleteSelected : null,
+            ),
+            const SizedBox(width: 6),
+            _toolButton(
+              icon: Icons.text_fields,
+              label: 'Text',
+              tooltip: 'Add text overlay at playhead',
+              onTap: widget.onAddText,
+            ),
+            const SizedBox(width: 6),
+            _toolButton(
+              icon: Icons.subtitles_outlined,
+              label: 'Sub',
+              tooltip: 'Add manual subtitle entry at playhead',
+              onTap: () => widget.controller
+                  .addSubtitleEntry(atMs: widget.playheadMs.value),
+            ),
+            const SizedBox(width: 6),
+            _toolButton(
+              icon: Icons.mic_none_outlined,
+              label: 'Voice',
+              tooltip: 'Record local voiceover onto Audio track',
+              onTap: widget.onOpenVoiceover,
+            ),
+            const SizedBox(width: 6),
+            _toolButton(
+              icon: Icons.ac_unit,
+              label: 'Freeze',
+              tooltip: 'Insert 3s freeze frame at playhead',
+              onTap: () => widget.controller
+                  .freezeFrameAtPlayhead(widget.playheadMs.value),
+            ),
+            const SizedBox(width: 6),
+            _toolButton(
+              icon: Icons.diamond_outlined,
+              label: 'Keyframe',
+              tooltip: 'Add / update keyframe at playhead (K)',
+              enabled: hasSelection &&
+                  state.selection!.track != TrackKind.audio &&
+                  state.selection!.track != TrackKind.subtitle,
+              onTap: () => widget.controller
+                  .upsertKeyframeAtPlayhead(widget.playheadMs.value),
+            ),
+            const SizedBox(width: 10),
+            Container(width: 1, height: 18, color: AppTheme.border),
+            const SizedBox(width: 10),
+            _toolButton(
+              icon: Icons.align_horizontal_left,
+              label: 'Snap',
+              tooltip: 'Magnetic snap to clip edges & playhead',
+              active: state.snapEnabled,
+              onTap: widget.controller.toggleSnap,
+            ),
+            const SizedBox(width: 22),
+            IconButton(
+              tooltip: 'Zoom out (−)',
+              visualDensity: VisualDensity.compact,
+              onPressed: widget.controller.zoomOut,
+              icon: const Icon(Icons.zoom_out, size: 17),
+            ),
+            SizedBox(
+              width: 110,
+              child: Slider(
+                value: state.pixelsPerSecond.clamp(
+                  EditorConstants.minPixelsPerSecond,
+                  EditorConstants.maxPixelsPerSecond,
+                ),
+                min: EditorConstants.minPixelsPerSecond,
+                max: EditorConstants.maxPixelsPerSecond,
+                onChanged: widget.controller.setZoom,
               ),
-              min: EditorConstants.minPixelsPerSecond,
-              max: EditorConstants.maxPixelsPerSecond,
-              onChanged: widget.controller.setZoom,
             ),
-          ),
-          IconButton(
-            tooltip: 'Zoom in (Ctrl++)',
-            visualDensity: VisualDensity.compact,
-            onPressed: widget.controller.zoomIn,
-            icon: const Icon(Icons.zoom_in, size: 17),
-          ),
-          TextButton(
-            onPressed: () => widget.controller.fitToWidth(_lastViewportWidth),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              minimumSize: const Size(0, 28),
+            IconButton(
+              tooltip: 'Zoom in (+)',
+              visualDensity: VisualDensity.compact,
+              onPressed: widget.controller.zoomIn,
+              icon: const Icon(Icons.zoom_in, size: 17),
             ),
-            child: const Text('Fit', style: TextStyle(fontSize: 11.5)),
-          ),
-        ],
+            TextButton(
+              onPressed: () => widget.controller.fitToWidth(_lastViewportWidth),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                minimumSize: const Size(0, 28),
+              ),
+              child: const Text('Fit', style: TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -308,7 +394,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
         onTap: enabled ? onTap : null,
         child: Container(
           height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 9),
           decoration: BoxDecoration(
             color: active ? AppTheme.accent : AppTheme.elevated,
             borderRadius: BorderRadius.circular(6),
@@ -319,7 +405,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(icon, size: 14, color: fg),
+              Icon(icon, size: 13.5, color: fg),
               const SizedBox(width: 5),
               Text(
                 label,
@@ -364,6 +450,12 @@ class _TimelinePanelState extends State<TimelinePanel> {
             height: _textLaneHeight,
             icon: Icons.title,
             label: 'Text',
+          ),
+          const Divider(height: 1, color: AppTheme.border),
+          _trackHeaderCell(
+            height: _subLaneHeight,
+            icon: Icons.subtitles_outlined,
+            label: 'Sub',
           ),
           const Divider(height: 1, color: AppTheme.border),
           _trackHeaderCell(
@@ -454,9 +546,10 @@ class _TimelinePanelState extends State<TimelinePanel> {
       },
       onHorizontalDragUpdate: (details) {
         final rawMs = _dxToMs(details.localPosition.dx);
-        widget.onSeek(_snapIfEnabled(rawMs), exact: false);
+        widget.onSeek(_snapIfEnabled(rawMs, showGuide: true), exact: false);
       },
       onHorizontalDragEnd: (_) {
+        _clearSnapGuide();
         widget.onSeek(widget.playheadMs.value, exact: true);
       },
       child: MouseRegion(
@@ -523,14 +616,21 @@ class _TimelinePanelState extends State<TimelinePanel> {
           final current = widget.editorState.project.textClipById(clip.id);
           if (current == null) return;
           final rawStart = current.timelineStartMs + _dxToMs(d.delta.dx);
-          final snapped = _snapIfEnabled(rawStart, excludeClipId: clip.id);
+          final snapped = _snapIfEnabled(
+            rawStart,
+            excludeClipId: clip.id,
+            showGuide: true,
+          );
           widget.controller.updateTextClip(
             clip.id,
             timelineStartMs: snapped < 0 ? 0 : snapped,
             recordUndo: false,
           );
         },
-        onHorizontalDragEnd: (_) => widget.controller.endGesture(),
+        onHorizontalDragEnd: (_) {
+          _clearSnapGuide();
+          widget.controller.endGesture();
+        },
         child: _ClipFrame(
           color: AppTheme.clipTextBg,
           borderColor:
@@ -554,19 +654,172 @@ class _TimelinePanelState extends State<TimelinePanel> {
           },
           onTrimStart: widget.controller.beginGesture,
           onTrimEnd: widget.controller.endGesture,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.title,
+                      size: 12,
+                      color: AppTheme.textPrimary,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        clip.text.isEmpty
+                            ? 'Text'
+                            : clip.text.replaceAll('\n', ' '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: containsRtlCharacters(clip.text)
+                            ? TextDirection.rtl
+                            : TextDirection.ltr,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              ..._buildKeyframeDiamonds(
+                keyframes: clip.keyframes,
+                clipStartMs: clip.timelineStartMs,
+                clipWidth: width,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSubtitleLane(CutkelProject project, double contentWidth) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTapDown: (details) {
+        widget.controller.selectClip(null);
+        widget.onSeek(
+          _snapIfEnabled(_dxToMs(details.localPosition.dx)),
+          exact: true,
+        );
+      },
+      child: Container(
+        height: _subLaneHeight,
+        width: contentWidth,
+        color: AppTheme.timelineTrackBg,
+        child: project.subtitles.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.only(left: 14),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Manual .srt subtitles — click Sub above or import .srt in the Text tab',
+                    style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                  ),
+                ),
+              )
+            : Stack(
+                children: project.subtitles
+                    .map(_buildSubtitleClipWidget)
+                    .toList(),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildSubtitleClipWidget(SubtitleEntry sub) {
+    final left = _msToPx(sub.startMs);
+    final width = math.max(24.0, _msToPx(sub.durationMs));
+    final selected = widget.editorState.selection ==
+        SelectedClipRef(track: TrackKind.subtitle, clipId: sub.id);
+
+    return Positioned(
+      left: left,
+      top: 4,
+      width: width,
+      height: _subLaneHeight - 8,
+      child: GestureDetector(
+        onTap: () => widget.controller.selectClip(
+          SelectedClipRef(track: TrackKind.subtitle, clipId: sub.id),
+        ),
+        onHorizontalDragStart: (_) {
+          widget.controller.selectClip(
+            SelectedClipRef(track: TrackKind.subtitle, clipId: sub.id),
+          );
+          widget.controller.beginGesture();
+        },
+        onHorizontalDragUpdate: (d) {
+          final current = widget.editorState.project.subtitleById(sub.id);
+          if (current == null) return;
+          final rawStart = current.startMs + _dxToMs(d.delta.dx);
+          final snapped = _snapIfEnabled(
+            rawStart,
+            excludeClipId: sub.id,
+            showGuide: true,
+          );
+          final clampedStart = snapped < 0 ? 0 : snapped;
+          widget.controller.updateSubtitleEntry(
+            sub.id,
+            startMs: clampedStart,
+            endMs: clampedStart + current.durationMs,
+            recordUndo: false,
+          );
+        },
+        onHorizontalDragEnd: (_) {
+          _clearSnapGuide();
+          widget.controller.endGesture();
+        },
+        child: _ClipFrame(
+          color: AppTheme.clipTextBg,
+          borderColor:
+              selected ? AppTheme.clipSelectedBorder : AppTheme.clipTextBorder,
+          selected: selected,
+          onTrimLeft: (dx) {
+            final current = widget.editorState.project.subtitleById(sub.id);
+            if (current == null) return;
+            widget.controller.trimSubtitleEntry(
+              sub.id,
+              newStartMs: current.startMs + _dxToMs(dx),
+            );
+          },
+          onTrimRight: (dx) {
+            final current = widget.editorState.project.subtitleById(sub.id);
+            if (current == null) return;
+            widget.controller.trimSubtitleEntry(
+              sub.id,
+              newEndMs: current.endMs + _dxToMs(dx),
+            );
+          },
+          onTrimStart: widget.controller.beginGesture,
+          onTrimEnd: widget.controller.endGesture,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
               children: <Widget>[
-                const Icon(Icons.title, size: 12, color: AppTheme.textPrimary),
+                const Icon(
+                  Icons.subtitles_outlined,
+                  size: 11,
+                  color: AppTheme.textSecondary,
+                ),
                 const SizedBox(width: 5),
                 Expanded(
                   child: Text(
-                    clip.text.isEmpty ? 'Text' : clip.text.replaceAll('\n', ' '),
+                    sub.text.isEmpty
+                        ? 'Subtitle'
+                        : sub.text.replaceAll('\n', ' '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    textDirection: containsRtlCharacters(sub.text)
+                        ? TextDirection.rtl
+                        : TextDirection.ltr,
                     style: const TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 10,
                       fontWeight: FontWeight.w500,
                       color: AppTheme.textPrimary,
                     ),
@@ -640,14 +893,21 @@ class _TimelinePanelState extends State<TimelinePanel> {
           final current = widget.editorState.project.overlayClipById(clip.id);
           if (current == null) return;
           final rawStart = current.timelineStartMs + _dxToMs(d.delta.dx);
-          final snapped = _snapIfEnabled(rawStart, excludeClipId: clip.id);
+          final snapped = _snapIfEnabled(
+            rawStart,
+            excludeClipId: clip.id,
+            showGuide: true,
+          );
           widget.controller.updateOverlayClip(
             clip.id,
             timelineStartMs: snapped < 0 ? 0 : snapped,
             recordUndo: false,
           );
         },
-        onHorizontalDragEnd: (_) => widget.controller.endGesture(),
+        onHorizontalDragEnd: (_) {
+          _clearSnapGuide();
+          widget.controller.endGesture();
+        },
         child: _ClipFrame(
           color: AppTheme.clipOverlayBg,
           borderColor: selected
@@ -668,32 +928,42 @@ class _TimelinePanelState extends State<TimelinePanel> {
           },
           onTrimStart: widget.controller.beginGesture,
           onTrimEnd: widget.controller.endGesture,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Row(
-              children: <Widget>[
-                const Icon(
-                  Icons.picture_in_picture_alt_outlined,
-                  size: 12,
-                  color: AppTheme.textPrimary,
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    asset?.displayName ?? 'Overlay',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w500,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.picture_in_picture_alt_outlined,
+                      size: 12,
                       color: AppTheme.textPrimary,
                     ),
-                  ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        asset?.displayName ?? 'Overlay',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                    if (clip.opacity < 0.99)
+                      _miniBadge('${(clip.opacity * 100).round()}%'),
+                  ],
                 ),
-                if (clip.opacity < 0.99)
-                  _miniBadge('${(clip.opacity * 100).round()}%'),
-              ],
-            ),
+              ),
+              ..._buildKeyframeDiamonds(
+                keyframes: clip.keyframes,
+                clipStartMs: clip.timelineStartMs,
+                clipWidth: width,
+              ),
+            ],
           ),
         ),
       ),
@@ -761,7 +1031,6 @@ class _TimelinePanelState extends State<TimelinePanel> {
         child: Stack(
           children: <Widget>[
             for (final slot in slots) _buildVideoClipWidget(project, slot),
-            // Transition boundary badges between adjacent clips
             for (var i = 0; i < slots.length - 1; i++)
               _buildTransitionJunction(slots[i], slots[i + 1]),
           ],
@@ -865,11 +1134,17 @@ class _TimelinePanelState extends State<TimelinePanel> {
             ),
             childWhenDragging: Opacity(
               opacity: 0.3,
-              child: _videoClipContent(asset, clip, thumbs),
+              child: _videoClipContent(asset, slot, thumbs, width),
             ),
             child: GestureDetector(
               onTap: () => widget.controller.selectClip(
                 SelectedClipRef(track: TrackKind.video, clipId: clip.id),
+              ),
+              onSecondaryTapDown: (details) => _showVideoContextMenu(
+                details.globalPosition,
+                project,
+                clip,
+                asset,
               ),
               child: _ClipFrame(
                 color: AppTheme.clipVideoBg,
@@ -899,7 +1174,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                     newSourceOutMs: current.sourceOutMs + srcDelta,
                   );
                 },
-                child: _videoClipContent(asset, clip, thumbs),
+                child: _videoClipContent(asset, slot, thumbs, width),
               ),
             ),
           );
@@ -908,15 +1183,146 @@ class _TimelinePanelState extends State<TimelinePanel> {
     );
   }
 
+  Future<void> _showVideoContextMenu(
+    Offset globalPosition,
+    CutkelProject project,
+    VideoClip clip,
+    MediaAsset? asset,
+  ) async {
+    widget.controller.selectClip(
+      SelectedClipRef(track: TrackKind.video, clipId: clip.id),
+    );
+    final canDetach =
+        asset != null && asset.type == MediaAssetType.video && asset.hasAudio;
+    final choice = await showMenu<String>(
+      context: context,
+      color: AppTheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: const BorderSide(color: AppTheme.border),
+      ),
+      position: RelativeRect.fromLTRB(
+        globalPosition.dx,
+        globalPosition.dy,
+        globalPosition.dx + 1,
+        globalPosition.dy + 1,
+      ),
+      items: <PopupMenuEntry<String>>[
+        if (canDetach)
+          const PopupMenuItem<String>(
+            value: 'detach',
+            child: Row(
+              children: <Widget>[
+                Icon(Icons.call_split, size: 15, color: AppTheme.textPrimary),
+                SizedBox(width: 8),
+                Text('Detach Audio', style: TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+        const PopupMenuItem<String>(
+          value: 'freeze',
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.ac_unit, size: 15, color: AppTheme.textPrimary),
+              SizedBox(width: 8),
+              Text('Freeze Frame (3s)', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+        if (asset != null && asset.type == MediaAssetType.video)
+          PopupMenuItem<String>(
+            value: 'reverse',
+            child: Row(
+              children: <Widget>[
+                const Icon(
+                  Icons.fast_rewind_outlined,
+                  size: 15,
+                  color: AppTheme.textPrimary,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  clip.isReversed ? 'Unreverse Clip' : 'Reverse Clip',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        const PopupMenuItem<String>(
+          value: 'keyframe',
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.diamond_outlined, size: 15, color: AppTheme.textPrimary),
+              SizedBox(width: 8),
+              Text('Add Keyframe', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+        const PopupMenuItem<String>(
+          value: 'split',
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.content_cut, size: 15, color: AppTheme.textPrimary),
+              SizedBox(width: 8),
+              Text('Split at Playhead', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(height: 1),
+        const PopupMenuItem<String>(
+          value: 'delete',
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.delete_outline, size: 15, color: AppTheme.textPrimary),
+              SizedBox(width: 8),
+              Text('Delete Clip', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'detach':
+        widget.controller.detachAudioFromVideo(clip.id);
+      case 'freeze':
+        widget.controller.freezeFrameAtPlayhead(widget.playheadMs.value);
+      case 'reverse':
+        widget.controller.toggleReverseVideoClip(clip.id);
+      case 'keyframe':
+        widget.controller.upsertKeyframeAtPlayhead(
+          widget.playheadMs.value,
+          target: SelectedClipRef(track: TrackKind.video, clipId: clip.id),
+        );
+      case 'split':
+        widget.onSplit();
+      case 'delete':
+        widget.controller.deleteSelected();
+    }
+  }
+
   Widget _videoClipContent(
     MediaAsset? asset,
-    dynamic clip,
+    VideoClipSlot slot,
     List<String> thumbs,
+    double clipWidth,
   ) {
-    final speed = (clip.clampedSpeed as double);
-    final isMuted = (clip.isMuted as bool);
+    final clip = slot.clip;
+    final project = widget.editorState.project;
+    final speed = clip.clampedSpeed;
+    final isMuted = clip.isMuted;
     final isImage = asset?.type == MediaAssetType.image;
-    final hasColor = !(clip.colorAdjustments.isNeutral as bool);
+    final hasColor = !clip.colorAdjustments.isNeutral;
+    final hasTransform = !clip.transform.isIdentity;
+    final hasFade = clip.fadeInMs > 0 || clip.fadeOutMs > 0;
+    final isReversing =
+        widget.editorState.reversingClipIds.contains(clip.id);
+    final peaks = (!isImage && asset?.hasAudio == true)
+        ? (widget.editorState.waveformsByAssetId[clip.assetId] ??
+            const <double>[])
+        : const <double>[];
+    final assetDur = math.max(1, asset?.durationMs ?? clip.sourceOutMs);
+    final tlDur = math.max(1, slot.timelineDurationMs);
 
     return Stack(
       fit: StackFit.expand,
@@ -948,6 +1354,27 @@ class _TimelinePanelState extends State<TimelinePanel> {
             ),
           ),
         ),
+        if (peaks.isNotEmpty)
+          Positioned(
+            left: 2,
+            right: 2,
+            bottom: 2,
+            height: (_videoLaneHeight - 10) * 0.42,
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: AudioWaveformPainter(
+                  peaks: peaks,
+                  color: AppTheme.textPrimary.withValues(alpha: 0.72),
+                  inRatio: clip.sourceInMs / assetDur,
+                  outRatio: clip.sourceOutMs / assetDur,
+                  volume: clip.volume,
+                  isMuted: isMuted || project.videoTrackMuted,
+                  fadeInRatio: clip.fadeInMs / tlDur,
+                  fadeOutRatio: clip.fadeOutMs / tlDur,
+                ),
+              ),
+            ),
+          ),
         Positioned(
           left: 10,
           right: 10,
@@ -975,6 +1402,22 @@ class _TimelinePanelState extends State<TimelinePanel> {
                   ),
                 ),
               ),
+              if (isReversing)
+                const Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: SizedBox(
+                    width: 11,
+                    height: 11,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.5,
+                      color: AppTheme.accent,
+                    ),
+                  ),
+                )
+              else if (clip.isReversed)
+                _miniBadge('REV'),
+              if (hasFade) _miniBadge('F'),
+              if (hasTransform) _miniBadge('XF'),
               if (hasColor) _miniBadge('ADJ'),
               if (isImage)
                 _miniBadge('IMG')
@@ -992,8 +1435,43 @@ class _TimelinePanelState extends State<TimelinePanel> {
             ],
           ),
         ),
+        ..._buildKeyframeDiamonds(
+          keyframes: clip.keyframes,
+          clipStartMs: slot.timelineStartMs,
+          clipWidth: clipWidth,
+        ),
       ],
     );
+  }
+
+  /// Renders crisp pure-white diamond markers along the bottom edge of a clip
+  /// for each keyframe timestamp.
+  List<Widget> _buildKeyframeDiamonds({
+    required List<TransformKeyframe> keyframes,
+    required int clipStartMs,
+    required double clipWidth,
+  }) {
+    if (keyframes.isEmpty) return const <Widget>[];
+    return keyframes.map((kf) {
+      final localX = _msToPx(kf.timeOffsetMs).clamp(6.0, clipWidth - 6.0);
+      return Positioned(
+        left: localX - 4,
+        bottom: 4,
+        child: IgnorePointer(
+          child: Transform.rotate(
+            angle: math.pi / 4,
+            child: Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: AppTheme.accent,
+                border: Border.all(color: AppTheme.background, width: 1),
+              ),
+            ),
+          ),
+        ),
+      );
+    }).toList();
   }
 
   Widget _buildAudioLane(CutkelProject project, double contentWidth) {
@@ -1028,6 +1506,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
     final peaks = widget.editorState.waveformsByAssetId[clip.assetId] ??
         const <double>[];
     final assetDur = math.max(1, asset?.durationMs ?? clip.sourceOutMs);
+    final tlDur = math.max(1, clip.timelineDurationMs);
+    final hasFade = clip.fadeInMs > 0 || clip.fadeOutMs > 0;
 
     return Positioned(
       left: left,
@@ -1048,14 +1528,21 @@ class _TimelinePanelState extends State<TimelinePanel> {
           final current = widget.editorState.project.audioClipById(clip.id);
           if (current == null) return;
           final rawStart = current.timelineStartMs + _dxToMs(d.delta.dx);
-          final snapped = _snapIfEnabled(rawStart, excludeClipId: clip.id);
+          final snapped = _snapIfEnabled(
+            rawStart,
+            excludeClipId: clip.id,
+            showGuide: true,
+          );
           widget.controller.updateAudioClip(
             clip.id,
             timelineStartMs: snapped < 0 ? 0 : snapped,
             recordUndo: false,
           );
         },
-        onHorizontalDragEnd: (_) => widget.controller.endGesture(),
+        onHorizontalDragEnd: (_) {
+          _clearSnapGuide();
+          widget.controller.endGesture();
+        },
         child: _ClipFrame(
           color: AppTheme.clipAudioBg,
           borderColor:
@@ -1088,6 +1575,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
                     outRatio: clip.sourceOutMs / assetDur,
                     volume: clip.volume,
                     isMuted: clip.isMuted || project.audioTrackMuted,
+                    fadeInRatio: clip.fadeInMs / tlDur,
+                    fadeOutRatio: clip.fadeOutMs / tlDur,
                   ),
                 ),
               ),
@@ -1115,6 +1604,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                         ),
                       ),
                     ),
+                    if (hasFade) _miniBadge('F'),
                     if (clip.isMuted)
                       const Icon(
                         Icons.volume_off_outlined,

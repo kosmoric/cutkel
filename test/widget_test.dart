@@ -1,13 +1,15 @@
-import 'dart:ui';
-
 import 'package:cutkel/app.dart';
+import 'package:cutkel/domain/models/media_asset.dart';
 import 'package:cutkel/domain/models/project.dart';
+import 'package:cutkel/domain/models/video_clip.dart';
+import 'package:cutkel/features/export/export_dialog.dart';
 import 'package:cutkel/features/projects/projects_controller.dart';
 import 'package:cutkel/services/providers.dart';
 import 'package:cutkel/services/storage/local_project_repository.dart';
 import 'package:cutkel/services/storage/settings_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 class _EmptyProjectListNotifier extends ProjectListNotifier {
   @override
@@ -91,7 +93,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.0.0 · MIT License'), findsOneWidget);
+    expect(find.text('v1.1.0 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -101,5 +103,77 @@ void main() {
     expect(find.text('Scankel'), findsOneWidget);
     expect(find.text('github.com/kosmoric/cutkel'), findsOneWidget);
     expect(find.text('github.com/kosmoric/scankel'), findsOneWidget);
+  });
+
+  testWidgets('Pro Export Dialog fits cleanly on both desktop and mobile', (tester) async {
+    final project = CutkelProject(
+      id: 'p_exp',
+      name: 'Export Layout Test',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      assets: const <MediaAsset>[
+        MediaAsset(
+          id: 'v1',
+          type: MediaAssetType.video,
+          path: 'C:/fake/v.mp4',
+          displayName: 'v.mp4',
+          durationMs: 10000,
+          hasAudio: true,
+        ),
+      ],
+      videoClips: const <VideoClip>[
+        VideoClip(id: 'vc1', assetId: 'v1', sourceInMs: 0, sourceOutMs: 10000),
+      ],
+    );
+
+    for (final size in <Size>[const Size(1280, 720), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            projectRepositoryProvider.overrideWithValue(
+              LocalProjectRepository(rootOverridePath: r'C:\Cutkel\build\test_tmp'),
+            ),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: TextButton(
+                  onPressed: () => showExportDialog(
+                    context: ctx,
+                    project: project,
+                    projectDir: r'C:\Cutkel\build\test_tmp\p_exp',
+                  ),
+                  child: const Text('Open Export'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open Export'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Export MP4'), findsWidgets);
+      expect(find.text('2160p'), findsOneWidget);
+      await tester.tap(find.text('Custom'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('GIF'));
+      await tester.pumpAndSettle();
+      expect(find.text('Export GIF'), findsWidgets);
+      await tester.tap(find.text('MP3'));
+      await tester.pumpAndSettle();
+      expect(find.text('Export MP3'), findsWidgets);
+      await tester.tap(find.text('WAV'));
+      await tester.pumpAndSettle();
+      expect(find.text('Export WAV'), findsWidgets);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    }
+
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
   });
 }

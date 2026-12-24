@@ -1,16 +1,22 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/editor_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
 import '../../../domain/models/audio_clip.dart';
+import '../../../domain/models/canvas_background.dart';
+import '../../../domain/models/clip_transform.dart';
 import '../../../domain/models/clip_transition.dart';
 import '../../../domain/models/color_adjustments.dart';
 import '../../../domain/models/media_asset.dart';
 import '../../../domain/models/overlay_clip.dart';
 import '../../../domain/models/project.dart';
+import '../../../domain/models/subtitle_entry.dart';
 import '../../../domain/models/text_clip.dart';
+import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/models/video_clip.dart';
+import '../../../domain/timeline/timeline_ops.dart';
 import '../editor_controller.dart';
 
 class ClipInspectorPanel extends StatefulWidget {
@@ -18,10 +24,16 @@ class ClipInspectorPanel extends StatefulWidget {
     super.key,
     required this.controller,
     required this.editorState,
+    required this.playheadMs,
+    required this.onSeek,
+    this.fullWidth = false,
   });
 
   final EditorSessionController controller;
   final EditorState editorState;
+  final int playheadMs;
+  final ValueChanged<int> onSeek;
+  final bool fullWidth;
 
   @override
   State<ClipInspectorPanel> createState() => _ClipInspectorPanelState();
@@ -29,11 +41,15 @@ class ClipInspectorPanel extends StatefulWidget {
 
 class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
   final TextEditingController _textCtrl = TextEditingController();
+  final TextEditingController _subTextCtrl = TextEditingController();
+  final Uuid _uuid = const Uuid();
   String? _boundTextClipId;
+  String? _boundSubId;
 
   @override
   void dispose() {
     _textCtrl.dispose();
+    _subTextCtrl.dispose();
     super.dispose();
   }
 
@@ -59,6 +75,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             headerTitle =
                 asset?.type == MediaAssetType.image ? 'Image Clip' : 'Video Clip';
             content = _buildVideoInspector(
+              project: state.project,
               clip: clip,
               asset: asset,
               index: idx,
@@ -91,11 +108,19 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             headerTitle = 'Text Overlay';
             content = _buildTextInspector(clip);
           }
+        case TrackKind.subtitle:
+          final sub = state.project.subtitleById(sel.clipId);
+          if (sub == null) {
+            content = _buildProjectSummary(state.project);
+          } else {
+            headerTitle = 'Subtitle Entry';
+            content = _buildSubtitleInspector(state.project, sub);
+          }
       }
     }
 
     return Container(
-      width: 296,
+      width: widget.fullWidth ? null : 304,
       color: AppTheme.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -156,7 +181,12 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         _kv('Video Clips', '${project.videoClips.length}'),
         _kv('PiP Overlays', '${project.overlayClips.length}'),
         _kv('Text Overlays', '${project.textClips.length}'),
+        _kv('Subtitles', '${project.subtitles.length}'),
         _kv('Audio Clips', '${project.audioClips.length}'),
+        const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildCanvasBackgroundSection(project),
         const SizedBox(height: 18),
         const Divider(color: AppTheme.border),
         const SizedBox(height: 14),
@@ -164,16 +194,45 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         const SizedBox(height: 10),
         _shortcutRow('Space', 'Play / Pause'),
         _shortcutRow('S / Ctrl+B', 'Split at playhead'),
-        _shortcutRow('Delete', 'Delete selected clip'),
-        _shortcutRow('M', 'Mute selected clip'),
+        _shortcutRow('Delete', 'Remove selected clip'),
+        _shortcutRow('K', 'Add / update keyframe'),
         _shortcutRow('Ctrl+Z / Y', 'Undo / Redo'),
-        _shortcutRow('Ctrl+±', 'Zoom timeline'),
-        _shortcutRow('← / →', 'Nudge playhead'),
+        _shortcutRow('+ / −', 'Zoom timeline'),
+        _shortcutRow('← / →', 'Frame scrub (~1 frame)'),
+        _shortcutRow('?', 'All shortcuts'),
+      ],
+    );
+  }
+
+  Widget _buildCanvasBackgroundSection(CutkelProject project) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _sectionLabel('CANVAS BACKGROUND'),
+        const SizedBox(height: 8),
+        Row(
+          children: CanvasBackgroundMode.values.map((mode) {
+            final active = project.canvasBackground == mode;
+            return Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  right: mode == CanvasBackgroundMode.values.last ? 0 : 6,
+                ),
+                child: _presetChip(
+                  mode.label,
+                  active,
+                  () => widget.controller.setCanvasBackground(mode),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
       ],
     );
   }
 
   Widget _buildVideoInspector({
+    required CutkelProject project,
     required VideoClip clip,
     required MediaAsset? asset,
     required int index,
@@ -181,6 +240,10 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
   }) {
     final isImage = asset?.type == MediaAssetType.image;
     final hasNextClip = index < totalCount - 1;
+    final slots = TimelineOps.computeVideoSlots(project.videoClips);
+    final slot = index >= 0 && index < slots.length ? slots[index] : null;
+    final clipStartMs = slot?.timelineStartMs ?? 0;
+    final clipDurationMs = slot?.timelineDurationMs ?? clip.timelineDurationMs;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -205,7 +268,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             color: AppTheme.textMuted,
           ),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
         if (isImage) ...<Widget>[
           _sectionLabel('DISPLAY DURATION'),
           const SizedBox(height: 6),
@@ -274,7 +337,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
               color: AppTheme.textMuted,
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           _sectionLabel('SPEED (${_fmtSpeed(clip.clampedSpeed)}x)'),
           Slider(
             value: clip.clampedSpeed,
@@ -300,7 +363,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
               );
             }).toList(),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           Row(
             children: <Widget>[
               _sectionLabel('AUDIO (${(clip.volume * 100).round()}%)'),
@@ -336,12 +399,159 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             const Text(
               'Source clip has no audio stream.',
               style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+            )
+          else ...<Widget>[
+            _labeledSlider(
+              label: 'Fade In',
+              valueLabel: '${(clip.fadeInMs / 1000).toStringAsFixed(1)}s',
+              value: clip.fadeInMs / 1000.0,
+              min: 0.0,
+              max: 5.0,
+              onChangeStart: () => widget.controller.beginGesture(),
+              onChanged: (v) => widget.controller.updateVideoClip(
+                clip.id,
+                fadeInMs: (v * 1000).round(),
+                recordUndo: false,
+              ),
+              onChangeEnd: () => widget.controller.endGesture(),
             ),
+            _labeledSlider(
+              label: 'Fade Out',
+              valueLabel: '${(clip.fadeOutMs / 1000).toStringAsFixed(1)}s',
+              value: clip.fadeOutMs / 1000.0,
+              min: 0.0,
+              max: 5.0,
+              onChangeStart: () => widget.controller.beginGesture(),
+              onChanged: (v) => widget.controller.updateVideoClip(
+                clip.id,
+                fadeOutMs: (v * 1000).round(),
+                recordUndo: false,
+              ),
+              onChangeEnd: () => widget.controller.endGesture(),
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  minimumSize: const Size(0, 34),
+                ),
+                onPressed: () =>
+                    widget.controller.detachAudioFromVideo(clip.id),
+                icon: const Icon(Icons.call_split, size: 15),
+                label: const Text(
+                  'Detach Audio to Track',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+              ),
+            ),
+          ],
         ],
-        const SizedBox(height: 18),
-        const Divider(color: AppTheme.border),
         const SizedBox(height: 16),
-        // Basic Color Adjustments (Brightness, Contrast, Saturation, Exposure)
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _sectionLabel('FRAME & REVERSE'),
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  minimumSize: const Size(0, 34),
+                ),
+                onPressed: () =>
+                    widget.controller.freezeFrameAtPlayhead(widget.playheadMs),
+                icon: const Icon(Icons.ac_unit, size: 14),
+                label: const Text('Freeze 3s', style: TextStyle(fontSize: 11)),
+              ),
+            ),
+            if (!isImage) ...<Widget>[
+              const SizedBox(width: 6),
+              Expanded(
+                child: Builder(
+                  builder: (_) {
+                    final reversing = widget.editorState.reversingClipIds
+                        .contains(clip.id);
+                    return OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: clip.isReversed
+                            ? AppTheme.accent
+                            : AppTheme.elevated,
+                        foregroundColor: clip.isReversed
+                            ? AppTheme.onAccent
+                            : AppTheme.textPrimary,
+                        side: BorderSide(
+                          color: clip.isReversed
+                              ? AppTheme.accent
+                              : AppTheme.border,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        minimumSize: const Size(0, 34),
+                      ),
+                      onPressed: reversing
+                          ? null
+                          : () => widget.controller
+                              .toggleReverseVideoClip(clip.id),
+                      icon: reversing
+                          ? const SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.6,
+                                color: AppTheme.textPrimary,
+                              ),
+                            )
+                          : const Icon(Icons.fast_rewind_outlined, size: 14),
+                      label: Text(
+                        reversing
+                            ? 'Reversing'
+                            : (clip.isReversed ? 'Reversed' : 'Reverse'),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildCanvasBackgroundSection(project),
+        const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildTransformSection(
+          transform: clip.transform,
+          asset: asset,
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateVideoClip(
+            clip.id,
+            transform: next,
+            recordUndo: recordUndo,
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildKeyframeSection(
+          keyframes: clip.keyframes,
+          clipStartMs: clipStartMs,
+          clipDurationMs: clipDurationMs,
+          fallback: const EvaluatedTransform(),
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateVideoClip(
+            clip.id,
+            keyframes: next,
+            recordUndo: recordUndo,
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
         _buildColorSection(
           adjustments: clip.colorAdjustments,
           onChanged: (next, {required bool recordUndo}) =>
@@ -354,12 +564,12 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         if (hasNextClip) ...<Widget>[
           const SizedBox(height: 16),
           const Divider(color: AppTheme.border),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           _buildTransitionSection(clip),
         ],
-        const SizedBox(height: 18),
-        const Divider(color: AppTheme.border),
         const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
         _sectionLabel('REORDER ON VIDEO TRACK'),
         const SizedBox(height: 8),
         Row(
@@ -385,6 +595,406 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             ),
           ],
         ),
+      ],
+    );
+  }
+
+  Widget _buildTransformSection({
+    required ClipTransform transform,
+    required MediaAsset? asset,
+    required void Function(ClipTransform next, {required bool recordUndo})
+        onChanged,
+  }) {
+    final srcW = (asset?.width ?? 16).toDouble();
+    final srcH = (asset?.height ?? 9).toDouble();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _sectionLabel('CROP, ROTATE & FLIP'),
+            const Spacer(),
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: const Size(0, 24),
+              ),
+              onPressed: transform.isIdentity
+                  ? null
+                  : () => onChanged(ClipTransform.none, recordUndo: true),
+              child: const Text('Reset', style: TextStyle(fontSize: 11)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        // Rotate 90° & Flip H/V quick actions
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                  minimumSize: const Size(0, 32),
+                ),
+                onPressed: () => onChanged(
+                  transform.copyWith(
+                    rotationSteps90: (transform.rotationSteps90 + 1) % 4,
+                  ),
+                  recordUndo: true,
+                ),
+                icon: const Icon(Icons.rotate_right, size: 15),
+                label: Text(
+                  '${transform.rotationSteps90 * 90}°',
+                  style: AppTheme.monoStyle.copyWith(fontSize: 11),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _toggleIconChip(
+              icon: Icons.flip,
+              label: 'Flip H',
+              active: transform.flipHorizontal,
+              onTap: () => onChanged(
+                transform.copyWith(flipHorizontal: !transform.flipHorizontal),
+                recordUndo: true,
+              ),
+            ),
+            const SizedBox(width: 6),
+            _toggleIconChip(
+              icon: Icons.flip_camera_android_outlined,
+              label: 'Flip V',
+              active: transform.flipVertical,
+              onTap: () => onChanged(
+                transform.copyWith(flipVertical: !transform.flipVertical),
+                recordUndo: true,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _labeledSlider(
+          label: 'Fine angle',
+          valueLabel: '${transform.fineRotationDeg.toStringAsFixed(1)}°',
+          value: transform.fineRotationDeg,
+          min: -45.0,
+          max: 45.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => onChanged(
+            transform.copyWith(fineRotationDeg: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Crop presets',
+          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          children: CropRatioPreset.values.map((preset) {
+            return _presetChip(
+              preset.label,
+              preset == CropRatioPreset.free && !transform.hasCrop,
+              () {
+                if (preset.ratio == null) {
+                  onChanged(
+                    transform.copyWith(
+                      cropLeft: 0,
+                      cropTop: 0,
+                      cropRight: 0,
+                      cropBottom: 0,
+                    ),
+                    recordUndo: true,
+                  );
+                } else {
+                  onChanged(
+                    transform.withCropRatio(
+                      targetRatio: preset.ratio!,
+                      sourceWidth: srcW,
+                      sourceHeight: srcH,
+                    ),
+                    recordUndo: true,
+                  );
+                }
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 8),
+        _labeledSlider(
+          label: 'Crop Left',
+          valueLabel: '${(transform.cropLeft * 100).round()}%',
+          value: transform.cropLeft,
+          min: 0.0,
+          max: 0.45,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => onChanged(
+            transform.copyWith(cropLeft: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: 'Crop Right',
+          valueLabel: '${(transform.cropRight * 100).round()}%',
+          value: transform.cropRight,
+          min: 0.0,
+          max: 0.45,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => onChanged(
+            transform.copyWith(cropRight: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: 'Crop Top',
+          valueLabel: '${(transform.cropTop * 100).round()}%',
+          value: transform.cropTop,
+          min: 0.0,
+          max: 0.45,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => onChanged(
+            transform.copyWith(cropTop: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: 'Crop Bottom',
+          valueLabel: '${(transform.cropBottom * 100).round()}%',
+          value: transform.cropBottom,
+          min: 0.0,
+          max: 0.45,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => onChanged(
+            transform.copyWith(cropBottom: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildKeyframeSection({
+    required List<TransformKeyframe> keyframes,
+    required int clipStartMs,
+    required int clipDurationMs,
+    required EvaluatedTransform fallback,
+    required void Function(
+      List<TransformKeyframe> next, {
+      required bool recordUndo,
+    }) onChanged,
+  }) {
+    final sorted = KeyframeEvaluator.sorted(keyframes);
+    final localMs = (widget.playheadMs - clipStartMs).clamp(0, clipDurationMs);
+    final near = KeyframeEvaluator.findNear(sorted, localMs, toleranceMs: 80);
+    final evaluated = KeyframeEvaluator.evaluate(
+      sorted,
+      localMs,
+      fallback: fallback,
+    );
+
+    TransformKeyframe? prevKf;
+    TransformKeyframe? nextKf;
+    for (final k in sorted) {
+      if (k.timeOffsetMs < localMs - 80) prevKf = k;
+      if (k.timeOffsetMs > localMs + 80 && nextKf == null) nextKf = k;
+    }
+
+    void mutateActive(TransformKeyframe Function(TransformKeyframe base) fn,
+        {required bool recordUndo}) {
+      final base = near ??
+          TransformKeyframe(
+            id: _uuid.v4(),
+            timeOffsetMs: localMs,
+            scale: evaluated.scale,
+            positionX: evaluated.positionX,
+            positionY: evaluated.positionY,
+            rotationDeg: evaluated.rotationDeg,
+            opacity: evaluated.opacity,
+          );
+      final updated = fn(base);
+      onChanged(
+        KeyframeEvaluator.upsert(sorted, updated),
+        recordUndo: recordUndo,
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _sectionLabel('KEYFRAMES (${sorted.length})'),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Previous keyframe',
+              visualDensity: VisualDensity.compact,
+              onPressed: prevKf == null
+                  ? null
+                  : () => widget.onSeek(clipStartMs + prevKf!.timeOffsetMs),
+              icon: const Icon(Icons.chevron_left, size: 16),
+            ),
+            IconButton(
+              tooltip: 'Next keyframe',
+              visualDensity: VisualDensity.compact,
+              onPressed: nextKf == null
+                  ? null
+                  : () => widget.onSeek(clipStartMs + nextKf!.timeOffsetMs),
+              icon: const Icon(Icons.chevron_right, size: 16),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor:
+                      near != null ? AppTheme.accent : AppTheme.elevated,
+                  foregroundColor:
+                      near != null ? AppTheme.onAccent : AppTheme.textPrimary,
+                  side: BorderSide(
+                    color: near != null ? AppTheme.accent : AppTheme.border,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  minimumSize: const Size(0, 32),
+                ),
+                onPressed: () {
+                  mutateActive((k) => k, recordUndo: true);
+                },
+                icon: const Icon(Icons.diamond_outlined, size: 14),
+                label: Text(
+                  near != null ? 'Update ◆' : 'Add ◆',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                minimumSize: const Size(0, 32),
+              ),
+              onPressed: near == null
+                  ? null
+                  : () {
+                      onChanged(
+                        sorted.where((k) => k.id != near.id).toList(),
+                        recordUndo: true,
+                      );
+                    },
+              child: const Text('Remove', style: TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ),
+        if (sorted.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          Row(
+            children: KeyframeEasing.values.map((mode) {
+              final activeEasing = (near ?? sorted.first).easing;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: mode == KeyframeEasing.linear ? 6 : 0,
+                  ),
+                  child: _presetChip(
+                    mode.label,
+                    activeEasing == mode,
+                    () {
+                      if (near != null) {
+                        mutateActive(
+                          (k) => k.copyWith(easing: mode),
+                          recordUndo: true,
+                        );
+                      } else {
+                        onChanged(
+                          sorted.map((k) => k.copyWith(easing: mode)).toList(),
+                          recordUndo: true,
+                        );
+                      }
+                    },
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          _labeledSlider(
+            label: 'Zoom (Scale)',
+            valueLabel: '${(evaluated.scale * 100).round()}%',
+            value: evaluated.scale,
+            min: 0.2,
+            max: 3.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) =>
+                mutateActive((k) => k.copyWith(scale: v), recordUndo: false),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+          _labeledSlider(
+            label: 'Position X',
+            valueLabel: '${(evaluated.positionX * 100).round()}%',
+            value: evaluated.positionX,
+            min: 0.0,
+            max: 1.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => mutateActive(
+              (k) => k.copyWith(positionX: v),
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+          _labeledSlider(
+            label: 'Position Y',
+            valueLabel: '${(evaluated.positionY * 100).round()}%',
+            value: evaluated.positionY,
+            min: 0.0,
+            max: 1.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => mutateActive(
+              (k) => k.copyWith(positionY: v),
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+          _labeledSlider(
+            label: 'Rotation',
+            valueLabel: '${evaluated.rotationDeg.round()}°',
+            value: evaluated.rotationDeg,
+            min: -180.0,
+            max: 180.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => mutateActive(
+              (k) => k.copyWith(rotationDeg: v),
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+          _labeledSlider(
+            label: 'Opacity',
+            valueLabel: '${(evaluated.opacity * 100).round()}%',
+            value: evaluated.opacity,
+            min: 0.0,
+            max: 1.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) =>
+                mutateActive((k) => k.copyWith(opacity: v), recordUndo: false),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+        ] else ...<Widget>[
+          const SizedBox(height: 6),
+          const Text(
+            'Add keyframes at different playhead times to animate zoom, position, rotation, or opacity.',
+            style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+          ),
+        ],
       ],
     );
   }
@@ -453,9 +1063,9 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           ),
         ),
         const SizedBox(height: 4),
-        Text(
+        const Text(
           'Drag on preview to move · drag corner to resize',
-          style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+          style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
         ),
         const SizedBox(height: 16),
         if (isImage) ...<Widget>[
@@ -489,61 +1099,70 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             onChangeEnd: (_) => widget.controller.endGesture(),
           ),
         ],
-        _sectionLabel('SCALE (${(clip.scale * 100).round()}%)'),
-        Slider(
-          value: clip.scale.clamp(0.1, 1.0),
+        _labeledSlider(
+          label: 'Scale',
+          valueLabel: '${(clip.scale * 100).round()}%',
+          value: clip.scale,
           min: 0.1,
           max: 1.0,
-          onChangeStart: (_) => widget.controller.beginGesture(),
+          onChangeStart: () => widget.controller.beginGesture(),
           onChanged: (v) => widget.controller.updateOverlayClip(
             clip.id,
             scale: v,
             recordUndo: false,
           ),
-          onChangeEnd: (_) => widget.controller.endGesture(),
+          onChangeEnd: () => widget.controller.endGesture(),
         ),
-        _sectionLabel('OPACITY (${(clip.opacity * 100).round()}%)'),
-        Slider(
-          value: clip.opacity.clamp(0.0, 1.0),
+        _labeledSlider(
+          label: 'Opacity',
+          valueLabel: '${(clip.opacity * 100).round()}%',
+          value: clip.opacity,
           min: 0.0,
           max: 1.0,
-          onChangeStart: (_) => widget.controller.beginGesture(),
+          onChangeStart: () => widget.controller.beginGesture(),
           onChanged: (v) => widget.controller.updateOverlayClip(
             clip.id,
             opacity: v,
             recordUndo: false,
           ),
-          onChangeEnd: (_) => widget.controller.endGesture(),
-        ),
-        _sectionLabel('X: ${(clip.positionX * 100).round()}%'),
-        Slider(
-          value: clip.positionX.clamp(0.05, 0.95),
-          min: 0.05,
-          max: 0.95,
-          onChangeStart: (_) => widget.controller.beginGesture(),
-          onChanged: (v) => widget.controller.updateOverlayClip(
-            clip.id,
-            positionX: v,
-            recordUndo: false,
-          ),
-          onChangeEnd: (_) => widget.controller.endGesture(),
-        ),
-        _sectionLabel('Y: ${(clip.positionY * 100).round()}%'),
-        Slider(
-          value: clip.positionY.clamp(0.05, 0.95),
-          min: 0.05,
-          max: 0.95,
-          onChangeStart: (_) => widget.controller.beginGesture(),
-          onChanged: (v) => widget.controller.updateOverlayClip(
-            clip.id,
-            positionY: v,
-            recordUndo: false,
-          ),
-          onChangeEnd: (_) => widget.controller.endGesture(),
+          onChangeEnd: () => widget.controller.endGesture(),
         ),
         const SizedBox(height: 12),
         const Divider(color: AppTheme.border),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+        _buildTransformSection(
+          transform: clip.transform,
+          asset: asset,
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateOverlayClip(
+            clip.id,
+            transform: next,
+            recordUndo: recordUndo,
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildKeyframeSection(
+          keyframes: clip.keyframes,
+          clipStartMs: clip.timelineStartMs,
+          clipDurationMs: clip.timelineDurationMs,
+          fallback: EvaluatedTransform(
+            scale: 1.0,
+            positionX: clip.positionX,
+            positionY: clip.positionY,
+            opacity: clip.opacity,
+          ),
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateOverlayClip(
+            clip.id,
+            keyframes: next,
+            recordUndo: recordUndo,
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
         _buildColorSection(
           adjustments: clip.colorAdjustments,
           onChanged: (next, {required bool recordUndo}) =>
@@ -631,50 +1250,6 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
     );
   }
 
-  Widget _labeledSlider({
-    required String label,
-    required String valueLabel,
-    required double value,
-    required double min,
-    required double max,
-    required VoidCallback onChangeStart,
-    required ValueChanged<double> onChanged,
-    required VoidCallback onChangeEnd,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: <Widget>[
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppTheme.textSecondary,
-              ),
-            ),
-            Text(
-              valueLabel,
-              style: AppTheme.monoStyle.copyWith(
-                fontSize: 10.5,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ],
-        ),
-        Slider(
-          value: value.clamp(min, max),
-          min: min,
-          max: max,
-          onChangeStart: (_) => onChangeStart(),
-          onChanged: onChanged,
-          onChangeEnd: (_) => onChangeEnd(),
-        ),
-      ],
-    );
-  }
-
   Widget _buildAudioInspector({
     required AudioClip clip,
     required MediaAsset? asset,
@@ -746,7 +1321,36 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           ),
           onChangeEnd: (_) => widget.controller.endGesture(),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 10),
+        _labeledSlider(
+          label: 'Fade In',
+          valueLabel: '${(clip.fadeInMs / 1000).toStringAsFixed(1)}s',
+          value: clip.fadeInMs / 1000.0,
+          min: 0.0,
+          max: 5.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateAudioClip(
+            clip.id,
+            fadeInMs: (v * 1000).round(),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: 'Fade Out',
+          valueLabel: '${(clip.fadeOutMs / 1000).toStringAsFixed(1)}s',
+          value: clip.fadeOutMs / 1000.0,
+          min: 0.0,
+          max: 5.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateAudioClip(
+            clip.id,
+            fadeOutMs: (v * 1000).round(),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 16),
         _sectionLabel('SPEED (${_fmtSpeed(clip.clampedSpeed)}x)'),
         Slider(
           value: clip.clampedSpeed,
@@ -781,23 +1385,60 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
       _boundTextClipId = clip.id;
       _textCtrl.text = clip.text;
     }
+    final fonts = widget.controller.availableFonts;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        _sectionLabel('TEXT CONTENT'),
+        _sectionLabel('TEXT CONTENT (RTL / KURDISH / ARABIC READY)'),
         const SizedBox(height: 7),
         TextField(
           controller: _textCtrl,
           minLines: 2,
           maxLines: 4,
+          textDirection:
+              clip.effectiveIsRtl ? TextDirection.rtl : TextDirection.ltr,
           onChanged: (v) => widget.controller.updateTextClip(
             clip.id,
             text: v,
             recordUndo: false,
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            _sectionLabel('DIRECTION'),
+            const Spacer(),
+            _presetChip(
+              'Auto',
+              clip.isRtl == null,
+              () => widget.controller.updateTextClip(
+                clip.id,
+                clearIsRtl: true,
+              ),
+            ),
+            const SizedBox(width: 5),
+            _presetChip(
+              'RTL',
+              clip.isRtl == true,
+              () => widget.controller.updateTextClip(clip.id, isRtl: true),
+            ),
+            const SizedBox(width: 5),
+            _presetChip(
+              'LTR',
+              clip.isRtl == false,
+              () => widget.controller.updateTextClip(clip.id, isRtl: false),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _buildFontSelectorSection(
+          selectedFamily: clip.fontFamily,
+          onSelect: (family) =>
+              widget.controller.updateTextClip(clip.id, fontFamily: family),
+          fonts: fonts.map((f) => f.familyName).toList(),
+        ),
+        const SizedBox(height: 14),
         _sectionLabel(
           'DURATION (${(clip.durationMs / 1000).toStringAsFixed(1)}s)',
         ),
@@ -856,7 +1497,36 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
               ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        _labeledSlider(
+          label: 'Line spacing',
+          valueLabel: '${clip.lineSpacing.toStringAsFixed(2)}×',
+          value: clip.lineSpacing,
+          min: 0.8,
+          max: 2.5,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateTextClip(
+            clip.id,
+            lineSpacing: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: 'Letter spacing',
+          valueLabel: clip.letterSpacing.toStringAsFixed(1),
+          value: clip.letterSpacing,
+          min: -2.0,
+          max: 12.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateTextClip(
+            clip.id,
+            letterSpacing: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 12),
         _sectionLabel('TEXT COLOR'),
         const SizedBox(height: 7),
         _colorSwatches(
@@ -866,6 +1536,60 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
               widget.controller.updateTextClip(clip.id, textColorArgb: argb),
         ),
         const SizedBox(height: 14),
+        _labeledSlider(
+          label: 'Outline / Stroke',
+          valueLabel: clip.strokeWidthRatio <= 0.001
+              ? 'Off'
+              : '${(clip.strokeWidthRatio * 100).toStringAsFixed(1)}%',
+          value: clip.strokeWidthRatio,
+          min: 0.0,
+          max: 0.15,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateTextClip(
+            clip.id,
+            strokeWidthRatio: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        if (clip.strokeWidthRatio > 0.001) ...<Widget>[
+          const SizedBox(height: 6),
+          _colorSwatches(
+            EditorConstants.boxColorSwatches,
+            clip.strokeColorArgb,
+            (argb) => widget.controller
+                .updateTextClip(clip.id, strokeColorArgb: argb),
+          ),
+          const SizedBox(height: 8),
+        ],
+        Row(
+          children: <Widget>[
+            _sectionLabel('DROP SHADOW'),
+            const Spacer(),
+            Switch(
+              value: clip.hasShadow,
+              onChanged: (v) => widget.controller.updateTextClip(
+                clip.id,
+                hasShadow: v,
+              ),
+            ),
+          ],
+        ),
+        if (clip.hasShadow)
+          _labeledSlider(
+            label: 'Shadow opacity',
+            valueLabel: '${(clip.shadowOpacity * 100).round()}%',
+            value: clip.shadowOpacity,
+            min: 0.0,
+            max: 1.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => widget.controller.updateTextClip(
+              clip.id,
+              shadowOpacity: v,
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
         Row(
           children: <Widget>[
             _sectionLabel('BACKGROUND BOX'),
@@ -943,34 +1667,450 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        _sectionLabel('X: ${(clip.positionX * 100).round()}%'),
-        Slider(
-          value: clip.positionX.clamp(0.05, 0.95),
-          min: 0.05,
-          max: 0.95,
-          onChangeStart: (_) => widget.controller.beginGesture(),
-          onChanged: (v) => widget.controller.updateTextClip(
-            clip.id,
-            positionX: v,
-            recordUndo: false,
-          ),
-          onChangeEnd: (_) => widget.controller.endGesture(),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _sectionLabel('ENTRANCE / EXIT ANIMATIONS'),
+        const SizedBox(height: 8),
+        const Text(
+          'Enter',
+          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
         ),
-        _sectionLabel('Y: ${(clip.positionY * 100).round()}%'),
-        Slider(
-          value: clip.positionY.clamp(0.05, 0.95),
-          min: 0.05,
-          max: 0.95,
-          onChangeStart: (_) => widget.controller.beginGesture(),
-          onChanged: (v) => widget.controller.updateTextClip(
-            clip.id,
-            positionY: v,
-            recordUndo: false,
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          children: TextAnimationType.values.map((t) {
+            return _presetChip(
+              t.label,
+              clip.enterAnimation == t,
+              () => widget.controller.updateTextClip(
+                clip.id,
+                enterAnimation: t,
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'Exit',
+          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          children: TextAnimationType.values.map((t) {
+            return _presetChip(
+              t.label,
+              clip.exitAnimation == t,
+              () => widget.controller.updateTextClip(
+                clip.id,
+                exitAnimation: t,
+              ),
+            );
+          }).toList(),
+        ),
+        if (clip.hasAnimation) ...<Widget>[
+          const SizedBox(height: 8),
+          _labeledSlider(
+            label: 'Animation duration',
+            valueLabel: '${(clip.animationDurationMs / 1000).toStringAsFixed(2)}s',
+            value: clip.animationDurationMs / 1000.0,
+            min: 0.2,
+            max: 1.5,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => widget.controller.updateTextClip(
+              clip.id,
+              animationDurationMs: (v * 1000).round(),
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
           ),
-          onChangeEnd: (_) => widget.controller.endGesture(),
+        ],
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildKeyframeSection(
+          keyframes: clip.keyframes,
+          clipStartMs: clip.timelineStartMs,
+          clipDurationMs: clip.durationMs,
+          fallback: EvaluatedTransform(
+            scale: 1.0,
+            positionX: clip.positionX,
+            positionY: clip.positionY,
+            opacity: 1.0,
+          ),
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateTextClip(
+            clip.id,
+            keyframes: next,
+            recordUndo: recordUndo,
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSubtitleInspector(CutkelProject project, SubtitleEntry sub) {
+    if (_boundSubId != sub.id) {
+      _boundSubId = sub.id;
+      _subTextCtrl.text = sub.text;
+    }
+    final style = project.subtitleStyle;
+    final fonts = widget.controller.availableFonts;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _sectionLabel('SUBTITLE TEXT (MANUAL .SRT)'),
+        const SizedBox(height: 7),
+        TextField(
+          controller: _subTextCtrl,
+          minLines: 2,
+          maxLines: 4,
+          textDirection: (style.isRtl ?? containsRtlCharacters(sub.text))
+              ? TextDirection.rtl
+              : TextDirection.ltr,
+          onChanged: (v) => widget.controller.updateSubtitleEntry(
+            sub.id,
+            text: v,
+            recordUndo: false,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _trimBox(
+                'Start',
+                TimecodeFormatter.formatTimecode(sub.startMs),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _trimBox(
+                'End',
+                TimecodeFormatter.formatTimecode(sub.endMs),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            _stepBtn('−0.5s', () {
+              widget.controller.updateSubtitleEntry(
+                sub.id,
+                endMs: sub.endMs - 500,
+              );
+            }),
+            const SizedBox(width: 6),
+            _stepBtn('+0.5s', () {
+              widget.controller.updateSubtitleEntry(
+                sub.id,
+                endMs: sub.endMs + 500,
+              );
+            }),
+            const Spacer(),
+            Text(
+              '${(sub.durationMs / 1000).toStringAsFixed(1)}s',
+              style: AppTheme.monoStyle.copyWith(
+                fontSize: 11,
+                color: AppTheme.textMuted,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: widget.controller.importSrtFile,
+                child: const Text('Import .srt', style: TextStyle(fontSize: 11)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: widget.controller.exportSrtFile,
+                child: const Text('Export .srt', style: TextStyle(fontSize: 11)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _sectionLabel('GLOBAL SUBTITLE STYLE'),
+        const SizedBox(height: 10),
+        _buildFontSelectorSection(
+          selectedFamily: style.fontFamily,
+          onSelect: (family) => widget.controller
+              .updateSubtitleStyle(style.copyWith(fontFamily: family)),
+          fonts: fonts.map((f) => f.familyName).toList(),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            _presetChip(
+              'Bold',
+              style.bold,
+              () => widget.controller
+                  .updateSubtitleStyle(style.copyWith(bold: !style.bold)),
+            ),
+            const Spacer(),
+            _presetChip(
+              'Auto',
+              style.isRtl == null,
+              () => widget.controller
+                  .updateSubtitleStyle(style.copyWith(clearIsRtl: true)),
+            ),
+            const SizedBox(width: 5),
+            _presetChip(
+              'RTL',
+              style.isRtl == true,
+              () => widget.controller
+                  .updateSubtitleStyle(style.copyWith(isRtl: true)),
+            ),
+            const SizedBox(width: 5),
+            _presetChip(
+              'LTR',
+              style.isRtl == false,
+              () => widget.controller
+                  .updateSubtitleStyle(style.copyWith(isRtl: false)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _labeledSlider(
+          label: 'Font size',
+          valueLabel: '${(style.fontSizeRatio * 1080).round()} px',
+          value: style.fontSizeRatio,
+          min: 0.025,
+          max: 0.14,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateSubtitleStyle(
+            style.copyWith(fontSizeRatio: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: 'Vertical position',
+          valueLabel: '${(style.positionY * 100).round()}%',
+          value: style.positionY,
+          min: 0.08,
+          max: 0.94,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateSubtitleStyle(
+            style.copyWith(positionY: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: 'Outline / Stroke',
+          valueLabel: style.strokeWidthRatio <= 0.001
+              ? 'Off'
+              : '${(style.strokeWidthRatio * 100).toStringAsFixed(1)}%',
+          value: style.strokeWidthRatio,
+          min: 0.0,
+          max: 0.15,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateSubtitleStyle(
+            style.copyWith(strokeWidthRatio: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: 'Line spacing',
+          valueLabel: '${style.lineSpacing.toStringAsFixed(2)}×',
+          value: style.lineSpacing,
+          min: 0.8,
+          max: 2.5,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateSubtitleStyle(
+            style.copyWith(lineSpacing: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 8),
+        _sectionLabel('TEXT COLOR'),
+        const SizedBox(height: 7),
+        _colorSwatches(
+          EditorConstants.textColorSwatches,
+          style.textColorArgb,
+          (argb) => widget.controller
+              .updateSubtitleStyle(style.copyWith(textColorArgb: argb)),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            _sectionLabel('BACKGROUND BOX'),
+            const Spacer(),
+            Switch(
+              value: style.hasBackgroundBox,
+              onChanged: (v) => widget.controller.updateSubtitleStyle(
+                style.copyWith(hasBackgroundBox: v),
+              ),
+            ),
+          ],
+        ),
+        if (style.hasBackgroundBox)
+          _labeledSlider(
+            label: 'Box opacity',
+            valueLabel: '${(style.boxOpacity * 100).round()}%',
+            value: style.boxOpacity,
+            min: 0.05,
+            max: 1.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => widget.controller.updateSubtitleStyle(
+              style.copyWith(boxOpacity: v),
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildFontSelectorSection({
+    required String selectedFamily,
+    required List<String> fonts,
+    required ValueChanged<String> onSelect,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _sectionLabel('FONT'),
+            const Spacer(),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                minimumSize: const Size(0, 24),
+              ),
+              onPressed: () async {
+                final font = await widget.controller.importCustomFont();
+                if (font != null) onSelect(font.familyName);
+              },
+              icon: const Icon(Icons.add, size: 13),
+              label: const Text('Import', style: TextStyle(fontSize: 11)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          children: fonts.map((family) {
+            return _presetChip(
+              family,
+              selectedFamily == family,
+              () => onSelect(family),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _labeledSlider({
+    required String label,
+    required String valueLabel,
+    required double value,
+    required double min,
+    required double max,
+    required VoidCallback onChangeStart,
+    required ValueChanged<double> onChanged,
+    required VoidCallback onChangeEnd,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: <Widget>[
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            Text(
+              valueLabel,
+              style: AppTheme.monoStyle.copyWith(
+                fontSize: 10.5,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ],
+        ),
+        Slider(
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          onChangeStart: (_) => onChangeStart(),
+          onChanged: onChanged,
+          onChangeEnd: (_) => onChangeEnd(),
+        ),
+      ],
+    );
+  }
+
+  Widget _toggleIconChip({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 9),
+        decoration: BoxDecoration(
+          color: active ? AppTheme.accent : AppTheme.elevated,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: active ? AppTheme.accent : AppTheme.border,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              icon,
+              size: 14,
+              color: active ? AppTheme.onAccent : AppTheme.textSecondary,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+                color: active ? AppTheme.onAccent : AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

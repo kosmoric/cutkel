@@ -41,6 +41,24 @@ class MediaPickerService {
     return file?.path;
   }
 
+  Future<String?> pickFontFile() async {
+    final file = await FilePicker.pickFile(
+      dialogTitle: 'Import Custom Font (.ttf / .otf)',
+      type: FileType.custom,
+      allowedExtensions: const <String>['ttf', 'otf'],
+    );
+    return file?.path;
+  }
+
+  Future<String?> pickSrtFile() async {
+    final file = await FilePicker.pickFile(
+      dialogTitle: 'Import Subtitles (.srt)',
+      type: FileType.custom,
+      allowedExtensions: const <String>['srt'],
+    );
+    return file?.path;
+  }
+
   Future<String?> pickExportDirectory({String? initialDirectory}) async {
     final uri = await FilePicker.pickDirectory(
       dialogTitle: 'Choose Export Folder',

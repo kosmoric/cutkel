@@ -5,6 +5,7 @@ import 'ffmpeg/cli_ffmpeg_executor.dart';
 import 'ffmpeg/ffmpeg_executor.dart';
 import 'ffmpeg/ffmpeg_locator.dart';
 import 'ffmpeg/text_overlay_rasterizer.dart';
+import 'fonts/font_manager_service.dart';
 import 'media_import/media_picker_service.dart';
 import 'storage/cache_manager.dart';
 import 'storage/local_project_repository.dart';
@@ -23,6 +24,12 @@ final mediaPickerProvider =
 final textOverlayRasterizerProvider = Provider<TextOverlayRasterizer>(
   (ref) => const TextOverlayRasterizer(),
 );
+
+final fontManagerProvider = Provider<FontManagerService>((ref) {
+  final repo = ref.watch(projectRepositoryProvider);
+  final logger = ref.watch(localLoggerProvider);
+  return FontManagerService(repo: repo, logger: logger);
+});
 
 final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
   final logger = ref.watch(localLoggerProvider);

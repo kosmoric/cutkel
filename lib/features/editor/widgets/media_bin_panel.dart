@@ -16,6 +16,7 @@ class MediaBinPanel extends StatefulWidget {
     required this.editorState,
     required this.activeTab,
     required this.onAddText,
+    required this.onOpenVoiceover,
     required this.currentPlayheadMs,
   });
 
@@ -23,6 +24,7 @@ class MediaBinPanel extends StatefulWidget {
   final EditorState editorState;
   final int activeTab; // 0 = Media, 1 = Text, 2 = Audio
   final VoidCallback onAddText;
+  final VoidCallback onOpenVoiceover;
   final int Function() currentPlayheadMs;
 
   @override
@@ -167,9 +169,15 @@ class _MediaBinPanelState extends State<MediaBinPanel> {
                 icon: const Icon(Icons.audiotrack_outlined, size: 16),
                 label: const Text('Import Audio File'),
               ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: widget.onOpenVoiceover,
+                icon: const Icon(Icons.mic_none_outlined, size: 16),
+                label: const Text('Record Voiceover (Mic)'),
+              ),
               const SizedBox(height: 10),
               const Text(
-                'Cutkel includes no built-in music or stock audio. Only your own local audio files are imported.',
+                'Cutkel includes no built-in music or stock audio. Only your own local audio files and mic recordings are used.',
                 style: TextStyle(
                   fontSize: 11,
                   height: 1.45,
@@ -227,6 +235,57 @@ class _MediaBinPanelState extends State<MediaBinPanel> {
               _quickTextButton('Lower Third', 'Caption text', 0.055, 0.84),
               const SizedBox(height: 8),
               _quickTextButton('Top Label', 'Note', 0.048, 0.14),
+              const SizedBox(height: 18),
+              const Divider(color: AppTheme.border),
+              const SizedBox(height: 14),
+              _subLabel('FONTS & SUBTITLES (.SRT)'),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: widget.controller.importCustomFont,
+                icon: const Icon(Icons.font_download_outlined, size: 15),
+                label: const Text('Import Font (.ttf / .otf)'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => widget.controller.addSubtitleEntry(
+                  atMs: widget.currentPlayheadMs(),
+                ),
+                icon: const Icon(Icons.subtitles_outlined, size: 15),
+                label: const Text('Add Subtitle Entry'),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: widget.controller.importSrtFile,
+                      child: const Text(
+                        'Import .srt',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: widget.controller.exportSrtFile,
+                      child: const Text(
+                        'Export .srt',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Full RTL support (Kurdish Sorani, Arabic, Persian) via native shaping — zero AI auto-captions.',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  height: 1.4,
+                  color: AppTheme.textMuted,
+                ),
+              ),
             ],
           ),
         ),

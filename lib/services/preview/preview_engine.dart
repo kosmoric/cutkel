@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/models/canvas_background.dart';
+import '../../domain/models/clip_transform.dart';
 import '../../domain/models/clip_transition.dart';
 import '../../domain/models/color_adjustments.dart';
 import '../../domain/models/project.dart';
+import '../../domain/models/transform_keyframe.dart';
 
 /// Describes which visual state the Preview Stage should render right now.
 class PreviewVisualState {
@@ -12,6 +15,9 @@ class PreviewVisualState {
     this.isMissingMedia = false,
     this.hasContent = false,
     this.colorAdjustments = ColorAdjustments.neutral,
+    this.clipTransform = ClipTransform.none,
+    this.evaluatedTransform = const EvaluatedTransform(),
+    this.canvasBackground = CanvasBackgroundMode.solidBlack,
     this.transitionType = TransitionType.none,
     this.transitionProgress = 0.0,
   });
@@ -21,6 +27,9 @@ class PreviewVisualState {
   final bool isMissingMedia;
   final bool hasContent;
   final ColorAdjustments colorAdjustments;
+  final ClipTransform clipTransform;
+  final EvaluatedTransform evaluatedTransform;
+  final CanvasBackgroundMode canvasBackground;
   final TransitionType transitionType;
   final double transitionProgress;
 }
@@ -32,11 +41,15 @@ abstract class PreviewEngine {
   ValueNotifier<bool> get isPlaying;
   ValueNotifier<PreviewVisualState> get visualState;
 
-  /// Builds the live main video/image surface with color adjustments & transitions.
+  /// Builds the live main video/image surface with background fill, crop,
+  /// flip, rotate, color grading, keyframe animation, and transitions.
   Widget buildVideoSurface({BoxFit fit = BoxFit.contain});
 
   /// Builds a live muted video surface for a Picture-in-Picture overlay clip.
-  Widget buildOverlayVideoSurface(String overlayClipId, {BoxFit fit = BoxFit.contain});
+  Widget buildOverlayVideoSurface(
+    String overlayClipId, {
+    BoxFit fit = BoxFit.contain,
+  });
 
   /// Updates the active project reference and re-syncs if stopped.
   Future<void> syncProject(CutkelProject project);
