@@ -429,14 +429,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       child: Column(
         children: <Widget>[
           _buildEcosystemRow(
-            icon: Icons.grid_view_outlined,
+            assetPath: 'assets/icons/kynstel-icon.png',
             name: 'Kynstel',
             description: 'AI platform by Kosmoric',
             url: 'kynstel.pages.dev',
           ),
           const Divider(height: 1, color: AppTheme.border),
           _buildEcosystemRow(
-            icon: Icons.document_scanner_outlined,
+            assetPath: 'assets/icons/scankel-icon.png',
             name: 'Scankel',
             description: 'Free, offline document scanner',
             url: 'github.com/kosmoric/scankel',
@@ -500,7 +500,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _buildEcosystemRow({
-    required IconData icon,
+    required String assetPath,
     required String name,
     required String description,
     required String url,
@@ -510,14 +510,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       child: Row(
         children: <Widget>[
           Container(
-            width: 36,
-            height: 36,
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
-              color: AppTheme.elevated,
-              borderRadius: BorderRadius.circular(8),
+              color: AppTheme.background,
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: AppTheme.border),
             ),
-            child: Icon(icon, size: 18, color: AppTheme.textPrimary),
+            clipBehavior: Clip.antiAlias,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: Image.asset(
+                assetPath,
+                width: 44,
+                height: 44,
+                fit: BoxFit.cover,
+              ),
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(

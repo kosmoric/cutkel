@@ -69,6 +69,8 @@ flutter:
 
   assets:
     - assets/icons/cutkel_logo.png
+    - assets/icons/kynstel-icon.png
+    - assets/icons/scankel-icon.png
 
   fonts:
     - family: Inter
