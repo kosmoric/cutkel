@@ -4,7 +4,9 @@
   <p><strong>v1.1.0 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
   <p>Clean, fast, minimalist video editor for Windows, Android, Linux, and macOS.</p>
   <p>
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>Download v1.1.0</strong></a>
+    <a href="https://kosmoric.github.io/cutkel/"><strong>Website &amp; Download</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.1.0 Release</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
@@ -46,7 +48,7 @@ Pre-built binaries are published on version tags (`v*`) via GitHub Actions:
 - **Linux** — `x64` `.tar.gz` (requires system `ffmpeg`, `libmpv`, and `pulseaudio-utils`)
 - **macOS** — Manual DMG workflow included (`workflow_dispatch` with `include_macos: true`), or build from source
 
-Visit **[GitHub Releases](https://github.com/kosmoric/cutkel/releases/latest)** to download.
+Visit the **[Cutkel website](https://kosmoric.github.io/cutkel/)** for automatic OS download detection, or browse **[GitHub Releases](https://github.com/kosmoric/cutkel/releases/latest)** directly.
 
 ## Build from Source
 
