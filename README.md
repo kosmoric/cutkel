@@ -3,12 +3,12 @@
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
-  <p><strong>v1.2.0 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
-  <p>Clean, fast, minimalist video editor for Windows, Android, Linux, and macOS.</p>
+  <p><strong>v1.2.1 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
+  <p>Clean, fast, minimalist video editor for Windows, Android, and Linux.</p>
   <p>
     <a href="https://kosmoric.github.io/cutkel/"><strong>Website &amp; Download</strong></a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.2.0 Release</strong></a>
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.2.1 Release</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
@@ -25,7 +25,7 @@
 - **Pure editing** — no built-in music library, no stock media, no templates, no AI features or filters.
 - **Strict monochrome UI** — matte black-and-white Kosmoric design system (`#09090B` / `#111113` / `#27272A` / `#FFFFFF`).
 
-## Features (v1.2.0)
+## Features (v1.2.1)
 
 - **Project Manager** — Create, open, rename, search, sort, and delete local projects with atomic JSON persistence and 30-second auto-save.
 - **Local Media Import** — Import your own video, image, and audio files with FFprobe metadata inspection and filmstrip thumbnails.
@@ -48,7 +48,6 @@ Pre-built binaries are published on version tags (`v*`) via GitHub Actions:
 - **Windows** — Portable `.zip` (includes `cutkel.exe` and bundled `ffmpeg.exe` / `ffprobe.exe`)
 - **Android** — `.apk`
 - **Linux** — `x64` `.tar.gz` (requires system `ffmpeg`, `libmpv`, and `pulseaudio-utils`)
-- **macOS** — Manual DMG workflow included (`workflow_dispatch` with `include_macos: true`), or build from source
 
 Visit the **[Cutkel website](https://kosmoric.github.io/cutkel/)** for automatic OS download detection, or browse **[GitHub Releases](https://github.com/kosmoric/cutkel/releases/latest)** directly.
 
@@ -58,7 +57,7 @@ Visit the **[Cutkel website](https://kosmoric.github.io/cutkel/)** for automatic
 flutter pub get
 flutter analyze
 flutter test
-flutter build windows --release   # or linux / macos / apk
+flutter build windows --release   # or linux / apk --split-per-abi
 ```
 
 On Windows, copy `ffmpeg.exe` and `ffprobe.exe` into `build/windows/x64/runner/Release/bin/` using:

@@ -29,7 +29,7 @@ class FfmpegCancelToken {
 
 /// Platform-agnostic FFmpeg interface.
 /// - Windows & Linux: `CliFfmpegExecutor` (`Process.start` with bundled/system CLI)
-/// - Android & macOS (Milestone 8): `FfmpegKitExecutor` (`ffmpeg_kit_flutter_new`)
+/// - Android & iOS: `FfmpegKitExecutor` (`ffmpeg_kit_flutter_new`)
 abstract class FfmpegExecutor {
   Future<MediaAsset> probeAsset({
     required String assetId,

@@ -808,8 +808,6 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
           <String>[folderPath],
           runInShell: false,
         );
-      } else if (Platform.isMacOS) {
-        await Process.start('open', <String>[folderPath], runInShell: false);
       } else if (Platform.isLinux) {
         await Process.start(
           'xdg-open',

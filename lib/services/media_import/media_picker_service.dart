@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/constants/editor_constants.dart';
@@ -6,13 +9,43 @@ import '../../domain/models/media_asset.dart';
 
 enum MediaImportFilter { all, video, image, audio }
 
-/// Wraps `file_picker` v13 static APIs strictly for local offline file picks.
+/// Local offline media picker:
+/// - On Android for visual media (`all`, `video`, `image`): opens the clean
+///   native Android System Photo Picker (`PickVisualMedia`, zero extra
+///   storage permissions on Android 11+).
+/// - On desktop (Windows & Linux) and for non-visual Android files (audio,
+///   `.srt` subtitles, `.ttf`/`.otf` fonts): uses `file_picker`.
 class MediaPickerService {
   const MediaPickerService();
 
   Future<List<String>> pickMediaFiles({
     MediaImportFilter filter = MediaImportFilter.all,
   }) async {
+    if (Platform.isAndroid && filter != MediaImportFilter.audio) {
+      final picker = ImagePicker();
+      switch (filter) {
+        case MediaImportFilter.all:
+          final items = await picker.pickMultipleMedia();
+          return items
+              .map((f) => f.path)
+              .where((path) => path.isNotEmpty)
+              .toList();
+        case MediaImportFilter.image:
+          final items = await picker.pickMultiImage();
+          return items
+              .map((f) => f.path)
+              .where((path) => path.isNotEmpty)
+              .toList();
+        case MediaImportFilter.video:
+          final item = await picker.pickVideo(source: ImageSource.gallery);
+          return item == null || item.path.isEmpty
+              ? const <String>[]
+              : <String>[item.path];
+        case MediaImportFilter.audio:
+          break;
+      }
+    }
+
     final extensions = switch (filter) {
       MediaImportFilter.all => EditorConstants.allSupportedExtensions,
       MediaImportFilter.video => EditorConstants.videoExtensions,

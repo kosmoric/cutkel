@@ -123,7 +123,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.2.0 · MIT License'), findsOneWidget);
+    expect(find.text('v1.2.1 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,

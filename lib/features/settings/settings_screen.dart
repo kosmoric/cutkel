@@ -92,8 +92,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           <String>['url.dll,FileProtocolHandler', fullUrl],
           runInShell: false,
         );
-      } else if (Platform.isMacOS) {
-        await Process.start('open', <String>[fullUrl], runInShell: false);
       } else if (Platform.isLinux) {
         await Process.start('xdg-open', <String>[fullUrl], runInShell: false);
       } else {

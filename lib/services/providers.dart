@@ -59,7 +59,7 @@ final settingsProvider =
 );
 
 final ffmpegStatusProvider = FutureProvider<FfmpegToolStatus>((ref) async {
-  if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+  if (Platform.isAndroid || Platform.isIOS) {
     final logger = ref.watch(localLoggerProvider);
     return FfmpegKitExecutor(logger: logger).inspect();
   }
@@ -70,7 +70,7 @@ final ffmpegStatusProvider = FutureProvider<FfmpegToolStatus>((ref) async {
 
 final ffmpegExecutorProvider = Provider<FfmpegExecutor>((ref) {
   final logger = ref.watch(localLoggerProvider);
-  if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+  if (Platform.isAndroid || Platform.isIOS) {
     return FfmpegKitExecutor(logger: logger);
   }
   final locator = ref.watch(ffmpegLocatorProvider);

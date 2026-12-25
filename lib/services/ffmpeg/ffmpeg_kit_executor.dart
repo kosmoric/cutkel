@@ -22,7 +22,7 @@ import 'ffmpeg_executor.dart';
 
 /// Embedded FFmpeg / FFprobe backend powered by `ffmpeg_kit_flutter_new`
 /// (Full GPL: `libx264`, `aac`, `libmp3lame`, `xfade`, `boxblur`, `palettegen`).
-/// Used on Android, iOS, and macOS where no system CLI binary is present.
+/// Used on Android and iOS where no system CLI binary is present.
 class FfmpegKitExecutor implements FfmpegExecutor {
   FfmpegKitExecutor({LocalLogger? logger}) : _logger = logger ?? LocalLogger();
 

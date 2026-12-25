@@ -36,6 +36,13 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    lint {
+        // AGP 9.3.1's CommentDetector/JavaDocParser calls Java 21's
+        // List.removeLast(), crashing lintVitalAnalyzeRelease on JDK 17
+        // (e.g. inside image_picker_android's ExifDataCopier.java).
+        checkReleaseBuilds = false
+    }
 }
 
 kotlin {
