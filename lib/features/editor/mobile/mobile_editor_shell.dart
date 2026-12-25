@@ -97,6 +97,8 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
         _openTool(MobileToolKind.crop);
       case 'rotate':
         _openTool(MobileToolKind.rotate);
+      case 'reorder':
+        _openTool(MobileToolKind.reorder);
       case 'keyframe':
         widget.controller.upsertKeyframeAtPlayhead(playhead);
       case 'freeze':
@@ -233,6 +235,7 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                         selection: sel,
                         isReversed: selectedVideo?.isReversed ?? false,
                         canDetachAudio: canDetach,
+                        canReorderVideo: project.videoClips.length > 1,
                         onDeselect: () {
                           _closeTool();
                           widget.controller.selectClip(null);

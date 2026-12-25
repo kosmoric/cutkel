@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "org.cutkel" "\0"
-            VALUE "FileDescription", "cutkel" "\0"
+            VALUE "CompanyName", "Kosmoric" "\0"
+            VALUE "FileDescription", "Cutkel - Free, Open-Source & Offline Video Editor" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "cutkel" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 org.cutkel. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Kosmoric. MIT License." "\0"
             VALUE "OriginalFilename", "cutkel.exe" "\0"
-            VALUE "ProductName", "cutkel" "\0"
+            VALUE "ProductName", "Cutkel" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

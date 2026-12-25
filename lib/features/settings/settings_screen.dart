@@ -417,8 +417,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _buildLinkRow(
             icon: Icons.language_outlined,
             title: 'Website',
-            subtitle: 'kynstel.pages.dev',
-            url: 'kynstel.pages.dev',
+            subtitle: 'kosmoric.github.io/cutkel',
+            url: 'kosmoric.github.io/cutkel',
           ),
           const Divider(height: 1, color: AppTheme.border),
           _buildLinkRow(
@@ -448,7 +448,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             assetPath: 'assets/icons/scankel-icon.png',
             name: 'Scankel',
             description: 'Free, offline document scanner',
-            url: 'github.com/kosmoric/scankel',
+            url: 'kosmoric.github.io/scankel',
           ),
         ],
       ),

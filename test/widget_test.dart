@@ -123,7 +123,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.2.1 · MIT License'), findsOneWidget);
+    expect(find.text('v1.2.2 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -131,8 +131,9 @@ void main() {
     expect(find.text('MORE BY KOSMORIC'), findsOneWidget);
     expect(find.text('Kynstel'), findsOneWidget);
     expect(find.text('Scankel'), findsOneWidget);
+    expect(find.text('kosmoric.github.io/cutkel'), findsOneWidget);
     expect(find.text('github.com/kosmoric/cutkel'), findsOneWidget);
-    expect(find.text('github.com/kosmoric/scankel'), findsOneWidget);
+    expect(find.text('kosmoric.github.io/scankel'), findsOneWidget);
   });
 
   testWidgets('Pro Export Dialog fits cleanly on both desktop and mobile', (tester) async {
@@ -300,6 +301,7 @@ void main() {
             ),
             isReversed: true,
             canDetachAudio: true,
+            canReorderVideo: true,
             onDeselect: () {},
             onAction: (_) {},
           ),
@@ -309,6 +311,13 @@ void main() {
     expect(find.byIcon(Icons.chevron_left), findsOneWidget);
     expect(find.text('Split'), findsOneWidget);
     expect(find.text('Speed'), findsOneWidget);
+    expect(find.text('Fade'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Reorder'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Reorder'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Reversed'),
       120,

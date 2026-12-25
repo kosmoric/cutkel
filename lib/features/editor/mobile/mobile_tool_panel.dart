@@ -19,6 +19,7 @@ enum MobileToolKind {
   adjust,
   crop,
   rotate,
+  reorder,
   transition,
   ratio,
   canvas,
@@ -71,6 +72,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
         MobileToolKind.adjust => 'Adjust',
         MobileToolKind.crop => 'Crop',
         MobileToolKind.rotate => 'Rotate & Flip',
+        MobileToolKind.reorder => 'Reorder Clip',
         MobileToolKind.transition => 'Transition',
         MobileToolKind.ratio => 'Aspect Ratio',
         MobileToolKind.canvas => 'Canvas Background',
@@ -159,6 +161,8 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
         return _buildCrop(project, sel);
       case MobileToolKind.rotate:
         return _buildRotate(project, sel);
+      case MobileToolKind.reorder:
+        return _buildReorder(project, sel);
       case MobileToolKind.editText:
         return _buildEditText(project, sel);
       case MobileToolKind.textStyle:
@@ -428,6 +432,38 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
   }
 
   Widget _buildFade(CutkelProject project, SelectedClipRef? sel) {
+    if (sel?.track == TrackKind.video) {
+      final c = project.videoClipById(sel!.clipId);
+      if (c == null) return _hint('Select a video clip.');
+      return Column(
+        children: <Widget>[
+          _slider(
+            label: 'Fade In',
+            valueLabel: '${(c.fadeInMs / 1000).toStringAsFixed(1)}s',
+            value: c.fadeInMs / 1000.0,
+            min: 0.0,
+            max: 5.0,
+            onChanged: (v) => widget.controller.updateVideoClip(
+              c.id,
+              fadeInMs: (v * 1000).round(),
+              recordUndo: false,
+            ),
+          ),
+          _slider(
+            label: 'Fade Out',
+            valueLabel: '${(c.fadeOutMs / 1000).toStringAsFixed(1)}s',
+            value: c.fadeOutMs / 1000.0,
+            min: 0.0,
+            max: 5.0,
+            onChanged: (v) => widget.controller.updateVideoClip(
+              c.id,
+              fadeOutMs: (v * 1000).round(),
+              recordUndo: false,
+            ),
+          ),
+        ],
+      );
+    }
     if (sel?.track == TrackKind.audio) {
       final c = project.audioClipById(sel!.clipId);
       if (c == null) return _hint('Select an audio clip.');
@@ -460,7 +496,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
         ],
       );
     }
-    return _hint('Select an audio clip to set fades.');
+    return _hint('Select a video or audio clip to set fades.');
   }
 
   Widget _buildAdjust(CutkelProject project, SelectedClipRef? sel) {
@@ -590,12 +626,28 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           onChanged: (v) => res.apply(t.copyWith(cropLeft: v), false),
         ),
         _slider(
+          label: 'Top',
+          valueLabel: '${(t.cropTop * 100).round()}%',
+          value: t.cropTop,
+          min: 0.0,
+          max: 0.45,
+          onChanged: (v) => res.apply(t.copyWith(cropTop: v), false),
+        ),
+        _slider(
           label: 'Right',
           valueLabel: '${(t.cropRight * 100).round()}%',
           value: t.cropRight,
           min: 0.0,
           max: 0.45,
           onChanged: (v) => res.apply(t.copyWith(cropRight: v), false),
+        ),
+        _slider(
+          label: 'Bottom',
+          valueLabel: '${(t.cropBottom * 100).round()}%',
+          value: t.cropBottom,
+          min: 0.0,
+          max: 0.45,
+          onChanged: (v) => res.apply(t.copyWith(cropBottom: v), false),
         ),
       ],
     );
@@ -652,6 +704,60 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           min: -45.0,
           max: 45.0,
           onChanged: (v) => res.apply(t.copyWith(fineRotationDeg: v), false),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildReorder(CutkelProject project, SelectedClipRef? sel) {
+    if (sel?.track != TrackKind.video) {
+      return _hint('Select a video clip to reorder.');
+    }
+    final clips = project.videoClips;
+    if (clips.length < 2) {
+      return _hint('Add at least two clips to reorder.');
+    }
+    final index = clips.indexWhere((c) => c.id == sel!.clipId);
+    if (index < 0) return _hint('Clip not found.');
+    final canLeft = index > 0;
+    final canRight = index < clips.length - 1;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Center(
+          child: Text(
+            'Clip ${index + 1} of ${clips.length}',
+            style: AppTheme.monoStyle.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: canLeft
+                    ? () => widget.controller.reorderVideoClip(index, index - 1)
+                    : null,
+                icon: const Icon(Icons.chevron_left, size: 18),
+                label: const Text('Move Left'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: canRight
+                    ? () => widget.controller.reorderVideoClip(index, index + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right, size: 18),
+                label: const Text('Move Right'),
+              ),
+            ),
+          ],
         ),
       ],
     );

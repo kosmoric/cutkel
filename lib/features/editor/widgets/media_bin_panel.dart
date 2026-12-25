@@ -18,6 +18,7 @@ class MediaBinPanel extends StatefulWidget {
     required this.onAddText,
     required this.onOpenVoiceover,
     required this.currentPlayheadMs,
+    this.fullWidth = false,
   });
 
   final EditorSessionController controller;
@@ -26,6 +27,7 @@ class MediaBinPanel extends StatefulWidget {
   final VoidCallback onAddText;
   final VoidCallback onOpenVoiceover;
   final int Function() currentPlayheadMs;
+  final bool fullWidth;
 
   @override
   State<MediaBinPanel> createState() => _MediaBinPanelState();
@@ -35,7 +37,7 @@ class _MediaBinPanelState extends State<MediaBinPanel> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 272,
+      width: widget.fullWidth ? double.infinity : 272,
       color: AppTheme.surface,
       child: switch (widget.activeTab) {
         1 => _buildTextToolPanel(),

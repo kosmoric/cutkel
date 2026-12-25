@@ -28,6 +28,7 @@ class MobileBottomToolbar extends StatelessWidget {
     required this.selection,
     required this.isReversed,
     required this.canDetachAudio,
+    this.canReorderVideo = false,
     required this.onDeselect,
     required this.onAction,
   });
@@ -35,6 +36,7 @@ class MobileBottomToolbar extends StatelessWidget {
   final SelectedClipRef? selection;
   final bool isReversed;
   final bool canDetachAudio;
+  final bool canReorderVideo;
   final VoidCallback onDeselect;
   final ValueChanged<String> onAction;
 
@@ -90,6 +92,12 @@ class MobileBottomToolbar extends StatelessWidget {
             icon: Icons.volume_up_outlined,
             label: 'Volume',
           ),
+          if (sel.track == TrackKind.video)
+            const MobileToolItem(
+              id: 'fade',
+              icon: Icons.graphic_eq,
+              label: 'Fade',
+            ),
           const MobileToolItem(
             id: 'crop',
             icon: Icons.crop_outlined,
@@ -100,6 +108,12 @@ class MobileBottomToolbar extends StatelessWidget {
             icon: Icons.rotate_right,
             label: 'Rotate',
           ),
+          if (sel.track == TrackKind.video && canReorderVideo)
+            const MobileToolItem(
+              id: 'reorder',
+              icon: Icons.swap_horiz,
+              label: 'Reorder',
+            ),
           const MobileToolItem(
             id: 'adjust',
             icon: Icons.tune_outlined,

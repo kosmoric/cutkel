@@ -84,10 +84,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             s.statusMessage != _lastShownStatus &&
             !s.isImporting) {
           _lastShownStatus = s.statusMessage;
+          final sharePath = s.pendingSharePath;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              duration: const Duration(seconds: 2),
+              duration: Duration(seconds: sharePath != null ? 6 : 2),
               content: Text(s.statusMessage!),
+              action: sharePath != null
+                  ? SnackBarAction(
+                      label: 'Share',
+                      onPressed: () =>
+                          unawaited(_controller.shareLocalFile(sharePath)),
+                    )
+                  : null,
             ),
           );
           _controller.clearMessages();
@@ -497,6 +505,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               controller: _controller,
               editorState: s,
               activeTab: tab,
+              fullWidth: true,
               onAddText: () {
                 _addTextAtPlayhead();
                 Navigator.of(ctx).pop();

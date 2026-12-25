@@ -52,6 +52,8 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
   String? _outputDir;
 
   bool _isExporting = false;
+  bool _isSavingToDevice = false;
+  String? _savedStatus;
   ExportProgress? _progress;
   ExportResult? _result;
   String? _error;
@@ -70,6 +72,11 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
   }
 
   Future<void> _initDefaultDir() async {
+    if (Platform.isAndroid) {
+      final exports = p.join(widget.projectDir, 'exports');
+      if (mounted) setState(() => _outputDir = exports);
+      return;
+    }
     final settings = await ref.read(settingsProvider.future);
     final configured = settings.defaultExportDirectory;
     if (configured != null && Directory(configured).existsSync()) {
@@ -407,38 +414,46 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
           controller: _fileNameCtrl,
           decoration: InputDecoration(suffixText: '.${fmt.extension}'),
         ),
-        const SizedBox(height: 12),
-        _label('Output Folder'),
-        const SizedBox(height: 7),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-                decoration: BoxDecoration(
-                  color: AppTheme.elevated,
-                  borderRadius: BorderRadius.circular(7),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                child: Text(
-                  _outputDir ?? 'Loading...',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTheme.monoStyle.copyWith(
-                    fontSize: 11,
-                    color: AppTheme.textSecondary,
+        if (!Platform.isAndroid) ...<Widget>[
+          const SizedBox(height: 12),
+          _label('Output Folder'),
+          const SizedBox(height: 7),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.elevated,
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: Text(
+                    _outputDir ?? 'Loading...',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 11,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton(
-              onPressed: _pickFolder,
-              child: const Text('Browse'),
-            ),
-          ],
-        ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: _pickFolder,
+                child: const Text('Browse'),
+              ),
+            ],
+          ),
+        ] else ...<Widget>[
+          const SizedBox(height: 10),
+          const Text(
+            'After export completes, tap Save to Device or Share to store it in Gallery or Files.',
+            style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+          ),
+        ],
         const SizedBox(height: 16),
 
         // Live summary & estimated size readout
@@ -581,7 +596,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                res.outputPath,
+                Platform.isAndroid ? p.basename(res.outputPath) : res.outputPath,
                 style: AppTheme.monoStyle.copyWith(
                   fontSize: 11,
                   color: AppTheme.textPrimary,
@@ -595,6 +610,27 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
                   color: AppTheme.textMuted,
                 ),
               ),
+              if (_savedStatus != null) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(
+                  _savedStatus!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ],
+              if (_error != null) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -604,6 +640,34 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
 
   List<Widget> _buildActions(bool canExport) {
     if (_result != null) {
+      if (Platform.isAndroid) {
+        return <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Done'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _shareExport(_result!),
+            icon: const Icon(Icons.share_outlined, size: 16),
+            label: const Text('Share'),
+          ),
+          FilledButton.icon(
+            onPressed:
+                _isSavingToDevice ? null : () => _saveToDevice(_result!),
+            icon: _isSavingToDevice
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppTheme.onAccent,
+                    ),
+                  )
+                : const Icon(Icons.download_outlined, size: 16),
+            label: const Text('Save to Device'),
+          ),
+        ];
+      }
       return <Widget>[
         OutlinedButton.icon(
           onPressed: () => _openFolder(p.dirname(_result!.outputPath)),
@@ -728,12 +792,14 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
       }
     }
     final safeName = '$baseName.$ext';
+    await Directory(dir).create(recursive: true);
     final outputPath = p.join(dir, safeName);
 
     final cancelToken = FfmpegCancelToken();
     setState(() {
       _isExporting = true;
       _error = null;
+      _savedStatus = null;
       _progress = null;
       _cancelToken = cancelToken;
     });
@@ -797,6 +863,53 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
       }
     } finally {
       await cache.cleanupDirectory(tempDir);
+    }
+  }
+
+  String _mimeTypeFor(ExportFormat format) => switch (format) {
+        ExportFormat.mp4 => 'video/mp4',
+        ExportFormat.gif => 'image/gif',
+        ExportFormat.mp3 => 'audio/mpeg',
+        ExportFormat.wav => 'audio/wav',
+      };
+
+  Future<void> _saveToDevice(ExportResult res) async {
+    setState(() {
+      _isSavingToDevice = true;
+      _error = null;
+      _savedStatus = null;
+    });
+    try {
+      final bytes = await File(res.outputPath).readAsBytes();
+      final name = p.basename(res.outputPath);
+      final savedUri = await ref.read(mediaPickerProvider).saveBytesToDevice(
+            fileName: name,
+            bytes: bytes,
+            mimeType: _mimeTypeFor(_settings.format),
+            dialogTitle: 'Save ${_settings.format.label}',
+          );
+      if (!mounted) return;
+      setState(() {
+        _isSavingToDevice = false;
+        if (savedUri != null) {
+          _savedStatus = 'Saved $name to device.';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSavingToDevice = false;
+        _error = 'Failed to save file: $e';
+      });
+    }
+  }
+
+  Future<void> _shareExport(ExportResult res) async {
+    try {
+      await ref.read(mediaPickerProvider).shareFile(res.outputPath);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Failed to open share sheet: $e');
     }
   }
 

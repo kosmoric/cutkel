@@ -48,6 +48,7 @@ class EditorState {
     this.reversingClipIds = const <String>{},
     this.statusMessage,
     this.errorMessage,
+    this.pendingSharePath,
   });
 
   final CutkelProject project;
@@ -65,6 +66,7 @@ class EditorState {
   final Set<String> reversingClipIds;
   final String? statusMessage;
   final String? errorMessage;
+  final String? pendingSharePath;
 
   EditorState copyWith({
     CutkelProject? project,
@@ -84,6 +86,7 @@ class EditorState {
     bool clearStatus = false,
     String? errorMessage,
     bool clearError = false,
+    String? pendingSharePath,
   }) {
     return EditorState(
       project: project ?? this.project,
@@ -101,6 +104,8 @@ class EditorState {
       reversingClipIds: reversingClipIds ?? this.reversingClipIds,
       statusMessage: clearStatus ? null : (statusMessage ?? this.statusMessage),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      pendingSharePath:
+          clearStatus ? null : (pendingSharePath ?? this.pendingSharePath),
     );
   }
 }
@@ -414,6 +419,51 @@ class EditorSessionController extends ChangeNotifier {
     setZoom(idealPps);
   }
 
+  Future<void> shareLocalFile(String filePath) async {
+    try {
+      await _picker.shareFile(filePath);
+    } catch (e) {
+      _state = _state?.copyWith(errorMessage: 'Failed to open share sheet: $e');
+      notifyListeners();
+    }
+  }
+
+  Future<String> _persistAndroidCachedMedia({
+    required String sourcePath,
+    required String projectDir,
+    required String assetId,
+  }) async {
+    final normalized = sourcePath.replaceAll('\\', '/');
+    if (!normalized.contains('/cache/')) return sourcePath;
+
+    final srcFile = File(sourcePath);
+    if (!await srcFile.exists()) return sourcePath;
+
+    final mediaDir = Directory(p.join(projectDir, 'media'));
+    await mediaDir.create(recursive: true);
+
+    final rawBase = p.basename(sourcePath);
+    final sanitized = rawBase.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_').trim();
+    final shortId = assetId.length >= 8 ? assetId.substring(0, 8) : assetId;
+    final destPath = p.join(
+      mediaDir.path,
+      '${shortId}_${sanitized.isEmpty ? 'media' : sanitized}',
+    );
+
+    try {
+      await srcFile.rename(destPath);
+      return destPath;
+    } on FileSystemException {
+      await srcFile.copy(destPath);
+      try {
+        await srcFile.delete();
+      } catch (_) {
+        // Best-effort cleanup of temp cache copy.
+      }
+      return destPath;
+    }
+  }
+
   Future<void> importMedia({
     MediaImportFilter filter = MediaImportFilter.all,
     bool autoAddToTimeline = false,
@@ -445,9 +495,16 @@ class EditorSessionController extends ChangeNotifier {
     for (final filePath in paths) {
       try {
         final assetId = _uuid.v4();
+        final resolvedPath = Platform.isAndroid
+            ? await _persistAndroidCachedMedia(
+                sourcePath: filePath,
+                projectDir: s.projectDir,
+                assetId: assetId,
+              )
+            : filePath;
         final asset = await _ffmpeg.probeAsset(
           assetId: assetId,
-          filePath: filePath,
+          filePath: resolvedPath,
         );
         addedAssets.add(asset);
       } on CutkelException catch (e) {
@@ -1113,16 +1170,22 @@ class EditorSessionController extends ChangeNotifier {
     }
 
     try {
-      final dir = await _picker.pickExportDirectory();
-      if (dir == null) return;
-
       final safeName = s.project.name
           .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
           .trim();
-      final outPath = p.join(
-        dir,
-        '${safeName.isEmpty ? 'cutkel' : safeName}_frame_${playheadMs}ms.png',
-      );
+      final fileName =
+          '${safeName.isEmpty ? 'cutkel' : safeName}_frame_${playheadMs}ms.png';
+      String outPath;
+      if (Platform.isAndroid) {
+        final exportDir = Directory(p.join(s.projectDir, 'exports'));
+        await exportDir.create(recursive: true);
+        outPath = p.join(exportDir.path, fileName);
+      } else {
+        final dir = await _picker.pickExportDirectory();
+        if (dir == null) return;
+        outPath = p.join(dir, fileName);
+      }
+
       final useRev = slot.clip.hasValidReversedCache &&
           File(slot.clip.reversedCachePath!).existsSync();
       final srcPath = useRev ? slot.clip.reversedCachePath! : asset.path;
@@ -1145,7 +1208,24 @@ class EditorSessionController extends ChangeNotifier {
         seekMs: seekMs,
         vfFilter: vfParts.isEmpty ? null : vfParts,
       );
-      _state = _state?.copyWith(statusMessage: 'Saved snapshot to $outPath');
+
+      if (Platform.isAndroid) {
+        final bytes = await File(outPath).readAsBytes();
+        final savedUri = await _picker.saveBytesToDevice(
+          fileName: fileName,
+          bytes: bytes,
+          mimeType: 'image/png',
+          dialogTitle: 'Save Snapshot',
+        );
+        _state = _state?.copyWith(
+          statusMessage: savedUri != null
+              ? 'Saved $fileName to device.'
+              : 'Snapshot ready — tap Share to save or send.',
+          pendingSharePath: outPath,
+        );
+      } else {
+        _state = _state?.copyWith(statusMessage: 'Saved snapshot to $outPath');
+      }
       notifyListeners();
     } catch (e) {
       _state = _state?.copyWith(errorMessage: 'Snapshot export failed: $e');
@@ -1400,18 +1480,38 @@ class EditorSessionController extends ChangeNotifier {
       return;
     }
     try {
-      final dir = await _picker.pickExportDirectory();
-      if (dir == null) return;
       final safeName = s.project.name
           .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_')
           .trim();
-      final outPath =
-          p.join(dir, '${safeName.isEmpty ? 'cutkel_subtitles' : safeName}.srt');
-      await File(outPath).writeAsString(
-        SrtCodec.serialize(s.project.subtitles),
-        flush: true,
-      );
-      _state = _state?.copyWith(statusMessage: 'Exported .srt to $outPath');
+      final fileName =
+          '${safeName.isEmpty ? 'cutkel_subtitles' : safeName}.srt';
+      final content = SrtCodec.serialize(s.project.subtitles);
+
+      if (Platform.isAndroid) {
+        final exportDir = Directory(p.join(s.projectDir, 'exports'));
+        await exportDir.create(recursive: true);
+        final outPath = p.join(exportDir.path, fileName);
+        await File(outPath).writeAsString(content, flush: true);
+        final bytes = await File(outPath).readAsBytes();
+        final savedUri = await _picker.saveBytesToDevice(
+          fileName: fileName,
+          bytes: bytes,
+          mimeType: 'application/x-subrip',
+          dialogTitle: 'Save Subtitles (.srt)',
+        );
+        _state = _state?.copyWith(
+          statusMessage: savedUri != null
+              ? 'Saved $fileName to device.'
+              : 'Subtitles ready — tap Share to save or send.',
+          pendingSharePath: outPath,
+        );
+      } else {
+        final dir = await _picker.pickExportDirectory();
+        if (dir == null) return;
+        final outPath = p.join(dir, fileName);
+        await File(outPath).writeAsString(content, flush: true);
+        _state = _state?.copyWith(statusMessage: 'Exported .srt to $outPath');
+      }
       notifyListeners();
     } catch (e) {
       _state = _state?.copyWith(errorMessage: 'Failed to export .srt: $e');

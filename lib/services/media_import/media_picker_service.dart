@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/constants/editor_constants.dart';
 import '../../domain/models/media_asset.dart';
@@ -102,6 +104,29 @@ class MediaPickerService {
       return uri.toFilePath();
     }
     return uri.path;
+  }
+
+  /// Saves raw [bytes] via the system Save dialog (zero extra Android storage
+  /// permissions required on Android 10+).
+  Future<Uri?> saveBytesToDevice({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+  }) {
+    return FilePicker.saveFile(
+      fileName: fileName,
+      bytes: bytes,
+      mimeType: mimeType,
+      dialogTitle: dialogTitle,
+    );
+  }
+
+  /// Opens the native offline share sheet for a local file.
+  Future<void> shareFile(String filePath) {
+    return SharePlus.instance.share(
+      ShareParams(files: <XFile>[XFile(filePath)]),
+    );
   }
 
   /// Classifies a local file path by its extension.

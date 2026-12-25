@@ -3,16 +3,16 @@
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
-  <p><strong>v1.2.1 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
+  <p><strong>v1.2.2 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
   <p>Clean, fast, minimalist video editor for Windows, Android, and Linux.</p>
   <p>
     <a href="https://kosmoric.github.io/cutkel/"><strong>Website &amp; Download</strong></a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.2.1 Release</strong></a>
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.2.2 Release</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/kosmoric/scankel">Scankel</a>
+    <a href="https://kosmoric.github.io/scankel/">Scankel</a>
   </p>
 </div>
 
@@ -25,12 +25,12 @@
 - **Pure editing** — no built-in music library, no stock media, no templates, no AI features or filters.
 - **Strict monochrome UI** — matte black-and-white Kosmoric design system (`#09090B` / `#111113` / `#27272A` / `#FFFFFF`).
 
-## Features (v1.2.1)
+## Features (v1.2.2)
 
 - **Project Manager** — Create, open, rename, search, sort, and delete local projects with atomic JSON persistence and 30-second auto-save.
 - **Local Media Import** — Import your own video, image, and audio files with FFprobe metadata inspection and filmstrip thumbnails.
 - **Multi-Track Timeline** — Text, Subtitle (`.srt`), PiP Overlay, Video (magnetic sequential), and Audio tracks with adaptive ruler, zoom/fit, magnetic snapping guide line, Undo/Redo, and responsive Desktop & Mobile layouts.
-- **Essential & Pro Editing** — Trim, split at playhead, delete, reorder, speed (`0.25x–4x`), mute & volume (`0%–200%`), aspect ratio (`16:9`, `9:16`, `1:1`), and **Desktop Keyboard Shortcuts** cheat-sheet (`?`).
+- **Essential & Pro Editing** — Trim, split at playhead, delete, reorder, speed (`0.25x–4x`), mute & volume (`0%–200%`), aspect ratio (`16:9`, `9:16`, `1:1`, `4:5`, `4:3`, `21:9`, `Custom W:H`), and **Desktop Keyboard Shortcuts** cheat-sheet (`?`).
 - **Keyframes (Transform & Opacity)** — Animate Scale, Position (X/Y), Rotation, and Opacity with linear or ease-in-out interpolation and white diamond markers on the timeline.
 - **Crop, Rotate, Flip & Canvas Background** — Per-clip freeform/preset crop, 90° rotate + fine straightening, horizontal/vertical flip, and **Solid Black / Solid White / Blurred Video** canvas fill.
 - **Transitions & Color Adjustments** — Crossfade, Fade to Black, Slide Left/Right (`0.2s–2.0s`), plus per-clip Brightness, Contrast, Saturation, and Exposure sliders.
@@ -69,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File packaging/windows/bundle_ffmpeg.ps1
 ## More by Kosmoric
 
 - **[Kynstel](https://kynstel.pages.dev)** — AI platform by Kosmoric
-- **[Scankel](https://github.com/kosmoric/scankel)** — Free, offline document scanner
+- **[Scankel](https://kosmoric.github.io/scankel/)** — Free, offline document scanner
 
 ## Licenses
 
