@@ -1,3 +1,5 @@
+<img width="1366" height="725" alt="image" src="https://github.com/user-attachments/assets/3c0fef59-ca1d-4518-857c-a22e6405b3aa" />
+<img width="1366" height="726" alt="image" src="https://github.com/user-attachments/assets/09ae704a-b8d0-45ae-9d89-657347b9a72c" />
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
