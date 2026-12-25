@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/logging/local_logger.dart';
 import 'ffmpeg/cli_ffmpeg_executor.dart';
 import 'ffmpeg/ffmpeg_executor.dart';
+import 'ffmpeg/ffmpeg_kit_executor.dart';
 import 'ffmpeg/ffmpeg_locator.dart';
 import 'ffmpeg/text_overlay_rasterizer.dart';
 import 'fonts/font_manager_service.dart';
@@ -56,14 +59,21 @@ final settingsProvider =
 );
 
 final ffmpegStatusProvider = FutureProvider<FfmpegToolStatus>((ref) async {
+  if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+    final logger = ref.watch(localLoggerProvider);
+    return FfmpegKitExecutor(logger: logger).inspect();
+  }
   final locator = ref.watch(ffmpegLocatorProvider);
   final settings = await ref.watch(settingsProvider.future);
   return locator.inspect(settings: settings);
 });
 
 final ffmpegExecutorProvider = Provider<FfmpegExecutor>((ref) {
-  final locator = ref.watch(ffmpegLocatorProvider);
   final logger = ref.watch(localLoggerProvider);
+  if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+    return FfmpegKitExecutor(logger: logger);
+  }
+  final locator = ref.watch(ffmpegLocatorProvider);
   return CliFfmpegExecutor(
     locator: locator,
     settingsReader: () =>

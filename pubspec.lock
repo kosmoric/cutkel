@@ -145,6 +145,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.1.2"
+  ffmpeg_kit_flutter_new:
+    dependency: "direct main"
+    description:
+      name: ffmpeg_kit_flutter_new
+      sha256: "868032a7950d8e8349a67c2da6db13963a24eac1a3707f6950e03be082836f31"
+      url: "https://pub.dev"
+    source: hosted
+    version: "6.0.2"
+  ffmpeg_kit_flutter_new_platform_interface:
+    dependency: transitive
+    description:
+      name: ffmpeg_kit_flutter_new_platform_interface
+      sha256: "06eb218e3f377c6f2f1d172b7126fcf3782831503874c57cc742e699f591732a"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.0"
   file_picker:
     dependency: "direct main"
     description:
