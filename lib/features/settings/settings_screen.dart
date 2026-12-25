@@ -139,8 +139,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _buildTopBar(context),
           const Divider(height: 1, color: AppTheme.border),
           Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
+                  vertical: 24,
+                ),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 680),
@@ -206,6 +211,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
               ),
+              ),
             ),
           ),
         ],
@@ -214,33 +220,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
-    return Container(
-      height: 60,
-      padding: const EdgeInsets.symmetric(horizontal: 18),
+    return ColoredBox(
       color: AppTheme.surface,
-      child: Row(
-        children: <Widget>[
-          IconButton(
-            tooltip: 'Back',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(
-              Icons.arrow_back,
-              size: 19,
-              color: AppTheme.textPrimary,
-            ),
+      child: SafeArea(
+        bottom: false,
+        child: Container(
+          height: 58,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            children: <Widget>[
+              IconButton(
+                tooltip: 'Back',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(
+                  Icons.arrow_back,
+                  size: 19,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Text(
+                'Settings',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.3,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 10),
-          const Text(
-            'Settings',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.3,
-              color: AppTheme.textPrimary,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

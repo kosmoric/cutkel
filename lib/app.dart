@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/constants/editor_constants.dart';
@@ -9,11 +10,21 @@ class CutkelApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: EditorConstants.appName,
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.buildDarkTheme(),
-      home: const ProjectHubScreen(),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: AppTheme.surface,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+        systemNavigationBarColor: AppTheme.background,
+        systemNavigationBarIconBrightness: Brightness.light,
+        systemNavigationBarDividerColor: AppTheme.border,
+      ),
+      child: MaterialApp(
+        title: EditorConstants.appName,
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.buildDarkTheme(),
+        home: const ProjectHubScreen(),
+      ),
     );
   }
 }

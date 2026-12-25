@@ -241,12 +241,31 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             final isCompact = constraints.maxWidth < 940;
             return Column(
               children: <Widget>[
-                _buildTopBar(state, compact: isCompact),
+                ColoredBox(
+                  color: AppTheme.surface,
+                  child: SafeArea(
+                    bottom: false,
+                    child: _buildTopBar(state, compact: isCompact),
+                  ),
+                ),
                 const Divider(height: 1, color: AppTheme.border),
                 if (isCompact)
-                  Expanded(child: _buildMobileBody(state))
+                  Expanded(
+                    child: ColoredBox(
+                      color: AppTheme.surface,
+                      child: SafeArea(
+                        top: false,
+                        child: _buildMobileBody(state),
+                      ),
+                    ),
+                  )
                 else
-                  Expanded(child: _buildDesktopBody(state)),
+                  Expanded(
+                    child: SafeArea(
+                      top: false,
+                      child: _buildDesktopBody(state),
+                    ),
+                  ),
               ],
             );
           },

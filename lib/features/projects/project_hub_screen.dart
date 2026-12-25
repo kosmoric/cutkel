@@ -94,23 +94,28 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
             ),
           ),
           const Divider(height: 1, color: AppTheme.border),
-          Container(
-            height: 36,
-            width: double.infinity,
+          ColoredBox(
             color: AppTheme.background,
-            alignment: Alignment.center,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(5),
-              onTap: () => openCutkelSettingsScreen(context),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                child: Text(
-                  'Built by Kosmoric',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 0.2,
-                    color: AppTheme.textMuted,
+            child: SafeArea(
+              top: false,
+              child: Container(
+                height: 44,
+                width: double.infinity,
+                alignment: Alignment.center,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(5),
+                  onTap: () => openCutkelSettingsScreen(context),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Text(
+                      'Built by Kosmoric',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.25,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -122,191 +127,255 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxWidth < 860;
-        final ultraCompact = constraints.maxWidth < 680;
-        return Container(
-          height: 66,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 28),
-          color: AppTheme.surface,
-          child: Row(
-            children: <Widget>[
-              CutkelLogo(size: compact ? 26 : 30),
-              if (!compact) ...<Widget>[
-                const SizedBox(width: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
+    return ColoredBox(
+      color: AppTheme.surface,
+      child: SafeArea(
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 860;
+            final ultraCompact = constraints.maxWidth < 680;
+
+            final sortButton = PopupMenuButton<ProjectSortMode>(
+              tooltip: 'Sort projects',
+              initialValue: _sortMode,
+              onSelected: (mode) => setState(() => _sortMode = mode),
+              itemBuilder: (context) =>
+                  const <PopupMenuEntry<ProjectSortMode>>[
+                PopupMenuItem(
+                  value: ProjectSortMode.recentFirst,
+                  child: Text('Last modified'),
+                ),
+                PopupMenuItem(
+                  value: ProjectSortMode.nameAsc,
+                  child: Text('Name (A–Z)'),
+                ),
+                PopupMenuItem(
+                  value: ProjectSortMode.longestFirst,
+                  child: Text('Duration'),
+                ),
+              ],
+              child: Container(
+                height: ultraCompact ? 40 : 36,
+                padding: EdgeInsets.symmetric(
+                  horizontal: ultraCompact ? 11 : 11,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.elevated,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(
+                      Icons.sort,
+                      size: 16,
+                      color: AppTheme.textPrimary,
+                    ),
+                    if (!ultraCompact) ...<Widget>[
+                      const SizedBox(width: 6),
+                      const Text(
+                        'Sort',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+
+            final searchField = TextField(
+              controller: _searchCtrl,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: ultraCompact
+                    ? 'Search projects...'
+                    : (compact ? 'Search...' : 'Search local projects...'),
+                prefixIcon: const Icon(
+                  Icons.search,
+                  size: 17,
+                  color: AppTheme.textMuted,
+                ),
+                suffixIcon: _searchCtrl.text.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(
+                          Icons.close,
+                          size: 15,
+                          color: AppTheme.textSecondary,
+                        ),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() {});
+                        },
+                      ),
+              ),
+            );
+
+            if (ultraCompact) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        const CutkelLogo(size: 28),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'Settings & About',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => openCutkelSettingsScreen(context),
+                          icon: const Icon(
+                            Icons.settings_outlined,
+                            size: 20,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            minimumSize: const Size(0, 38),
+                          ),
+                          onPressed: () => _showCreateProjectDialog(context),
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text('New'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: SizedBox(height: 40, child: searchField),
+                        ),
+                        const SizedBox(width: 8),
+                        sortButton,
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            return Container(
+              height: 66,
+              padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 28),
+              child: Row(
+                children: <Widget>[
+                  CutkelLogo(size: compact ? 26 : 30),
+                  if (!compact) ...<Widget>[
+                    const SizedBox(width: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.elevated,
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: const Text(
+                        'OFFLINE',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.9,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: compact ? 190 : 250,
+                        ),
+                        child: searchField,
+                      ),
+                    ),
                   ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.elevated,
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: const Text(
-                    'OFFLINE',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.9,
+                  const SizedBox(width: 10),
+                  sortButton,
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'Settings & About',
+                    onPressed: () => openCutkelSettingsScreen(context),
+                    icon: const Icon(
+                      Icons.settings_outlined,
+                      size: 19,
                       color: AppTheme.textSecondary,
                     ),
                   ),
-                ),
-              ],
-              const SizedBox(width: 14),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: compact ? 190 : 250,
-                    ),
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        hintText: compact
-                            ? 'Search...'
-                            : 'Search local projects...',
-                        prefixIcon: const Icon(
-                          Icons.search,
-                          size: 16,
-                          color: AppTheme.textMuted,
-                        ),
-                        suffixIcon: _searchCtrl.text.isEmpty
-                            ? null
-                            : IconButton(
-                                icon: const Icon(
-                                  Icons.close,
-                                  size: 15,
-                                  color: AppTheme.textSecondary,
-                                ),
-                                onPressed: () {
-                                  _searchCtrl.clear();
-                                  setState(() {});
-                                },
-                              ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compact ? 12 : 16,
+                        vertical: 11,
                       ),
                     ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              PopupMenuButton<ProjectSortMode>(
-                tooltip: 'Sort projects',
-                initialValue: _sortMode,
-                onSelected: (mode) => setState(() => _sortMode = mode),
-                itemBuilder: (context) =>
-                    const <PopupMenuEntry<ProjectSortMode>>[
-                  PopupMenuItem(
-                    value: ProjectSortMode.recentFirst,
-                    child: Text('Last modified'),
-                  ),
-                  PopupMenuItem(
-                    value: ProjectSortMode.nameAsc,
-                    child: Text('Name (A–Z)'),
-                  ),
-                  PopupMenuItem(
-                    value: ProjectSortMode.longestFirst,
-                    child: Text('Duration'),
+                    onPressed: () => _showCreateProjectDialog(context),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('New Project'),
                   ),
                 ],
-                child: Container(
-                  height: 36,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: ultraCompact ? 9 : 11,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.elevated,
-                    borderRadius: BorderRadius.circular(7),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      const Icon(
-                        Icons.sort,
-                        size: 16,
-                        color: AppTheme.textPrimary,
-                      ),
-                      if (!ultraCompact) ...<Widget>[
-                        const SizedBox(width: 6),
-                        const Text(
-                          'Sort',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
               ),
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: 'Settings & About',
-                onPressed: () => openCutkelSettingsScreen(context),
-                icon: const Icon(
-                  Icons.settings_outlined,
-                  size: 19,
-                  color: AppTheme.textSecondary,
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? 12 : 16,
-                    vertical: 11,
-                  ),
-                ),
-                onPressed: () => _showCreateProjectDialog(context),
-                icon: const Icon(Icons.add, size: 16),
-                label: Text(ultraCompact ? 'New' : 'New Project'),
-              ),
-            ],
-          ),
-        );
-      },
+            );
+          },
+        ),
+      ),
     );
   }
 
   Widget _buildEmptyState(BuildContext context) {
     return Center(
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 440),
-        padding: const EdgeInsets.all(36),
-        decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppTheme.border),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const CutkelLogo(size: 54, showWordmark: false),
-            const SizedBox(height: 22),
-            Text(
-              'No local projects yet',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Create a blank project and import your own video, image, or audio files. Everything stays on your device.',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5),
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: () => _showCreateProjectDialog(context),
-              icon: const Icon(Icons.add, size: 17),
-              label: const Text('Create First Project'),
-            ),
-          ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 440),
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
+          decoration: BoxDecoration(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const CutkelLogo(size: 54, showWordmark: false),
+              const SizedBox(height: 22),
+              Text(
+                'No local projects yet',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Create a blank project and import your own video, image, or audio files. Everything stays on your device.',
+                textAlign: TextAlign.center,
+                style:
+                    Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5),
+              ),
+              const SizedBox(height: 24),
+              FilledButton.icon(
+                onPressed: () => _showCreateProjectDialog(context),
+                icon: const Icon(Icons.add, size: 17),
+                label: const Text('Create First Project'),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -323,7 +392,7 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
             ? 4
             : (width >= 900 ? 3 : (width >= 600 ? 2 : 1));
         return GridView.builder(
-          padding: const EdgeInsets.all(28),
+          padding: EdgeInsets.all(width < 600 ? 16 : 28),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: crossAxisCount,
             mainAxisSpacing: 18,

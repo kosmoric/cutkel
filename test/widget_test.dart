@@ -60,6 +60,34 @@ void main() {
     expect(find.text('Built by Kosmoric'), findsOneWidget);
   });
 
+  testWidgets('Project Hub respects Android status & gesture insets at 390px',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 48, bottom: 34);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          projectListProvider.overrideWith(_EmptyProjectListNotifier.new),
+        ],
+        child: const CutkelApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final logoTop = tester.getTopLeft(find.text('Cutkel')).dy;
+    final footerBottom = tester.getBottomLeft(find.text('Built by Kosmoric')).dy;
+    final searchWidth = tester.getSize(find.byType(TextField)).width;
+
+    expect(logoTop, greaterThanOrEqualTo(48));
+    expect(footerBottom, lessThanOrEqualTo(844 - 34));
+    expect(searchWidth, greaterThan(220));
+  });
+
   testWidgets('Tapping footer opens Settings & About screen', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1.0;
@@ -93,7 +121,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.1.1 · MIT License'), findsOneWidget);
+    expect(find.text('v1.1.2 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
