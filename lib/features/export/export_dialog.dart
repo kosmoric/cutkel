@@ -101,7 +101,11 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final dims = _settings.dimensionsFor(widget.project.aspectRatio);
+    final dims = _settings.dimensionsFor(
+      widget.project.aspectRatio,
+      customWidth: widget.project.customAspectWidth,
+      customHeight: widget.project.customAspectHeight,
+    );
     final hasVideo = widget.project.videoClips.isNotEmpty;
     final hasAudio = widget.project.audioClips.isNotEmpty;
     final canExport = _settings.format.isAudioOnly
@@ -146,6 +150,8 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
     final estSize = _settings.formatEstimatedSize(
       durationMs: durMs,
       aspectRatio: widget.project.aspectRatio,
+      customWidth: widget.project.customAspectWidth,
+      customHeight: widget.project.customAspectHeight,
     );
 
     return Column(
@@ -736,7 +742,11 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
     final tempDir = cache.tempExportDir(widget.projectDir);
 
     try {
-      final dims = _settings.dimensionsFor(widget.project.aspectRatio);
+      final dims = _settings.dimensionsFor(
+      widget.project.aspectRatio,
+      customWidth: widget.project.customAspectWidth,
+      customHeight: widget.project.customAspectHeight,
+    );
       final overlays = _settings.format.isAudioOnly
           ? const <RasterizedTextOverlay>[]
           : await ref.read(textOverlayRasterizerProvider).rasterizeAll(

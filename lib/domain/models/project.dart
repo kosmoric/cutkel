@@ -41,17 +41,26 @@ class ProjectSummary {
     required this.clipCount,
     required this.updatedAtMs,
     required this.createdAtMs,
+    this.customAspectWidth,
+    this.customAspectHeight,
     this.coverPath,
   });
 
   final String id;
   final String name;
   final AspectRatioPreset aspectRatio;
+  final int? customAspectWidth;
+  final int? customAspectHeight;
   final int durationMs;
   final int clipCount;
   final int updatedAtMs;
   final int createdAtMs;
   final String? coverPath;
+
+  String get aspectRatioLabel => aspectRatio.resolveLabel(
+        customWidth: customAspectWidth,
+        customHeight: customAspectHeight,
+      );
 }
 
 /// Root immutable Cutkel project document persisted to `project.json`.
@@ -63,6 +72,8 @@ class CutkelProject {
     required this.updatedAtMs,
     this.schemaVersion = EditorConstants.projectSchemaVersion,
     this.aspectRatio = AspectRatioPreset.landscape16x9,
+    this.customAspectWidth,
+    this.customAspectHeight,
     this.canvasBackground = CanvasBackgroundMode.solidBlack,
     this.assets = const <MediaAsset>[],
     this.videoClips = const <VideoClip>[],
@@ -81,6 +92,8 @@ class CutkelProject {
   final int createdAtMs;
   final int updatedAtMs;
   final AspectRatioPreset aspectRatio;
+  final int? customAspectWidth;
+  final int? customAspectHeight;
   final CanvasBackgroundMode canvasBackground;
   final List<MediaAsset> assets;
   final List<VideoClip> videoClips;
@@ -91,6 +104,23 @@ class CutkelProject {
   final List<AudioClip> audioClips;
   final bool videoTrackMuted;
   final bool audioTrackMuted;
+
+  double get canvasRatio => aspectRatio.resolveRatio(
+        customWidth: customAspectWidth,
+        customHeight: customAspectHeight,
+      );
+
+  String get aspectRatioLabel => aspectRatio.resolveLabel(
+        customWidth: customAspectWidth,
+        customHeight: customAspectHeight,
+      );
+
+  ({int width, int height}) exportDimensions(int tier) =>
+      aspectRatio.exportDimensions(
+        tier,
+        customWidth: customAspectWidth,
+        customHeight: customAspectHeight,
+      );
 
   /// Total duration of the magnetic video track, accounting for transition
   /// overlaps between adjacent clips.
@@ -166,6 +196,8 @@ class CutkelProject {
     int? createdAtMs,
     int? updatedAtMs,
     AspectRatioPreset? aspectRatio,
+    int? customAspectWidth,
+    int? customAspectHeight,
     CanvasBackgroundMode? canvasBackground,
     List<MediaAsset>? assets,
     List<VideoClip>? videoClips,
@@ -184,6 +216,8 @@ class CutkelProject {
       createdAtMs: createdAtMs ?? this.createdAtMs,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       aspectRatio: aspectRatio ?? this.aspectRatio,
+      customAspectWidth: customAspectWidth ?? this.customAspectWidth,
+      customAspectHeight: customAspectHeight ?? this.customAspectHeight,
       canvasBackground: canvasBackground ?? this.canvasBackground,
       assets: assets ?? this.assets,
       videoClips: videoClips ?? this.videoClips,
@@ -201,6 +235,8 @@ class CutkelProject {
         id: id,
         name: name,
         aspectRatio: aspectRatio,
+        customAspectWidth: customAspectWidth,
+        customAspectHeight: customAspectHeight,
         durationMs: videoDurationMs,
         clipCount: videoClips.length +
             overlayClips.length +
@@ -219,6 +255,9 @@ class CutkelProject {
         'createdAtMs': createdAtMs,
         'updatedAtMs': updatedAtMs,
         'aspectRatio': aspectRatio.id,
+        if (customAspectWidth != null) 'customAspectWidth': customAspectWidth,
+        if (customAspectHeight != null)
+          'customAspectHeight': customAspectHeight,
         'canvasBackground': canvasBackground.name,
         'videoTrackMuted': videoTrackMuted,
         'audioTrackMuted': audioTrackMuted,
@@ -255,6 +294,8 @@ class CutkelProject {
       createdAtMs: (json['createdAtMs'] as num?)?.round() ?? 0,
       updatedAtMs: (json['updatedAtMs'] as num?)?.round() ?? 0,
       aspectRatio: AspectRatioPreset.fromId(json['aspectRatio'] as String?),
+      customAspectWidth: (json['customAspectWidth'] as num?)?.round(),
+      customAspectHeight: (json['customAspectHeight'] as num?)?.round(),
       canvasBackground: CanvasBackgroundMode.fromName(
         json['canvasBackground'] as String?,
       ),

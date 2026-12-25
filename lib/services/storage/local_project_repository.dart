@@ -85,6 +85,8 @@ class LocalProjectRepository implements ProjectRepository {
   Future<CutkelProject> createProject({
     required String name,
     AspectRatioPreset aspectRatio = AspectRatioPreset.landscape16x9,
+    int? customAspectWidth,
+    int? customAspectHeight,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final cleanName = name.trim().isEmpty ? 'Untitled Project' : name.trim();
@@ -101,6 +103,8 @@ class LocalProjectRepository implements ProjectRepository {
       createdAtMs: now,
       updatedAtMs: now,
       aspectRatio: aspectRatio,
+      customAspectWidth: customAspectWidth,
+      customAspectHeight: customAspectHeight,
     );
     await saveProject(project);
     _logger.info('Storage', 'Created project "$cleanName" ($id)');

@@ -447,124 +447,26 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
   }
 
   Future<void> _showCreateProjectDialog(BuildContext context) async {
-    final nameCtrl = TextEditingController(text: 'Untitled Project');
-    var selectedRatio = AspectRatioPreset.landscape16x9;
-
-    final created = await showDialog<bool>(
+    final result = await showDialog<
+        ({
+          String name,
+          AspectRatioPreset aspectRatio,
+          int? customWidth,
+          int? customHeight,
+        })?>(
       context: context,
-      builder: (dialogCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              title: const Text('New Project'),
-              content: SizedBox(
-                width: 390,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'Project name',
-                      style: Theme.of(ctx).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: nameCtrl,
-                      autofocus: true,
-                      onSubmitted: (_) => Navigator.of(dialogCtx).pop(true),
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      'Aspect ratio',
-                      style: Theme.of(ctx).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: AspectRatioPreset.values.map((preset) {
-                        final selected = preset == selectedRatio;
-                        return Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () =>
-                                  setDialogState(() => selectedRatio = preset),
-                              child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 11),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? AppTheme.accent
-                                      : AppTheme.elevated,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: selected
-                                        ? AppTheme.accent
-                                        : AppTheme.border,
-                                  ),
-                                ),
-                                child: Column(
-                                  children: <Widget>[
-                                    Text(
-                                      preset.label,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: selected
-                                            ? AppTheme.onAccent
-                                            : AppTheme.textPrimary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      switch (preset) {
-                                        AspectRatioPreset.landscape16x9 =>
-                                          'Landscape',
-                                        AspectRatioPreset.portrait9x16 =>
-                                          'Vertical',
-                                        AspectRatioPreset.square1x1 => 'Square',
-                                      },
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: selected
-                                            ? AppTheme.onAccent
-                                            : AppTheme.textMuted,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.of(dialogCtx).pop(false),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(dialogCtx).pop(true),
-                  child: const Text('Create'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => const _CreateProjectDialog(),
     );
 
-    if (created == true && mounted) {
-      final project = await ref
-          .read(projectListProvider.notifier)
-          .createProject(name: nameCtrl.text, aspectRatio: selectedRatio);
+    if (result != null && mounted) {
+      final project = await ref.read(projectListProvider.notifier).createProject(
+            name: result.name,
+            aspectRatio: result.aspectRatio,
+            customAspectWidth: result.customWidth,
+            customAspectHeight: result.customHeight,
+          );
       await _openProject(project.id);
     }
-    nameCtrl.dispose();
   }
 
   Future<void> _showRenameDialog(
@@ -710,7 +612,7 @@ class _ProjectCardState extends State<_ProjectCard> {
                           border: Border.all(color: AppTheme.border),
                         ),
                         child: Text(
-                          s.aspectRatio.label,
+                          s.aspectRatioLabel,
                           style: AppTheme.monoStyle.copyWith(fontSize: 10),
                         ),
                       ),
@@ -800,6 +702,276 @@ class _ProjectCardState extends State<_ProjectCard> {
         Icons.movie_creation_outlined,
         size: 30,
         color: AppTheme.textMuted,
+      ),
+    );
+  }
+}
+
+class _CreateProjectDialog extends StatefulWidget {
+  const _CreateProjectDialog();
+
+  @override
+  State<_CreateProjectDialog> createState() => _CreateProjectDialogState();
+}
+
+class _CreateProjectDialogState extends State<_CreateProjectDialog> {
+  final TextEditingController _nameCtrl =
+      TextEditingController(text: 'Untitled Project');
+  final TextEditingController _customWCtrl = TextEditingController(text: '4');
+  final TextEditingController _customHCtrl = TextEditingController(text: '5');
+  AspectRatioPreset _selectedRatio = AspectRatioPreset.landscape16x9;
+
+  static final List<AspectRatioPreset> _presets = AspectRatioPreset.values
+      .where((p) => p != AspectRatioPreset.custom)
+      .toList(growable: false);
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _customWCtrl.dispose();
+    _customHCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final isCustom = _selectedRatio == AspectRatioPreset.custom;
+    final cw = isCustom
+        ? (int.tryParse(_customWCtrl.text.trim()) ?? 16).clamp(1, 10000)
+        : null;
+    final ch = isCustom
+        ? (int.tryParse(_customHCtrl.text.trim()) ?? 9).clamp(1, 10000)
+        : null;
+    Navigator.of(context).pop((
+      name: _nameCtrl.text,
+      aspectRatio: _selectedRatio,
+      customWidth: cw,
+      customHeight: ch,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cw = int.tryParse(_customWCtrl.text.trim()) ?? 0;
+    final ch = int.tryParse(_customHCtrl.text.trim()) ?? 0;
+    final customValid = cw >= 1 && ch >= 1;
+    final canCreate = _selectedRatio != AspectRatioPreset.custom || customValid;
+
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+      title: const Text('New Project'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: SizedBox(
+          width: 390,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Project name',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _nameCtrl,
+                  autofocus: false,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) {
+                    if (canCreate) _submit();
+                  },
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    Text(
+                      'Aspect ratio',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    Text(
+                      _selectedRatio == AspectRatioPreset.custom
+                          ? (customValid
+                              ? AspectRatioPreset.custom.resolveLabel(
+                                  customWidth: cw,
+                                  customHeight: ch,
+                                )
+                              : 'Enter W & H')
+                          : _selectedRatio.description,
+                      style: AppTheme.monoStyle.copyWith(
+                        fontSize: 11,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                for (var row = 0; row < 2; row++) ...<Widget>[
+                  if (row > 0) const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      for (var col = 0; col < 3; col++) ...<Widget>[
+                        if (col > 0) const SizedBox(width: 8),
+                        Expanded(
+                          child: _ratioTile(
+                            preset: _presets[row * 3 + col],
+                            selected:
+                                _selectedRatio == _presets[row * 3 + col],
+                            onTap: () => setState(
+                              () => _selectedRatio = _presets[row * 3 + col],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(
+                    () => _selectedRatio = AspectRatioPreset.custom,
+                  ),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _selectedRatio == AspectRatioPreset.custom
+                          ? AppTheme.accent
+                          : AppTheme.elevated,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: _selectedRatio == AspectRatioPreset.custom
+                            ? AppTheme.accent
+                            : AppTheme.border,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Icon(
+                          Icons.aspect_ratio,
+                          size: 15,
+                          color: _selectedRatio == AspectRatioPreset.custom
+                              ? AppTheme.onAccent
+                              : AppTheme.textPrimary,
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          'Custom Ratio (W : H)',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _selectedRatio == AspectRatioPreset.custom
+                                ? AppTheme.onAccent
+                                : AppTheme.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_selectedRatio == AspectRatioPreset.custom) ...<Widget>[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: _customWCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Width',
+                            hintText: 'e.g. 1080',
+                          ),
+                        ),
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(
+                          ':',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textMuted,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: _customHCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Height',
+                            hintText: 'e.g. 1350',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: canCreate ? _submit : null,
+          child: const Text('Create'),
+        ),
+      ],
+    );
+  }
+
+  Widget _ratioTile({
+    required AspectRatioPreset preset,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.accent : AppTheme.elevated,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? AppTheme.accent : AppTheme.border,
+          ),
+        ),
+        child: Column(
+          children: <Widget>[
+            Text(
+              preset.label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: selected ? AppTheme.onAccent : AppTheme.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                preset.description,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: selected ? AppTheme.onAccent : AppTheme.textMuted,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

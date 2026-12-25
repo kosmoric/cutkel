@@ -30,6 +30,7 @@ class TimelinePanel extends StatefulWidget {
     required this.onAddText,
     required this.onImportQuick,
     required this.onOpenVoiceover,
+    this.compact = false,
   });
 
   final EditorSessionController controller;
@@ -40,20 +41,34 @@ class TimelinePanel extends StatefulWidget {
   final VoidCallback onAddText;
   final VoidCallback onImportQuick;
   final VoidCallback onOpenVoiceover;
+  final bool compact;
 
   @override
   State<TimelinePanel> createState() => _TimelinePanelState();
 }
 
 class _TimelinePanelState extends State<TimelinePanel> {
-  static const double _headerWidth = 108;
-  static const double _rulerHeight = 28;
+  static const double _desktopHeaderWidth = 108;
+  static const double _mobileHeaderWidth = 46;
+  static const double _rulerHeight = 26;
   static const double _textLaneHeight = 36;
   static const double _subLaneHeight = 32;
   static const double _overlayLaneHeight = 42;
   static const double _videoLaneHeight = 68;
   static const double _audioLaneHeight = 54;
   static const double _trimHandleWidth = 7;
+
+  double get _headerWidth =>
+      widget.compact ? _mobileHeaderWidth : _desktopHeaderWidth;
+
+  double _effectiveTextHeight(CutkelProject project) =>
+      widget.compact && project.textClips.isEmpty ? 26 : _textLaneHeight;
+
+  double _effectiveSubHeight(CutkelProject project) =>
+      widget.compact && project.subtitles.isEmpty ? 24 : _subLaneHeight;
+
+  double _effectiveOverlayHeight(CutkelProject project) =>
+      widget.compact && project.overlayClips.isEmpty ? 26 : _overlayLaneHeight;
 
   final ScrollController _hScrollCtrl = ScrollController();
   double _lastViewportWidth = 800;
@@ -134,7 +149,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                     Expanded(
                       child: Scrollbar(
                         controller: _hScrollCtrl,
-                        thumbVisibility: true,
+                        thumbVisibility: !widget.compact,
                         child: SingleChildScrollView(
                           controller: _hScrollCtrl,
                           scrollDirection: Axis.horizontal,
@@ -249,6 +264,58 @@ class _TimelinePanelState extends State<TimelinePanel> {
 
   Widget _buildToolbar(EditorState state) {
     final hasSelection = state.selection != null;
+    if (widget.compact) {
+      // Sleek non-clipped mobile quick strip (Undo/Redo live in top bar;
+      // Text/Sub/Voice live cleanly in bottom tabs).
+      return Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        color: AppTheme.surface,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: <Widget>[
+            _toolButton(
+              icon: Icons.content_cut,
+              label: 'Split',
+              tooltip: 'Split clip at playhead',
+              onTap: widget.onSplit,
+            ),
+            _toolButton(
+              icon: Icons.delete_outline,
+              label: 'Del',
+              tooltip: 'Delete selected clip',
+              enabled: hasSelection,
+              onTap: hasSelection ? widget.controller.deleteSelected : null,
+            ),
+            _toolButton(
+              icon: Icons.ac_unit,
+              label: 'Freeze',
+              tooltip: 'Insert 3s freeze frame',
+              onTap: () => widget.controller
+                  .freezeFrameAtPlayhead(widget.playheadMs.value),
+            ),
+            _toolButton(
+              icon: Icons.diamond_outlined,
+              label: 'KF',
+              tooltip: 'Add / update keyframe',
+              enabled: hasSelection &&
+                  state.selection!.track != TrackKind.audio &&
+                  state.selection!.track != TrackKind.subtitle,
+              onTap: () => widget.controller
+                  .upsertKeyframeAtPlayhead(widget.playheadMs.value),
+            ),
+            _toolButton(
+              icon: Icons.align_horizontal_left,
+              label: 'Snap',
+              tooltip: 'Magnetic snap',
+              active: state.snapEnabled,
+              onTap: widget.controller.toggleSnap,
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       height: 42,
       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -428,38 +495,40 @@ class _TimelinePanelState extends State<TimelinePanel> {
       color: AppTheme.surface,
       child: Column(
         children: <Widget>[
-          const SizedBox(
+          SizedBox(
             height: _rulerHeight,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: EdgeInsets.only(left: 12),
-                child: Text(
-                  'TIMELINE',
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.8,
-                    color: AppTheme.textMuted,
+            child: widget.compact
+                ? const SizedBox.shrink()
+                : const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: EdgeInsets.only(left: 12),
+                      child: Text(
+                        'TIMELINE',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.8,
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
           ),
           _trackHeaderCell(
-            height: _textLaneHeight,
+            height: _effectiveTextHeight(project),
             icon: Icons.title,
             label: 'Text',
           ),
           const Divider(height: 1, color: AppTheme.border),
           _trackHeaderCell(
-            height: _subLaneHeight,
+            height: _effectiveSubHeight(project),
             icon: Icons.subtitles_outlined,
             label: 'Sub',
           ),
           const Divider(height: 1, color: AppTheme.border),
           _trackHeaderCell(
-            height: _overlayLaneHeight,
+            height: _effectiveOverlayHeight(project),
             icon: Icons.picture_in_picture_alt_outlined,
             label: 'Overlay',
           ),
@@ -492,6 +561,39 @@ class _TimelinePanelState extends State<TimelinePanel> {
     bool muted = false,
     VoidCallback? onToggleMute,
   }) {
+    if (widget.compact) {
+      return SizedBox(
+        height: height,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(
+              icon,
+              size: 14,
+              color: muted ? AppTheme.textMuted : AppTheme.textPrimary,
+            ),
+            if (onToggleMute != null) ...<Widget>[
+              const SizedBox(height: 5),
+              InkWell(
+                borderRadius: BorderRadius.circular(4),
+                onTap: onToggleMute,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(
+                    muted
+                        ? Icons.volume_off_outlined
+                        : Icons.volume_up_outlined,
+                    size: 12.5,
+                    color: muted ? AppTheme.textPrimary : AppTheme.textMuted,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
     return SizedBox(
       height: height,
       child: Padding(
@@ -579,7 +681,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
         );
       },
       child: Container(
-        height: _textLaneHeight,
+        height: _effectiveTextHeight(project),
         width: contentWidth,
         color: AppTheme.timelineTrackBg,
         child: Stack(
@@ -710,20 +812,23 @@ class _TimelinePanelState extends State<TimelinePanel> {
         );
       },
       child: Container(
-        height: _subLaneHeight,
+        height: _effectiveSubHeight(project),
         width: contentWidth,
         color: AppTheme.timelineTrackBg,
         child: project.subtitles.isEmpty
-            ? const Padding(
-                padding: EdgeInsets.only(left: 14),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Manual .srt subtitles — click Sub above or import .srt in the Text tab',
-                    style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
-                  ),
-                ),
-              )
+            ? (widget.compact
+                ? const SizedBox.shrink()
+                : const Padding(
+                    padding: EdgeInsets.only(left: 14),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Manual .srt subtitles — click Sub above or import .srt in the Text tab',
+                        style:
+                            TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                      ),
+                    ),
+                  ))
             : Stack(
                 children: project.subtitles
                     .map(_buildSubtitleClipWidget)
@@ -844,20 +949,23 @@ class _TimelinePanelState extends State<TimelinePanel> {
         );
       },
       child: Container(
-        height: _overlayLaneHeight,
+        height: _effectiveOverlayHeight(project),
         width: contentWidth,
         color: AppTheme.timelineTrackBg,
         child: project.overlayClips.isEmpty
-            ? const Padding(
-                padding: EdgeInsets.only(left: 14),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'PiP overlay track — click the PiP icon on any video or image in Media Bin',
-                    style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
-                  ),
-                ),
-              )
+            ? (widget.compact
+                ? const SizedBox.shrink()
+                : const Padding(
+                    padding: EdgeInsets.only(left: 14),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'PiP overlay track — click the PiP icon on any video or image in Media Bin',
+                        style:
+                            TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                      ),
+                    ),
+                  ))
             : Stack(
                 children: project.overlayClips
                     .map((clip) => _buildOverlayClipWidget(project, clip))
@@ -992,18 +1100,20 @@ class _TimelinePanelState extends State<TimelinePanel> {
               borderRadius: BorderRadius.circular(7),
               border: Border.all(color: AppTheme.border),
             ),
-            child: const Row(
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Icon(
+                const Icon(
                   Icons.add_photo_alternate_outlined,
                   size: 16,
                   color: AppTheme.textPrimary,
                 ),
-                SizedBox(width: 8),
+                const SizedBox(width: 8),
                 Text(
-                  'Import video or image to start timeline',
-                  style: TextStyle(
+                  widget.compact
+                      ? 'Add media'
+                      : 'Import video or image to start timeline',
+                  style: const TextStyle(
                     fontSize: 12,
                     color: AppTheme.textSecondary,
                   ),

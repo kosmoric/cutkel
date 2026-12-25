@@ -22,16 +22,18 @@ class PreviewStage extends StatelessWidget {
     required this.previewEngine,
     required this.controller,
     required this.editorState,
+    this.compact = false,
   });
 
   final PreviewEngine previewEngine;
   final EditorSessionController controller;
   final EditorState editorState;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final project = editorState.project;
-    final ratio = project.aspectRatio.ratio;
+    final ratio = project.canvasRatio;
 
     return Container(
       color: AppTheme.background,
@@ -39,7 +41,7 @@ class PreviewStage extends StatelessWidget {
         children: <Widget>[
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.all(22),
+              padding: EdgeInsets.all(compact ? 14 : 22),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final maxW = constraints.maxWidth;
@@ -268,6 +270,78 @@ class PreviewStage extends StatelessWidget {
 
   Widget _buildTransportBar(CutkelProject project) {
     final totalMs = project.videoDurationMs;
+    if (compact) {
+      return Container(
+        height: 46,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: const BoxDecoration(
+          color: AppTheme.background,
+          border: Border(top: BorderSide(color: AppTheme.border)),
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: ValueListenableBuilder<int>(
+                valueListenable: previewEngine.playheadMs,
+                builder: (context, ms, _) {
+                  return Text(
+                    '${TimecodeFormatter.formatCompact(ms)} / ${TimecodeFormatter.formatCompact(totalMs)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 11,
+                      color: AppTheme.textSecondary,
+                    ),
+                  );
+                },
+              ),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: previewEngine.isPlaying,
+              builder: (context, playing, _) {
+                return IconButton.filled(
+                  tooltip: playing ? 'Pause' : 'Play',
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppTheme.accent,
+                    foregroundColor: AppTheme.onAccent,
+                    minimumSize: const Size(34, 34),
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: previewEngine.togglePlayPause,
+                  icon: Icon(
+                    playing ? Icons.pause : Icons.play_arrow,
+                    size: 19,
+                  ),
+                );
+              },
+            ),
+            Expanded(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  IconButton(
+                    tooltip: 'Save snapshot PNG',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: project.videoClips.isEmpty
+                        ? null
+                        : () => controller.saveSnapshotAtPlayhead(
+                              previewEngine.playheadMs.value,
+                            ),
+                    icon: const Icon(
+                      Icons.camera_alt_outlined,
+                      size: 18,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  _PreviewMuteButton(previewEngine: previewEngine),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 20),

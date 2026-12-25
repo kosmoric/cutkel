@@ -67,8 +67,16 @@ class ExportSettings {
   final ExportQuality quality;
   final double customBitrateMbps;
 
-  ({int width, int height}) dimensionsFor(AspectRatioPreset preset) {
-    final base = preset.exportDimensions(resolution.tier);
+  ({int width, int height}) dimensionsFor(
+    AspectRatioPreset preset, {
+    int? customWidth,
+    int? customHeight,
+  }) {
+    final base = preset.exportDimensions(
+      resolution.tier,
+      customWidth: customWidth,
+      customHeight: customHeight,
+    );
     if (format != ExportFormat.gif) return base;
     // Cap GIF long side to 800px so palette generation stays safe across
     // desktop and mobile devices without running out of memory.
@@ -113,6 +121,8 @@ class ExportSettings {
   int estimateFileSizeBytes({
     required int durationMs,
     required AspectRatioPreset aspectRatio,
+    int? customWidth,
+    int? customHeight,
   }) {
     final sec = math.max(0.1, durationMs / 1000.0);
     switch (format) {
@@ -125,7 +135,11 @@ class ExportSettings {
         // 48 kHz * 16-bit (2 bytes) * 2 channels.
         return (48000 * 2 * 2 * sec).round();
       case ExportFormat.gif:
-        final dims = dimensionsFor(aspectRatio);
+        final dims = dimensionsFor(
+          aspectRatio,
+          customWidth: customWidth,
+          customHeight: customHeight,
+        );
         // Empirical palette-optimized bayer GIF ratio (~0.05 bytes/px/frame).
         return (dims.width * dims.height * gifFps * sec * 0.05).round();
     }
@@ -134,10 +148,14 @@ class ExportSettings {
   String formatEstimatedSize({
     required int durationMs,
     required AspectRatioPreset aspectRatio,
+    int? customWidth,
+    int? customHeight,
   }) {
     final bytes = estimateFileSizeBytes(
       durationMs: durationMs,
       aspectRatio: aspectRatio,
+      customWidth: customWidth,
+      customHeight: customHeight,
     );
     if (bytes < 1024 * 1024) {
       return '~${(bytes / 1024).toStringAsFixed(0)} KB';

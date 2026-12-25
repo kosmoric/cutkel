@@ -26,11 +26,15 @@ class ProjectListNotifier extends AsyncNotifier<List<ProjectSummary>> {
   Future<CutkelProject> createProject({
     required String name,
     required AspectRatioPreset aspectRatio,
+    int? customAspectWidth,
+    int? customAspectHeight,
   }) async {
     final repo = ref.read(projectRepositoryProvider);
     final project = await repo.createProject(
       name: name,
       aspectRatio: aspectRatio,
+      customAspectWidth: customAspectWidth,
+      customAspectHeight: customAspectHeight,
     );
     await refresh();
     return project;

@@ -102,7 +102,11 @@ abstract final class FfmpegFiltergraphBuilder {
       );
     }
 
-    final dims = settings.dimensionsFor(project.aspectRatio);
+    final dims = settings.dimensionsFor(
+      project.aspectRatio,
+      customWidth: project.customAspectWidth,
+      customHeight: project.customAspectHeight,
+    );
     final width = dims.width;
     final height = dims.height;
     final fps = settings.format == ExportFormat.gif

@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/constants/editor_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
+import '../../../domain/models/aspect_ratio_preset.dart';
 import '../../../domain/models/audio_clip.dart';
 import '../../../domain/models/canvas_background.dart';
 import '../../../domain/models/clip_transform.dart';
@@ -17,6 +18,7 @@ import '../../../domain/models/text_clip.dart';
 import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/models/video_clip.dart';
 import '../../../domain/timeline/timeline_ops.dart';
+import '../../shared/custom_ratio_dialog.dart';
 import '../editor_controller.dart';
 
 class ClipInspectorPanel extends StatefulWidget {
@@ -168,14 +170,14 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
   }
 
   Widget _buildProjectSummary(CutkelProject project) {
-    final dims = project.aspectRatio.exportDimensions(1080);
+    final dims = project.exportDimensions(1080);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         _kv('Project', project.name),
         _kv(
           'Aspect Ratio',
-          '${project.aspectRatio.label} (${dims.width}×${dims.height})',
+          '${project.aspectRatioLabel} (${dims.width}×${dims.height})',
         ),
         _kv('Duration', TimecodeFormatter.formatTimecode(project.videoDurationMs)),
         _kv('Video Clips', '${project.videoClips.length}'),
@@ -183,6 +185,10 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         _kv('Text Overlays', '${project.textClips.length}'),
         _kv('Subtitles', '${project.subtitles.length}'),
         _kv('Audio Clips', '${project.audioClips.length}'),
+        const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildAspectRatioSection(project),
         const SizedBox(height: 16),
         const Divider(color: AppTheme.border),
         const SizedBox(height: 14),
@@ -202,6 +208,52 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         _shortcutRow('?', 'All shortcuts'),
       ],
     );
+  }
+
+  Widget _buildAspectRatioSection(CutkelProject project) {
+    final isCustom = project.aspectRatio == AspectRatioPreset.custom;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _sectionLabel('CANVAS RATIO'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: AspectRatioPreset.values.map((preset) {
+            final active = project.aspectRatio == preset;
+            return _presetChip(
+              preset == AspectRatioPreset.custom && isCustom
+                  ? project.aspectRatioLabel
+                  : preset.label,
+              active,
+              () {
+                if (preset == AspectRatioPreset.custom) {
+                  _promptCustomRatio(project);
+                } else {
+                  widget.controller.setAspectRatio(preset);
+                }
+              },
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _promptCustomRatio(CutkelProject project) async {
+    final res = await showCustomAspectRatioDialog(
+      context: context,
+      initialWidth: project.customAspectWidth ?? 4,
+      initialHeight: project.customAspectHeight ?? 5,
+    );
+    if (res != null) {
+      widget.controller.setAspectRatio(
+        AspectRatioPreset.custom,
+        customWidth: res.width,
+        customHeight: res.height,
+      );
+    }
   }
 
   Widget _buildCanvasBackgroundSection(CutkelProject project) {

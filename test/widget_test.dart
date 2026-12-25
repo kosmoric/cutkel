@@ -1,4 +1,5 @@
 import 'package:cutkel/app.dart';
+import 'package:cutkel/domain/models/aspect_ratio_preset.dart';
 import 'package:cutkel/domain/models/media_asset.dart';
 import 'package:cutkel/domain/models/project.dart';
 import 'package:cutkel/domain/models/video_clip.dart';
@@ -121,7 +122,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.1.2 · MIT License'), findsOneWidget);
+    expect(find.text('v1.1.3 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -203,5 +204,62 @@ void main() {
 
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+  });
+
+  testWidgets('New Project dialog shows 6 presets plus Custom W:H on mobile',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          projectListProvider.overrideWith(_EmptyProjectListNotifier.new),
+        ],
+        child: const CutkelApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Create First Project'));
+    await tester.pumpAndSettle();
+
+    for (final label in <String>['16:9', '9:16', '1:1', '4:5', '4:3', '21:9']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tester.tap(find.text('Custom Ratio (W : H)'));
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextField);
+    // 0: search bar behind dialog, 1: project name, 2: width, 3: height
+    expect(fields, findsNWidgets(4));
+    await tester.enterText(fields.at(2), '3');
+    await tester.enterText(fields.at(3), '2');
+    await tester.pumpAndSettle();
+    expect(find.text('3:2'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  test('AspectRatioPreset computes even dimensions for 4:5, 4:3, 21:9, and Custom',
+      () {
+    expect(AspectRatioPreset.portrait4x5.exportDimensions(1080), (width: 1080, height: 1350));
+    expect(AspectRatioPreset.classic4x3.exportDimensions(1080), (width: 1440, height: 1080));
+    expect(AspectRatioPreset.cinema21x9.exportDimensions(1080), (width: 2520, height: 1080));
+    expect(
+      AspectRatioPreset.custom.exportDimensions(1080, customWidth: 3, customHeight: 2),
+      (width: 1620, height: 1080),
+    );
+    expect(
+      AspectRatioPreset.custom.exportDimensions(1080, customWidth: 1080, customHeight: 1350),
+      (width: 1080, height: 1350),
+    );
+    expect(
+      AspectRatioPreset.custom.resolveLabel(customWidth: 1920, customHeight: 1080),
+      '16:9',
+    );
   });
 }

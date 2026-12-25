@@ -6,12 +6,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
+import '../../domain/models/project.dart';
 import '../../services/media_import/media_picker_service.dart';
 import '../../services/preview/media_kit_preview_engine.dart';
 import '../../services/preview/preview_engine.dart';
 import '../../services/providers.dart';
 import '../export/export_dialog.dart';
 import '../settings/settings_screen.dart';
+import '../shared/custom_ratio_dialog.dart';
 import '../shared/cutkel_logo.dart';
 import '../timeline/timeline_panel.dart';
 import 'editor_controller.dart';
@@ -364,7 +366,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
   }
 
-  /// Touch-friendly stacked layout for narrow windows & Android phones.
+  /// Touch-friendly clean mobile layout modeled around maximum preview space,
+  /// zero duplicate controls, and compact icon-only track headers.
   Widget _buildMobileBody(EditorState state) {
     return Column(
       children: <Widget>[
@@ -373,15 +376,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             previewEngine: _previewEngine,
             controller: _controller,
             editorState: state,
+            compact: true,
           ),
         ),
         const Divider(height: 1, color: AppTheme.border),
         SizedBox(
-          height: 286,
+          height: 274,
           child: TimelinePanel(
             controller: _controller,
             editorState: state,
             playheadMs: _previewEngine.playheadMs,
+            compact: true,
             onSeek: (ms, {exact = true}) =>
                 unawaited(_previewEngine.seekTo(ms, exact: exact)),
             onSplit: () =>
@@ -397,7 +402,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         ),
         const Divider(height: 1, color: AppTheme.border),
         Container(
-          height: 56,
+          height: 58,
           color: AppTheme.surface,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -586,7 +591,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             ),
           ],
           const Spacer(),
-          // Aspect ratio segmented switcher
+          // Aspect ratio segmented switcher + overflow ratios (desktop)
           if (!compact) ...<Widget>[
             Container(
               padding: const EdgeInsets.all(2),
@@ -597,31 +602,126 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: AspectRatioPreset.values.map((preset) {
-                  final active = project.aspectRatio == preset;
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(5),
-                    onTap: () => _controller.setAspectRatio(preset),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: active ? AppTheme.accent : Colors.transparent,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Text(
-                        preset.label,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: active ? AppTheme.onAccent : AppTheme.textMuted,
+                children: <Widget>[
+                  for (final preset in const <AspectRatioPreset>[
+                    AspectRatioPreset.landscape16x9,
+                    AspectRatioPreset.portrait9x16,
+                    AspectRatioPreset.square1x1,
+                  ])
+                    InkWell(
+                      borderRadius: BorderRadius.circular(5),
+                      onTap: () => _controller.setAspectRatio(preset),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: project.aspectRatio == preset
+                              ? AppTheme.accent
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          preset.label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: project.aspectRatio == preset
+                                ? AppTheme.onAccent
+                                : AppTheme.textMuted,
+                          ),
                         ),
                       ),
                     ),
-                  );
-                }).toList(),
+                  PopupMenuButton<AspectRatioPreset>(
+                    tooltip: 'More aspect ratios (4:5, 4:3, 21:9, Custom)',
+                    initialValue: project.aspectRatio,
+                    onSelected: (p) {
+                      if (p == AspectRatioPreset.custom) {
+                        _promptCustomAspectRatio(project);
+                      } else {
+                        _controller.setAspectRatio(p);
+                      }
+                    },
+                    itemBuilder: (_) => const <PopupMenuEntry<AspectRatioPreset>>[
+                      PopupMenuItem(
+                        value: AspectRatioPreset.portrait4x5,
+                        child: Text('4:5 · Social'),
+                      ),
+                      PopupMenuItem(
+                        value: AspectRatioPreset.classic4x3,
+                        child: Text('4:3 · Classic'),
+                      ),
+                      PopupMenuItem(
+                        value: AspectRatioPreset.cinema21x9,
+                        child: Text('21:9 · Cinema'),
+                      ),
+                      PopupMenuDivider(height: 1),
+                      PopupMenuItem(
+                        value: AspectRatioPreset.custom,
+                        child: Text('Custom W:H...'),
+                      ),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const <AspectRatioPreset>{
+                          AspectRatioPreset.portrait4x5,
+                          AspectRatioPreset.classic4x3,
+                          AspectRatioPreset.cinema21x9,
+                          AspectRatioPreset.custom,
+                        }.contains(project.aspectRatio)
+                            ? AppTheme.accent
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            const <AspectRatioPreset>{
+                              AspectRatioPreset.portrait4x5,
+                              AspectRatioPreset.classic4x3,
+                              AspectRatioPreset.cinema21x9,
+                              AspectRatioPreset.custom,
+                            }.contains(project.aspectRatio)
+                                ? project.aspectRatioLabel
+                                : 'More',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: const <AspectRatioPreset>{
+                                AspectRatioPreset.portrait4x5,
+                                AspectRatioPreset.classic4x3,
+                                AspectRatioPreset.cinema21x9,
+                                AspectRatioPreset.custom,
+                              }.contains(project.aspectRatio)
+                                  ? AppTheme.onAccent
+                                  : AppTheme.textMuted,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.arrow_drop_down,
+                            size: 14,
+                            color: const <AspectRatioPreset>{
+                              AspectRatioPreset.portrait4x5,
+                              AspectRatioPreset.classic4x3,
+                              AspectRatioPreset.cinema21x9,
+                              AspectRatioPreset.custom,
+                            }.contains(project.aspectRatio)
+                                ? AppTheme.onAccent
+                                : AppTheme.textMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 8),
@@ -638,19 +738,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             onPressed: state.canRedo ? _controller.redo : null,
             icon: const Icon(Icons.redo, size: 18),
           ),
-          if (!compact)
+          if (!compact) ...<Widget>[
             IconButton(
               tooltip: 'Keyboard shortcuts (?)',
               visualDensity: VisualDensity.compact,
               onPressed: () => showShortcutsDialog(context),
               icon: const Icon(Icons.keyboard_outlined, size: 18),
             ),
-          IconButton(
-            tooltip: 'Settings & About',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => openCutkelSettingsScreen(context),
-            icon: const Icon(Icons.settings_outlined, size: 18),
-          ),
+            IconButton(
+              tooltip: 'Settings & About',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => openCutkelSettingsScreen(context),
+              icon: const Icon(Icons.settings_outlined, size: 18),
+            ),
+          ],
           const SizedBox(width: 6),
           FilledButton.icon(
             style: FilledButton.styleFrom(
@@ -763,6 +864,23 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       await _controller.importRecordedVoiceover(
         res.path,
         timelineStartMs: res.startMs,
+      );
+    }
+  }
+
+  Future<void> _promptCustomAspectRatio(
+    CutkelProject project,
+  ) async {
+    final res = await showCustomAspectRatioDialog(
+      context: context,
+      initialWidth: project.customAspectWidth ?? 4,
+      initialHeight: project.customAspectHeight ?? 5,
+    );
+    if (res != null) {
+      _controller.setAspectRatio(
+        AspectRatioPreset.custom,
+        customWidth: res.width,
+        customHeight: res.height,
       );
     }
   }

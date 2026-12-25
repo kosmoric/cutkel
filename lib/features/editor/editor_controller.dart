@@ -316,10 +316,31 @@ class EditorSessionController extends ChangeNotifier {
     _commitProject(s.project.copyWith(name: clean));
   }
 
-  void setAspectRatio(AspectRatioPreset preset) {
+  void setAspectRatio(
+    AspectRatioPreset preset, {
+    int? customWidth,
+    int? customHeight,
+  }) {
     final s = _state;
-    if (s == null || s.project.aspectRatio == preset) return;
-    _commitProject(s.project.copyWith(aspectRatio: preset));
+    if (s == null) return;
+    final nextW = preset == AspectRatioPreset.custom
+        ? (customWidth ?? s.project.customAspectWidth ?? 16).clamp(1, 10000)
+        : s.project.customAspectWidth;
+    final nextH = preset == AspectRatioPreset.custom
+        ? (customHeight ?? s.project.customAspectHeight ?? 9).clamp(1, 10000)
+        : s.project.customAspectHeight;
+    if (s.project.aspectRatio == preset &&
+        s.project.customAspectWidth == nextW &&
+        s.project.customAspectHeight == nextH) {
+      return;
+    }
+    _commitProject(
+      s.project.copyWith(
+        aspectRatio: preset,
+        customAspectWidth: nextW,
+        customAspectHeight: nextH,
+      ),
+    );
   }
 
   void setCanvasBackground(CanvasBackgroundMode mode) {
