@@ -771,7 +771,7 @@
     <section class="hero" style="border-top: none;">
       <div class="container">
         <div class="badges">
-          <span class="pill pill-white"><span class="pill-dot"></span><span id="version-badge">v1.2.2</span></span>
+          <span class="pill pill-white"><span class="pill-dot"></span><span id="version-badge">v1.2.3</span></span>
           <span class="pill">100% OFFLINE</span>
           <span class="pill">MIT LICENSE</span>
         </div>
@@ -848,7 +848,7 @@
             <h2>All Platforms</h2>
           </div>
           <p class="section-note">
-            Release <span id="dl-version" style="font-family:var(--mono);color:var(--text);">v1.2.2</span> &middot;
+            Release <span id="dl-version" style="font-family:var(--mono);color:var(--text);">v1.2.3</span> &middot;
             <a href="https://github.com/kosmoric/cutkel/releases/latest" target="_blank" rel="noopener">View release notes</a>
           </p>
         </div>
@@ -864,10 +864,15 @@
                 <span class="detected-tag">Detected</span>
               </div>
               <h3 class="dl-title" style="margin-top:14px;">Windows</h3>
-              <p class="dl-sub">x64 &middot; Portable .zip (FFmpeg bundled)</p>
+              <p class="dl-sub">x64 &middot; Installer (.exe) &middot; FFmpeg bundled</p>
               <p class="dl-file" id="file-windows">Checking latest release...</p>
             </div>
-            <a class="btn btn-secondary btn-sm" id="btn-windows" href="https://github.com/kosmoric/cutkel/releases/latest">Download</a>
+            <div>
+              <a class="btn btn-secondary btn-sm" id="btn-windows" href="https://github.com/kosmoric/cutkel/releases/latest">Download</a>
+              <p id="windows-alts" style="display:none;margin-top:8px;text-align:center;font-family:var(--mono);font-size:10.5px;color:var(--text-muted);">
+                Also: <a id="link-windows-zip" href="https://github.com/kosmoric/cutkel/releases/latest" style="color:var(--text-secondary);text-decoration:underline;text-underline-offset:2px;">Portable (.zip)</a>
+              </p>
+            </div>
           </article>
 
           <!-- Android -->
@@ -905,10 +910,15 @@
                 <span class="detected-tag">Detected</span>
               </div>
               <h3 class="dl-title" style="margin-top:14px;">Linux</h3>
-              <p class="dl-sub">x64 .tar.gz &middot; System FFmpeg &amp; libmpv</p>
+              <p class="dl-sub">x64 &middot; Installer (.deb) &middot; System FFmpeg &amp; libmpv</p>
               <p class="dl-file" id="file-linux">Checking latest release...</p>
             </div>
-            <a class="btn btn-secondary btn-sm" id="btn-linux" href="https://github.com/kosmoric/cutkel/releases/latest">Download</a>
+            <div>
+              <a class="btn btn-secondary btn-sm" id="btn-linux" href="https://github.com/kosmoric/cutkel/releases/latest">Download</a>
+              <p id="linux-alts" style="display:none;margin-top:8px;text-align:center;font-family:var(--mono);font-size:10.5px;color:var(--text-muted);">
+                Also: <a id="link-linux-tar" href="https://github.com/kosmoric/cutkel/releases/latest" style="color:var(--text-secondary);text-decoration:underline;text-underline-offset:2px;">Archive (.tar.gz)</a>
+              </p>
+            </div>
           </article>
         </div>
 
@@ -1144,13 +1154,25 @@
       }
 
       function mapAssets(assets) {
-        var found = { windows: null, android: null, androidV7a: null, androidX64: null, linux: null };
+        var found = {
+          windows: null,
+          windowsZip: null,
+          android: null,
+          androidV7a: null,
+          androidX64: null,
+          linux: null,
+          linuxTar: null
+        };
         var androidUniversal = null;
         for (var i = 0; i < assets.length; i++) {
           var a = assets[i];
           var name = (a.name || "").toLowerCase();
-          if (!found.windows && name.indexOf("win") !== -1 && (name.endsWith(".zip") || name.endsWith(".exe"))) {
-            found.windows = a;
+          if (name.indexOf("win") !== -1) {
+            if (name.endsWith(".exe") && !found.windows) {
+              found.windows = a;
+            } else if (name.endsWith(".zip") && !found.windowsZip) {
+              found.windowsZip = a;
+            }
           } else if (name.endsWith(".apk")) {
             if (name.indexOf("arm64-v8a") !== -1) {
               found.android = a;
@@ -1161,10 +1183,16 @@
             } else if (!androidUniversal) {
               androidUniversal = a;
             }
-          } else if (!found.linux && (name.indexOf("linux") !== -1 && (name.endsWith(".tar.gz") || name.endsWith(".appimage") || name.endsWith(".deb")))) {
-            found.linux = a;
+          } else if (name.indexOf("linux") !== -1) {
+            if (name.endsWith(".deb") && !found.linux) {
+              found.linux = a;
+            } else if ((name.endsWith(".tar.gz") || name.endsWith(".appimage")) && !found.linuxTar) {
+              found.linuxTar = a;
+            }
           }
         }
+        if (!found.windows && found.windowsZip) found.windows = found.windowsZip;
+        if (!found.linux && found.linuxTar) found.linux = found.linuxTar;
         if (!found.android && androidUniversal) found.android = androidUniversal;
         return found;
       }
@@ -1208,6 +1236,20 @@
           ["windows", "android", "linux"].forEach(function (key) {
             applyPlatformAsset(key, mapped[key]);
           });
+
+          if (mapped.windowsZip && mapped.windows !== mapped.windowsZip) {
+            var winAlts = document.getElementById("windows-alts");
+            var winZipEl = document.getElementById("link-windows-zip");
+            if (winZipEl) winZipEl.setAttribute("href", safeGitHubUrl(mapped.windowsZip.browser_download_url));
+            if (winAlts) winAlts.style.display = "block";
+          }
+
+          if (mapped.linuxTar && mapped.linux !== mapped.linuxTar) {
+            var linuxAlts = document.getElementById("linux-alts");
+            var linuxTarEl = document.getElementById("link-linux-tar");
+            if (linuxTarEl) linuxTarEl.setAttribute("href", safeGitHubUrl(mapped.linuxTar.browser_download_url));
+            if (linuxAlts) linuxAlts.style.display = "block";
+          }
 
           if (mapped.androidV7a || mapped.androidX64) {
             var altsEl = document.getElementById("android-alts");

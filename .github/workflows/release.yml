@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version label for manual build (e.g. v1.2.2)'
+        description: 'Version label for manual build (e.g. v1.2.3)'
         required: false
-        default: 'v1.2.2'
+        default: 'v1.2.3'
 
 permissions:
   contents: write
@@ -59,13 +59,31 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.2.2' }}" }
+          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.2.3' }}" }
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "Cutkel-$tag-windows-x64-portable.zip" -Force
+
+      - name: Install Inno Setup & build Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $iscc = (Get-Command iscc -ErrorAction Stop).Source
+          }
+          $tag = "${{ github.ref_name }}"
+          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.2.3' }}" }
+          & $iscc "/DMyAppVersion=$tag" "packaging\windows\cutkel.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
         with:
           name: cutkel-windows
-          path: Cutkel-*-windows-x64-portable.zip
+          path: |
+            Cutkel-*-windows-x64-setup.exe
+            Cutkel-*-windows-x64-portable.zip
 
   build-android:
     name: Build Android (APK)
@@ -88,7 +106,7 @@ jobs:
           flutter pub get
           flutter build apk --release --split-per-abi
           TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.2' }}"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.3' }}"; fi
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "Cutkel-${TAG}-android-arm64-v8a.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "Cutkel-${TAG}-android-armeabi-v7a.apk"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "Cutkel-${TAG}-android-x86_64.apk"
@@ -122,15 +140,54 @@ jobs:
           flutter pub get
           flutter build linux --release
           TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.2' }}"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.3' }}"; fi
           cp linux/cutkel.png build/linux/x64/release/bundle/cutkel.png
           cp packaging/linux/cutkel.desktop build/linux/x64/release/bundle/cutkel.desktop
           tar -czf "Cutkel-${TAG}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
 
+      - name: Package Debian/Ubuntu installer (.deb)
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.3' }}"; fi
+          DEB_VER="${TAG#v}"
+          STAGE="deb_stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/DEBIAN" \
+                   "$STAGE/opt/cutkel" \
+                   "$STAGE/usr/local/bin" \
+                   "$STAGE/usr/share/applications" \
+                   "$STAGE/usr/share/icons/hicolor/256x256/apps"
+          cp -r build/linux/x64/release/bundle/. "$STAGE/opt/cutkel/"
+          chmod 755 "$STAGE/opt/cutkel/cutkel"
+          ln -s /opt/cutkel/cutkel "$STAGE/usr/local/bin/cutkel"
+          install -m 644 packaging/linux/cutkel.desktop "$STAGE/usr/share/applications/cutkel.desktop"
+          install -m 644 linux/cutkel.png "$STAGE/usr/share/icons/hicolor/256x256/apps/cutkel.png"
+          cat > "$STAGE/DEBIAN/control" <<EOF
+          Package: cutkel
+          Version: ${DEB_VER}
+          Section: video
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Kosmoric <https://kosmoric.github.io/cutkel/>
+          Depends: libgtk-3-0, libmpv2 | libmpv1, ffmpeg, pulseaudio-utils, libasound2t64 | libasound2, libjson-glib-1.0-0
+          Description: Clean, fast, 100% offline, open-source video editor by Kosmoric.
+          EOF
+          cat > "$STAGE/DEBIAN/postinst" <<'EOF'
+          #!/bin/sh
+          set -e
+          command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+          command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor || true
+          exit 0
+          EOF
+          chmod 755 "$STAGE/DEBIAN/postinst"
+          dpkg-deb --root-owner-group --build "$STAGE" "Cutkel-${TAG}-linux-x64.deb"
+
       - uses: actions/upload-artifact@v4
         with:
           name: cutkel-linux
-          path: Cutkel-*-linux-x64.tar.gz
+          path: |
+            Cutkel-*-linux-x64.deb
+            Cutkel-*-linux-x64.tar.gz
 
   publish-release:
     name: Publish GitHub Release
@@ -148,8 +205,10 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: false
           files: |
+            dist/Cutkel-*-windows-x64-setup.exe
             dist/Cutkel-*-windows-x64-portable.zip
             dist/Cutkel-*-android-arm64-v8a.apk
             dist/Cutkel-*-android-armeabi-v7a.apk
             dist/Cutkel-*-android-x86_64.apk
+            dist/Cutkel-*-linux-x64.deb
             dist/Cutkel-*-linux-x64.tar.gz
