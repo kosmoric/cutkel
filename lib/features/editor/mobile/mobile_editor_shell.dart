@@ -1,0 +1,425 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/timecode_formatter.dart';
+import '../../../domain/models/media_asset.dart';
+import '../../../domain/models/project.dart';
+import '../../../services/media_import/media_picker_service.dart';
+import '../../../services/preview/preview_engine.dart';
+import '../editor_controller.dart';
+import '../widgets/preview_stage.dart';
+import 'mobile_bottom_toolbar.dart';
+import 'mobile_timeline.dart';
+import 'mobile_tool_panel.dart';
+
+/// Dedicated ultra-clean Mobile Editor UI (`width < 720px`) with:
+/// - Minimal `48px` top bar (`←` · `1080p` quick pill · crisp white `Export`)
+/// - Edge-to-edge borderless `#09090B` preview (~46% height + fullscreen)
+/// - Single slim `44px` playback control row (no cluttered middle pill row!)
+/// - Modern fixed-center-playhead [MobileTimeline] with dynamic tracks only
+/// - Context-aware [MobileBottomToolbar] + live-preview [MobileToolPanel]
+class MobileEditorShell extends StatefulWidget {
+  const MobileEditorShell({
+    super.key,
+    required this.controller,
+    required this.editorState,
+    required this.previewEngine,
+    required this.onBack,
+    required this.onExport,
+    required this.onOpenMediaSheet,
+    required this.onOpenVoiceover,
+  });
+
+  final EditorSessionController controller;
+  final EditorState editorState;
+  final PreviewEngine previewEngine;
+  final VoidCallback onBack;
+  final VoidCallback onExport;
+  final void Function(int tab) onOpenMediaSheet;
+  final VoidCallback onOpenVoiceover;
+
+  @override
+  State<MobileEditorShell> createState() => _MobileEditorShellState();
+}
+
+class _MobileEditorShellState extends State<MobileEditorShell> {
+  MobileToolKind? _activeTool;
+  String? _transitionClipId;
+  bool _fullscreen = false;
+  final String _resPill = '1080p';
+
+  void _openTool(MobileToolKind kind, {String? transitionClipId}) {
+    setState(() {
+      _activeTool = kind;
+      _transitionClipId = transitionClipId;
+    });
+  }
+
+  void _closeTool() {
+    setState(() {
+      _activeTool = null;
+      _transitionClipId = null;
+    });
+  }
+
+  void _handleToolbarAction(String id) {
+    final playhead = widget.previewEngine.playheadMs.value;
+    final sel = widget.editorState.selection;
+    switch (id) {
+      case 'media':
+        widget.onOpenMediaSheet(0);
+      case 'audio':
+        widget.onOpenMediaSheet(2);
+      case 'text':
+        widget.controller.addTextOverlay(atMs: playhead, text: 'New Text');
+        _openTool(MobileToolKind.editText);
+      case 'overlay':
+        widget.onOpenMediaSheet(0);
+      case 'subtitles':
+        _openTool(MobileToolKind.subtitles);
+      case 'ratio':
+        _openTool(MobileToolKind.ratio);
+      case 'canvas':
+        _openTool(MobileToolKind.canvas);
+      case 'adjust':
+        _openTool(MobileToolKind.adjust);
+      case 'split':
+        widget.controller.splitAtPlayhead(playhead);
+      case 'speed':
+        _openTool(MobileToolKind.speed);
+      case 'volume':
+        _openTool(MobileToolKind.volume);
+      case 'fade':
+        _openTool(MobileToolKind.fade);
+      case 'crop':
+        _openTool(MobileToolKind.crop);
+      case 'rotate':
+        _openTool(MobileToolKind.rotate);
+      case 'keyframe':
+        widget.controller.upsertKeyframeAtPlayhead(playhead);
+      case 'freeze':
+        unawaited(widget.controller.freezeFrameAtPlayhead(playhead));
+      case 'reverse':
+        if (sel != null && sel.track == TrackKind.video) {
+          unawaited(widget.controller.toggleReverseVideoClip(sel.clipId));
+        }
+      case 'detach':
+        if (sel != null && sel.track == TrackKind.video) {
+          widget.controller.detachAudioFromVideo(sel.clipId);
+        }
+      case 'delete':
+        _closeTool();
+        widget.controller.deleteSelected();
+      case 'edit_text':
+        _openTool(MobileToolKind.editText);
+      case 'style':
+        _openTool(MobileToolKind.textStyle);
+      case 'font':
+        _openTool(MobileToolKind.textFont);
+      case 'animate':
+        _openTool(MobileToolKind.textAnimate);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.editorState;
+    final project = state.project;
+    final sel = state.selection;
+
+    final selectedVideo = sel?.track == TrackKind.video
+        ? project.videoClipById(sel!.clipId)
+        : null;
+    final selectedAsset =
+        selectedVideo != null ? project.assetById(selectedVideo.assetId) : null;
+    final canDetach = selectedAsset != null &&
+        selectedAsset.type == MediaAssetType.video &&
+        selectedAsset.hasAudio;
+
+    return ColoredBox(
+      color: AppTheme.background,
+      child: Column(
+        children: <Widget>[
+          // A) Ultra-clean 48px top bar
+          ColoredBox(
+            color: AppTheme.background,
+            child: SafeArea(
+              bottom: false,
+              child: _buildTopBar(),
+            ),
+          ),
+
+          // B) Large edge-to-edge frameless preview area (~46%+ height)
+          Expanded(
+            flex: _fullscreen ? 1 : 10,
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                PreviewStage(
+                  previewEngine: widget.previewEngine,
+                  controller: widget.controller,
+                  editorState: state,
+                  compact: true,
+                  frameless: true,
+                  hideTransport: true,
+                ),
+                if (_fullscreen)
+                  Positioned(
+                    right: 12,
+                    bottom: 12,
+                    child: IconButton.filled(
+                      style: IconButton.styleFrom(
+                        backgroundColor: AppTheme.surface.withValues(alpha: 0.85),
+                        foregroundColor: AppTheme.textPrimary,
+                      ),
+                      onPressed: () => setState(() => _fullscreen = false),
+                      icon: const Icon(Icons.fullscreen_exit, size: 20),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          if (!_fullscreen) ...<Widget>[
+            // C) Slim single-row 44px playback control bar
+            _buildPlaybackBar(state, project, sel),
+
+            // D) Fixed-center-playhead Timeline OR inline live-preview Tool Panel
+            Expanded(
+              flex: 11,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  children: <Widget>[
+                    Expanded(
+                      child: _activeTool != null
+                          ? ValueListenableBuilder<int>(
+                              valueListenable: widget.previewEngine.playheadMs,
+                              builder: (_, ms, _) => MobileToolPanel(
+                                kind: _activeTool!,
+                                controller: widget.controller,
+                                editorState: state,
+                                playheadMs: ms,
+                                transitionClipId: _transitionClipId,
+                                onDone: _closeTool,
+                              ),
+                            )
+                          : MobileTimeline(
+                              controller: widget.controller,
+                              editorState: state,
+                              playheadMs: widget.previewEngine.playheadMs,
+                              onSeek: (ms, {exact = true}) => unawaited(
+                                widget.previewEngine.seekTo(ms, exact: exact),
+                              ),
+                              onAddMedia: () => widget.controller.importMedia(
+                                filter: MediaImportFilter.all,
+                                autoAddToTimeline: true,
+                                playheadMs:
+                                    widget.previewEngine.playheadMs.value,
+                              ),
+                              onAddAudio: () => widget.onOpenMediaSheet(2),
+                              onOpenTransition: (clipId) => _openTool(
+                                MobileToolKind.transition,
+                                transitionClipId: clipId,
+                              ),
+                            ),
+                    ),
+
+                    // E) Context-aware bottom toolbar
+                    if (_activeTool == null)
+                      MobileBottomToolbar(
+                        selection: sel,
+                        isReversed: selectedVideo?.isReversed ?? false,
+                        canDetachAudio: canDetach,
+                        onDeselect: () {
+                          _closeTool();
+                          widget.controller.selectClip(null);
+                        },
+                        onAction: _handleToolbarAction,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    return SizedBox(
+      height: 48,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(
+          children: <Widget>[
+            IconButton(
+              tooltip: 'Back to Projects',
+              visualDensity: VisualDensity.compact,
+              onPressed: widget.onBack,
+              icon: const Icon(
+                Icons.arrow_back,
+                size: 20,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            const Spacer(),
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: widget.onExport,
+              child: Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  _resPill,
+                  style: AppTheme.monoStyle.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(7),
+                ),
+              ),
+              onPressed: widget.onExport,
+              child: const Text(
+                'Export',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlaybackBar(
+    EditorState state,
+    CutkelProject project,
+    SelectedClipRef? sel,
+  ) {
+    final totalMs = project.videoDurationMs;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: const BoxDecoration(
+        color: AppTheme.background,
+        border: Border(
+          top: BorderSide(color: Color(0xFF1F1F23)),
+          bottom: BorderSide(color: Color(0xFF1F1F23)),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: ValueListenableBuilder<int>(
+              valueListenable: widget.previewEngine.playheadMs,
+              builder: (_, ms, _) => Text(
+                '${TimecodeFormatter.formatCompact(ms)} / ${TimecodeFormatter.formatCompact(totalMs)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTheme.monoStyle.copyWith(
+                  fontSize: 10.5,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ),
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: widget.previewEngine.isPlaying,
+            builder: (_, playing, _) => IconButton(
+              tooltip: playing ? 'Pause' : 'Play',
+              visualDensity: VisualDensity.compact,
+              onPressed: widget.previewEngine.togglePlayPause,
+              icon: Icon(
+                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                size: 26,
+                color: AppTheme.accent,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                _tinyIcon(
+                  icon: Icons.undo,
+                  tooltip: 'Undo',
+                  onTap: state.canUndo ? widget.controller.undo : null,
+                ),
+                _tinyIcon(
+                  icon: Icons.redo,
+                  tooltip: 'Redo',
+                  onTap: state.canRedo ? widget.controller.redo : null,
+                ),
+                if (sel != null &&
+                    sel.track != TrackKind.audio &&
+                    sel.track != TrackKind.subtitle)
+                  _tinyIcon(
+                    icon: Icons.diamond_outlined,
+                    tooltip: 'Keyframe',
+                    onTap: () => widget.controller.upsertKeyframeAtPlayhead(
+                      widget.previewEngine.playheadMs.value,
+                    ),
+                  ),
+                _tinyIcon(
+                  icon: Icons.align_horizontal_left,
+                  tooltip: 'Snap',
+                  active: state.snapEnabled,
+                  onTap: widget.controller.toggleSnap,
+                ),
+                _tinyIcon(
+                  icon: Icons.fullscreen,
+                  tooltip: 'Fullscreen preview',
+                  onTap: () => setState(() => _fullscreen = true),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tinyIcon({
+    required IconData icon,
+    required String tooltip,
+    VoidCallback? onTap,
+    bool active = false,
+  }) {
+    return SizedBox(
+      width: 28,
+      height: 28,
+      child: IconButton(
+        tooltip: tooltip,
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        onPressed: onTap,
+        icon: Icon(
+          icon,
+          size: 17,
+          color: onTap == null
+              ? AppTheme.textMuted.withValues(alpha: 0.4)
+              : (active ? AppTheme.accent : AppTheme.textSecondary),
+        ),
+      ),
+    );
+  }
+}

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version label for manual build (e.g. v1.1.4)'
+        description: 'Version label for manual build (e.g. v1.2.0)'
         required: false
-        default: 'v1.1.4'
+        default: 'v1.2.0'
       include_macos:
         description: 'Also run macOS DMG build (may queue on hosted runners)'
         required: false
@@ -64,7 +64,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.1.4' }}" }
+          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.2.0' }}" }
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "Cutkel-$tag-windows-x64-portable.zip" -Force
 
       - uses: actions/upload-artifact@v4
@@ -88,18 +88,20 @@ jobs:
           channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
-      - name: Build Android release APK
+      - name: Build Android split release APKs
         run: |
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --split-per-abi
           TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.1.4' }}"; fi
-          cp build/app/outputs/flutter-apk/app-release.apk "Cutkel-${TAG}-android.apk"
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.0' }}"; fi
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "Cutkel-${TAG}-android-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "Cutkel-${TAG}-android-armeabi-v7a.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "Cutkel-${TAG}-android-x86_64.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: cutkel-android
-          path: Cutkel-*-android.apk
+          path: Cutkel-*-android-*.apk
 
   build-linux:
     name: Build Linux (x64)
@@ -125,7 +127,7 @@ jobs:
           flutter pub get
           flutter build linux --release
           TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.1.4' }}"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.0' }}"; fi
           cp linux/cutkel.png build/linux/x64/release/bundle/cutkel.png
           cp packaging/linux/cutkel.desktop build/linux/x64/release/bundle/cutkel.desktop
           tar -czf "Cutkel-${TAG}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
@@ -153,7 +155,7 @@ jobs:
           flutter pub get
           flutter build macos --release
           TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.1.4' }}"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.0' }}"; fi
           APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
           mkdir -p dmg_stage
           cp -R "$APP_PATH" dmg_stage/
@@ -182,5 +184,7 @@ jobs:
           fail_on_unmatched_files: false
           files: |
             dist/Cutkel-*-windows-x64-portable.zip
-            dist/Cutkel-*-android.apk
+            dist/Cutkel-*-android-arm64-v8a.apk
+            dist/Cutkel-*-android-armeabi-v7a.apk
+            dist/Cutkel-*-android-x86_64.apk
             dist/Cutkel-*-linux-x64.tar.gz

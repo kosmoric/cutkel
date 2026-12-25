@@ -17,6 +17,7 @@ import '../shared/custom_ratio_dialog.dart';
 import '../shared/cutkel_logo.dart';
 import '../timeline/timeline_panel.dart';
 import 'editor_controller.dart';
+import 'mobile/mobile_editor_shell.dart';
 import 'widgets/clip_inspector.dart';
 import 'widgets/media_bin_panel.dart';
 import 'widgets/preview_stage.dart';
@@ -240,6 +241,32 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         backgroundColor: AppTheme.background,
         body: LayoutBuilder(
           builder: (context, constraints) {
+            if (constraints.maxWidth < 720) {
+              return MobileEditorShell(
+                controller: _controller,
+                editorState: state,
+                previewEngine: _previewEngine,
+                onBack: () async {
+                  await _previewEngine.pause();
+                  await _controller.saveNow();
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop();
+                },
+                onExport: () async {
+                  await _previewEngine.pause();
+                  await _controller.saveNow();
+                  if (!context.mounted) return;
+                  await showExportDialog(
+                    context: context,
+                    project: _controller.state!.project,
+                    projectDir: _controller.state!.projectDir,
+                  );
+                },
+                onOpenMediaSheet: _openMobileDrawerSheet,
+                onOpenVoiceover: _openVoiceoverRecorder,
+              );
+            }
+
             final isCompact = constraints.maxWidth < 940;
             return Column(
               children: <Widget>[

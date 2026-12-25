@@ -3,6 +3,7 @@ import 'package:cutkel/domain/models/aspect_ratio_preset.dart';
 import 'package:cutkel/domain/models/media_asset.dart';
 import 'package:cutkel/domain/models/project.dart';
 import 'package:cutkel/domain/models/video_clip.dart';
+import 'package:cutkel/features/editor/mobile/mobile_bottom_toolbar.dart';
 import 'package:cutkel/features/export/export_dialog.dart';
 import 'package:cutkel/features/projects/projects_controller.dart';
 import 'package:cutkel/services/providers.dart';
@@ -122,7 +123,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.1.4 · MIT License'), findsOneWidget);
+    expect(find.text('v1.2.0 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -261,5 +262,79 @@ void main() {
       AspectRatioPreset.custom.resolveLabel(customWidth: 1920, customHeight: 1080),
       '16:9',
     );
+  });
+
+  testWidgets('MobileBottomToolbar swaps cleanly between default and selected clip states',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MobileBottomToolbar(
+            selection: null,
+            isReversed: false,
+            canDetachAudio: false,
+            onDeselect: () {},
+            onAction: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Edit'), findsOneWidget);
+    expect(find.text('Audio'), findsOneWidget);
+    expect(find.text('Text'), findsOneWidget);
+    expect(find.text('Overlay'), findsOneWidget);
+    expect(find.byIcon(Icons.chevron_left), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MobileBottomToolbar(
+            selection: const SelectedClipRef(
+              track: TrackKind.video,
+              clipId: 'v1',
+            ),
+            isReversed: true,
+            canDetachAudio: true,
+            onDeselect: () {},
+            onAction: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.chevron_left), findsOneWidget);
+    expect(find.text('Split'), findsOneWidget);
+    expect(find.text('Speed'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Reversed'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Reversed'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MobileBottomToolbar(
+            selection: const SelectedClipRef(
+              track: TrackKind.text,
+              clipId: 't1',
+            ),
+            isReversed: false,
+            canDetachAudio: false,
+            onDeselect: () {},
+            onAction: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Edit'), findsOneWidget);
+    expect(find.text('Style'), findsOneWidget);
+    expect(find.text('Font'), findsOneWidget);
+    expect(find.text('Animate'), findsOneWidget);
   });
 }

@@ -23,12 +23,16 @@ class PreviewStage extends StatelessWidget {
     required this.controller,
     required this.editorState,
     this.compact = false,
+    this.frameless = false,
+    this.hideTransport = false,
   });
 
   final PreviewEngine previewEngine;
   final EditorSessionController controller;
   final EditorState editorState;
   final bool compact;
+  final bool frameless;
+  final bool hideTransport;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +45,7 @@ class PreviewStage extends StatelessWidget {
         children: <Widget>[
           Expanded(
             child: Padding(
-              padding: EdgeInsets.all(compact ? 14 : 22),
+              padding: EdgeInsets.all(frameless ? 0 : (compact ? 14 : 22)),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final maxW = constraints.maxWidth;
@@ -61,8 +65,10 @@ class PreviewStage extends StatelessWidget {
                       height: canvasH,
                       decoration: BoxDecoration(
                         color: AppTheme.canvasBlack,
-                        borderRadius: BorderRadius.circular(3),
-                        border: Border.all(color: AppTheme.border, width: 1),
+                        borderRadius: BorderRadius.circular(frameless ? 0 : 3),
+                        border: frameless
+                            ? null
+                            : Border.all(color: AppTheme.border, width: 1),
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: Stack(
@@ -262,7 +268,7 @@ class PreviewStage extends StatelessWidget {
               ),
             ),
           ),
-          _buildTransportBar(project),
+          if (!hideTransport) _buildTransportBar(project),
         ],
       ),
     );
