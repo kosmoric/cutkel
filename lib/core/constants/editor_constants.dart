@@ -1,7 +1,7 @@
 /// Global constants and bounds for Cutkel Phase 1 (MVP).
 abstract final class EditorConstants {
   static const String appName = 'Cutkel';
-  static const String appVersion = '1.2.8';
+  static const String appVersion = '1.3.0';
   static const int projectSchemaVersion = 2;
 
   // Clip duration bounds (milliseconds).

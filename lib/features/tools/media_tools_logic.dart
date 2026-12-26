@@ -1,0 +1,590 @@
+import 'dart:math' as math;
+
+import '../../core/utils/atempo_chain.dart';
+import '../../domain/models/aspect_ratio_preset.dart';
+import '../../domain/models/canvas_background.dart';
+
+/// Categories shown in the Offline Tools Hub.
+enum MediaToolCategory {
+  all('All'),
+  compress('Compress & Optimize'),
+  quickEdit('Quick Edit'),
+  audioConvert('Audio & Convert');
+
+  const MediaToolCategory(this.label);
+  final String label;
+}
+
+/// All 11 standalone offline media tools in Cutkel v1.3.0.
+/// Note: Video-to-GIF intentionally stays inside the full Editor Export dialog
+/// only and is NOT listed in the Tools Hub.
+enum MediaToolKind {
+  compressVideo(
+    title: 'Compress Video',
+    shortLabel: 'Compress Video',
+    description: '4 quality tiers or exact target MB size with H.264/AAC.',
+    category: MediaToolCategory.compress,
+  ),
+  compressImage(
+    title: 'Compress Image',
+    shortLabel: 'Compress Image',
+    description: 'Single or batch JPG/WebP compression with compare preview.',
+    category: MediaToolCategory.compress,
+  ),
+  quickTrim(
+    title: 'Quick Trim',
+    shortLabel: 'Quick Trim',
+    description: 'Instant lossless cut or frame-exact re-encode with range slider.',
+    category: MediaToolCategory.quickEdit,
+  ),
+  videoToAudio(
+    title: 'Video to Audio',
+    shortLabel: 'Video to Audio',
+    description: 'Extract clean MP3 (128–320 kbps) or lossless 48 kHz WAV.',
+    category: MediaToolCategory.audioConvert,
+  ),
+  mergeVideos(
+    title: 'Merge Videos',
+    shortLabel: 'Merge Videos',
+    description: 'Combine & reorder 2+ clips into one normalized MP4.',
+    category: MediaToolCategory.quickEdit,
+  ),
+  muteVideo(
+    title: 'Mute Video',
+    shortLabel: 'Mute Video',
+    description: 'Strip audio track losslessly in under a second.',
+    category: MediaToolCategory.audioConvert,
+  ),
+  speedReverse(
+    title: 'Speed & Reverse',
+    shortLabel: 'Speed & Reverse',
+    description: 'Change clip speed (0.25x–4x) and/or reverse video & audio.',
+    category: MediaToolCategory.quickEdit,
+  ),
+  resizeRatio(
+    title: 'Resize / Ratio',
+    shortLabel: 'Resize / Ratio',
+    description: 'Reframe to 16:9, 9:16, 1:1, 4:5, 21:9 or custom with blur fill.',
+    category: MediaToolCategory.quickEdit,
+  ),
+  formatConverter(
+    title: 'Format Converter',
+    shortLabel: 'Convert to MP4',
+    description: 'Convert MKV, MOV, WEBM, AVI, FLV, or TS into universal MP4.',
+    category: MediaToolCategory.audioConvert,
+  ),
+  extractFrame(
+    title: 'Extract Frame',
+    shortLabel: 'Extract Frame',
+    description: 'Scrub & step through any video and export a lossless PNG.',
+    category: MediaToolCategory.quickEdit,
+  ),
+  burnSubtitles(
+    title: 'Burn Subtitles',
+    shortLabel: 'Burn Subtitles',
+    description: 'Hardcode UTF-8 .srt captions with Kurdish/Arabic RTL shaping.',
+    category: MediaToolCategory.quickEdit,
+  );
+
+  const MediaToolKind({
+    required this.title,
+    required this.shortLabel,
+    required this.description,
+    required this.category,
+  });
+
+  final String title;
+  final String shortLabel;
+  final String description;
+  final MediaToolCategory category;
+}
+
+/// Output format options for the flagship Image Compressor.
+enum ImageOutputFormat {
+  jpg(label: 'JPG', extension: 'jpg', mimeType: 'image/jpeg'),
+  webp(label: 'WebP', extension: 'webp', mimeType: 'image/webp');
+
+  const ImageOutputFormat({
+    required this.label,
+    required this.extension,
+    required this.mimeType,
+  });
+
+  final String label;
+  final String extension;
+  final String mimeType;
+}
+
+/// Four graduated compression tiers for Cutkel's flagship Image Compressor.
+enum ImageCompressionTier {
+  light(
+    label: 'Light',
+    subtitle: 'Barely noticeable',
+    detail: 'Original dimensions · strips metadata · ~40–60% smaller',
+    maxLongEdgePx: null,
+    jpgQuality: 88,
+    webpQuality: 86,
+  ),
+  balanced(
+    label: 'Balanced',
+    subtitle: 'Recommended',
+    detail: 'Caps at 2400px long edge · sharp detail · ~65–80% smaller',
+    maxLongEdgePx: 2400,
+    jpgQuality: 76,
+    webpQuality: 74,
+  ),
+  high(
+    label: 'High',
+    subtitle: 'Small file',
+    detail: 'Caps at 1600px long edge · fast sharing & tight storage',
+    maxLongEdgePx: 1600,
+    jpgQuality: 60,
+    webpQuality: 58,
+  ),
+  maximum(
+    label: 'Maximum',
+    subtitle: 'Smallest size',
+    detail: 'Caps at 1080px long edge · maximum space savings',
+    maxLongEdgePx: 1080,
+    jpgQuality: 42,
+    webpQuality: 40,
+  );
+
+  const ImageCompressionTier({
+    required this.label,
+    required this.subtitle,
+    required this.detail,
+    required this.maxLongEdgePx,
+    required this.jpgQuality,
+    required this.webpQuality,
+  });
+
+  final String label;
+  final String subtitle;
+  final String detail;
+  final int? maxLongEdgePx;
+  final int jpgQuality;
+  final int webpQuality;
+
+  int qualityFor(ImageOutputFormat format) =>
+      format == ImageOutputFormat.jpg ? jpgQuality : webpQuality;
+}
+
+/// Four graduated compression tiers for Cutkel's flagship Video Compressor.
+enum VideoCompressionTier {
+  light(
+    label: 'Light',
+    subtitle: 'Barely noticeable',
+    detail: 'Original resolution & FPS · CRF 21 · AAC 192k',
+    maxHeight: null,
+    maxFps: null,
+    crf: 21,
+    audioBitrateKbps: 192,
+    estimatedVideoKbps: 5500,
+  ),
+  balanced(
+    label: 'Balanced',
+    subtitle: 'Recommended',
+    detail: 'Caps at 1080p · CRF 25 · AAC 128k',
+    maxHeight: 1080,
+    maxFps: null,
+    crf: 25,
+    audioBitrateKbps: 128,
+    estimatedVideoKbps: 3000,
+  ),
+  high(
+    label: 'High',
+    subtitle: 'Small file',
+    detail: 'Caps at 720p · CRF 29 · AAC 96k',
+    maxHeight: 720,
+    maxFps: null,
+    crf: 29,
+    audioBitrateKbps: 96,
+    estimatedVideoKbps: 1400,
+  ),
+  maximum(
+    label: 'Maximum',
+    subtitle: 'Smallest size',
+    detail: 'Caps at 480p / 30fps · CRF 34 · AAC 64k',
+    maxHeight: 480,
+    maxFps: 30,
+    crf: 34,
+    audioBitrateKbps: 64,
+    estimatedVideoKbps: 650,
+  );
+
+  const VideoCompressionTier({
+    required this.label,
+    required this.subtitle,
+    required this.detail,
+    required this.maxHeight,
+    required this.maxFps,
+    required this.crf,
+    required this.audioBitrateKbps,
+    required this.estimatedVideoKbps,
+  });
+
+  final String label;
+  final String subtitle;
+  final String detail;
+  final int? maxHeight;
+  final int? maxFps;
+  final int crf;
+  final int audioBitrateKbps;
+  final int estimatedVideoKbps;
+}
+
+/// Calculated bitrate plan for Video Compressor's Target Size (MB) mode.
+class VideoTargetBitratePlan {
+  const VideoTargetBitratePlan({
+    required this.videoBitrateKbps,
+    required this.audioBitrateKbps,
+    required this.estimatedBytes,
+    required this.wasClampedToMinimum,
+  });
+
+  final int videoBitrateKbps;
+  final int audioBitrateKbps;
+  final int estimatedBytes;
+  final bool wasClampedToMinimum;
+
+  static const int minVideoBitrateKbps = 120;
+  static const int maxVideoBitrateKbps = 50000;
+
+  /// Computes a safe target bitrate from [targetMb] and [durationMs], reserving
+  /// 4% headroom for MP4 container/muxer overhead.
+  static VideoTargetBitratePlan calculate({
+    required double targetMb,
+    required int durationMs,
+    required bool hasAudio,
+  }) {
+    final safeMb = targetMb.clamp(0.5, 10000.0);
+    final durationSec = math.max(0.5, durationMs / 1000.0);
+    final targetBits = safeMb * 1024.0 * 1024.0 * 8.0 * 0.96;
+    final totalKbps = targetBits / durationSec / 1000.0;
+
+    final int audioKbps;
+    if (!hasAudio) {
+      audioKbps = 0;
+    } else if (totalKbps < 320) {
+      audioKbps = 48;
+    } else if (totalKbps < 750) {
+      audioKbps = 64;
+    } else if (totalKbps < 1800) {
+      audioKbps = 96;
+    } else {
+      audioKbps = 128;
+    }
+
+    final rawVideoKbps = (totalKbps - audioKbps).round();
+    final wasClamped = rawVideoKbps < minVideoBitrateKbps;
+    final videoKbps =
+        rawVideoKbps.clamp(minVideoBitrateKbps, maxVideoBitrateKbps);
+    final estBytes =
+        ((((videoKbps + audioKbps) * 1000.0) / 8.0) * durationSec * 1.03)
+            .round();
+
+    return VideoTargetBitratePlan(
+      videoBitrateKbps: videoKbps,
+      audioBitrateKbps: audioKbps,
+      estimatedBytes: estBytes,
+      wasClampedToMinimum: wasClamped,
+    );
+  }
+}
+
+/// Pure helpers for building deterministic offline FFmpeg tool arguments and
+/// computing clean before/after byte readouts.
+abstract final class MediaToolsLogic {
+  /// Maps intuitive percentage quality (`10..98`) to FFmpeg MJPEG `-q:v`
+  /// (`2` = highest quality, `31` = lowest quality).
+  static int jpgQscaleFromQuality(int qualityPercent) {
+    final q = qualityPercent.clamp(10, 98);
+    return ((100 - q) / 3.0).round().clamp(2, 31);
+  }
+
+  /// Builds FFmpeg CLI args (excluding `-y`, `-hide_banner`, and output path)
+  /// to compress a single image cleanly while stripping metadata bloat.
+  static List<String> buildImageCompressArgs({
+    required String inputPath,
+    required ImageOutputFormat format,
+    required int qualityPercent,
+    int? maxLongEdgePx,
+  }) {
+    final args = <String>['-i', inputPath];
+    if (maxLongEdgePx != null && maxLongEdgePx > 0) {
+      final cap = maxLongEdgePx;
+      args.addAll(<String>[
+        '-vf',
+        "scale='if(gt(max(iw,ih),$cap),if(gte(iw,ih),$cap,-2),iw)':"
+            "'if(gt(max(iw,ih),$cap),if(gte(iw,ih),-2,$cap),ih)'",
+      ]);
+    }
+    args.addAll(<String>['-frames:v', '1', '-map_metadata', '-1']);
+    switch (format) {
+      case ImageOutputFormat.jpg:
+        args.addAll(<String>[
+          '-q:v',
+          '${jpgQscaleFromQuality(qualityPercent)}',
+        ]);
+      case ImageOutputFormat.webp:
+        args.addAll(<String>[
+          '-c:v',
+          'libwebp',
+          '-quality',
+          '${qualityPercent.clamp(10, 98)}',
+          '-compression_level',
+          '4',
+        ]);
+    }
+    return args;
+  }
+
+  /// Builds FFmpeg CLI args for Video Compressor (tier CRF mode OR Target MB mode).
+  static List<String> buildVideoCompressArgs({
+    required String inputPath,
+    required VideoCompressionTier tier,
+    required bool hasAudio,
+    VideoTargetBitratePlan? targetPlan,
+    int? sourceWidth,
+    int? sourceHeight,
+  }) {
+    final args = <String>['-i', inputPath];
+    final filters = <String>[];
+
+    final capH = tier.maxHeight;
+    if (capH != null) {
+      final isPortrait =
+          sourceWidth != null && sourceHeight != null && sourceHeight > sourceWidth;
+      if (isPortrait) {
+        filters.add(
+          "scale='min(iw,$capH)':-2",
+        );
+      } else {
+        filters.add(
+          "scale=-2:'min(ih,$capH)'",
+        );
+      }
+    } else {
+      // Ensure even dimensions required by yuv420p/libx264.
+      filters.add('scale=trunc(iw/2)*2:trunc(ih/2)*2');
+    }
+
+    if (tier.maxFps != null) {
+      filters.add('fps=${tier.maxFps}');
+    }
+    filters.add('format=yuv420p');
+
+    args.addAll(<String>[
+      '-vf',
+      filters.join(','),
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-pix_fmt',
+      'yuv420p',
+    ]);
+
+    if (targetPlan != null) {
+      final v = targetPlan.videoBitrateKbps;
+      args.addAll(<String>[
+        '-b:v',
+        '${v}k',
+        '-maxrate',
+        '${(v * 1.35).round()}k',
+        '-bufsize',
+        '${(v * 2).round()}k',
+      ]);
+      if (hasAudio && targetPlan.audioBitrateKbps > 0) {
+        args.addAll(<String>[
+          '-c:a',
+          'aac',
+          '-b:a',
+          '${targetPlan.audioBitrateKbps}k',
+        ]);
+      } else {
+        args.add('-an');
+      }
+    } else {
+      args.addAll(<String>['-crf', '${tier.crf}']);
+      if (hasAudio) {
+        args.addAll(<String>[
+          '-c:a',
+          'aac',
+          '-b:a',
+          '${tier.audioBitrateKbps}k',
+        ]);
+      } else {
+        args.add('-an');
+      }
+    }
+
+    args.addAll(<String>['-movflags', '+faststart']);
+    return args;
+  }
+
+  /// Estimates compressed size for a CRF tier before encoding starts.
+  static int estimateTierVideoBytes({
+    required VideoCompressionTier tier,
+    required int durationMs,
+    required int originalSizeBytes,
+    required bool hasAudio,
+  }) {
+    final sec = math.max(0.5, durationMs / 1000.0);
+    final totalKbps =
+        tier.estimatedVideoKbps + (hasAudio ? tier.audioBitrateKbps : 0);
+    final rough = ((totalKbps * 1000.0 / 8.0) * sec).round();
+    if (originalSizeBytes <= 0) return rough;
+    final capFactor = switch (tier) {
+      VideoCompressionTier.light => 0.72,
+      VideoCompressionTier.balanced => 0.48,
+      VideoCompressionTier.high => 0.30,
+      VideoCompressionTier.maximum => 0.18,
+    };
+    return math.min(rough, (originalSizeBytes * capFactor).round());
+  }
+
+  /// Builds FFmpeg CLI args for Speed & Reverse tool (using `buildAtempoChain`).
+  static List<String> buildSpeedReverseArgs({
+    required String inputPath,
+    required double speed,
+    required bool reverse,
+    required bool hasAudio,
+  }) {
+    final safeSpeed = speed.clamp(0.25, 4.0);
+    final speedChanged = (safeSpeed - 1.0).abs() > 0.005;
+    final vParts = <String>[];
+    if (speedChanged) {
+      vParts.add('setpts=${(1.0 / safeSpeed).toStringAsFixed(5)}*PTS');
+    }
+    if (reverse) {
+      vParts.add('reverse');
+    }
+    vParts.add('format=yuv420p');
+
+    final filters = <String>['[0:v]${vParts.join(',')}[v]'];
+    if (hasAudio) {
+      final aParts = <String>[];
+      if (speedChanged) aParts.add(buildAtempoChain(safeSpeed));
+      if (reverse) aParts.add('areverse');
+      aParts.add('aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo');
+      filters.add('[0:a]${aParts.join(',')}[a]');
+    }
+
+    return <String>[
+      '-i',
+      inputPath,
+      '-filter_complex',
+      filters.join(';'),
+      '-map',
+      '[v]',
+      if (hasAudio) ...<String>['-map', '[a]'] else '-an',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '20',
+      '-pix_fmt',
+      'yuv420p',
+      if (hasAudio) ...<String>['-c:a', 'aac', '-b:a', '192k'],
+      '-movflags',
+      '+faststart',
+    ];
+  }
+
+  /// Builds FFmpeg CLI args for Resize / Aspect Ratio with Black, White, or Blur fill.
+  static List<String> buildResizeAspectArgs({
+    required String inputPath,
+    required AspectRatioPreset preset,
+    required CanvasBackgroundMode backgroundMode,
+    required int targetHeight,
+    required bool hasAudio,
+    int? customWidth,
+    int? customHeight,
+  }) {
+    final dims = preset.exportDimensions(
+      targetHeight,
+      customWidth: customWidth,
+      customHeight: customHeight,
+    );
+    final w = dims.width;
+    final h = dims.height;
+
+    final String filterComplex;
+    switch (backgroundMode) {
+      case CanvasBackgroundMode.solidBlack:
+        filterComplex =
+            '[0:v]scale=$w:$h:force_original_aspect_ratio=decrease,'
+            'pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=black,format=yuv420p[v]';
+      case CanvasBackgroundMode.solidWhite:
+        filterComplex =
+            '[0:v]scale=$w:$h:force_original_aspect_ratio=decrease,'
+            'pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=white,format=yuv420p[v]';
+      case CanvasBackgroundMode.blurredVideo:
+        filterComplex =
+            '[0:v]split[bg][fg];'
+            '[bg]scale=$w:$h:force_original_aspect_ratio=increase,'
+            'crop=$w:$h,boxblur=20:2[bgb];'
+            '[fg]scale=$w:$h:force_original_aspect_ratio=decrease[fgs];'
+            '[bgb][fgs]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]';
+    }
+
+    return <String>[
+      '-i',
+      inputPath,
+      '-filter_complex',
+      filterComplex,
+      '-map',
+      '[v]',
+      if (hasAudio) ...<String>['-map', '0:a?', '-c:a', 'aac', '-b:a', '192k'] else '-an',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '20',
+      '-pix_fmt',
+      'yuv420p',
+      '-movflags',
+      '+faststart',
+    ];
+  }
+
+  /// Formats bytes cleanly (`842 KB`, `18.2 MB`, `1.24 GB`).
+  static String formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  /// Formats percentage savings delta (`-84%`, `+3%`, `0%`).
+  static String formatSavingsPercent(int beforeBytes, int afterBytes) {
+    if (beforeBytes <= 0) return '0%';
+    final delta = ((afterBytes - beforeBytes) / beforeBytes * 100.0).round();
+    if (delta == 0) return '0%';
+    return delta < 0 ? '$delta%' : '+$delta%';
+  }
+
+  /// Formats the combined `Before → After · -XX%` badge string.
+  static String formatBeforeAfter(int beforeBytes, int afterBytes) {
+    return '${formatBytes(beforeBytes)} → ${formatBytes(afterBytes)} · '
+        '${formatSavingsPercent(beforeBytes, afterBytes)}';
+  }
+
+  /// Checks whether a container's probed codecs can be fast-remuxed into MP4.
+  static bool canFastRemuxToMp4({String? videoCodec, String? audioCodec}) {
+    final vOk = videoCodec == 'h264' || videoCodec == 'avc1';
+    final aOk = audioCodec == null ||
+        audioCodec.isEmpty ||
+        audioCodec == 'aac' ||
+        audioCodec == 'mp3';
+    return vOk && aOk;
+  }
+}

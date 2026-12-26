@@ -132,6 +132,8 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
         if (sel != null && sel.track == TrackKind.video) {
           widget.controller.detachAudioFromVideo(sel.clipId);
         }
+      case 'duplicate':
+        widget.controller.duplicateSelected();
       case 'delete':
         _closeTool();
         widget.controller.deleteSelected();

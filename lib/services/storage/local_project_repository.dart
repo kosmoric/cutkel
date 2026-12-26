@@ -180,6 +180,78 @@ class LocalProjectRepository implements ProjectRepository {
   }
 
   @override
+  Future<CutkelProject> duplicateProject(String projectId) async {
+    final original = await loadProject(projectId);
+    final srcDir = p.normalize(await projectDirectoryPath(projectId));
+    final newId = _uuid.v4();
+    final dstDir = p.normalize(await projectDirectoryPath(newId));
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    await Directory(p.join(dstDir, 'cache', 'thumbnails'))
+        .create(recursive: true);
+    await Directory(p.join(dstDir, 'cache', 'waveforms'))
+        .create(recursive: true);
+
+    // Clone project-local media (e.g. recorded voiceovers, freeze frames,
+    // Android cached imports) so editing or deleting either project stays safe.
+    final srcMediaDir = Directory(p.join(srcDir, 'media'));
+    if (await srcMediaDir.exists()) {
+      final dstMediaDir = Directory(p.join(dstDir, 'media'));
+      await dstMediaDir.create(recursive: true);
+      await for (final entity
+          in srcMediaDir.list(recursive: true, followLinks: false)) {
+        final rel = p.relative(entity.path, from: srcMediaDir.path);
+        final target = p.join(dstMediaDir.path, rel);
+        if (entity is Directory) {
+          await Directory(target).create(recursive: true);
+        } else if (entity is File) {
+          await File(target).parent.create(recursive: true);
+          await entity.copy(target);
+        }
+      }
+    }
+
+    // Copy cover thumbnail so the duplicated project card renders immediately.
+    final srcCover = File(p.join(srcDir, 'cache', 'cover.jpg'));
+    if (await srcCover.exists()) {
+      await srcCover.copy(p.join(dstDir, 'cache', 'cover.jpg'));
+    }
+
+    final rewrittenAssets = original.assets.map((asset) {
+      final normPath = p.normalize(asset.path);
+      if (p.isWithin(srcDir, normPath)) {
+        final rel = p.relative(normPath, from: srcDir);
+        final nextPath = p.join(dstDir, rel);
+        return asset.copyWith(
+          path: nextPath,
+          isMissing: !File(nextPath).existsSync(),
+        );
+      }
+      return asset;
+    }).toList();
+
+    final cleanedVideos = original.videoClips
+        .map((c) => c.copyWith(clearReversedCache: true))
+        .toList();
+
+    final copyName = original.name.endsWith(' Copy')
+        ? '${original.name} 2'
+        : '${original.name} Copy';
+
+    final duplicated = original.copyWith(
+      id: newId,
+      name: copyName,
+      createdAtMs: now,
+      updatedAtMs: now,
+      assets: rewrittenAssets,
+      videoClips: cleanedVideos,
+    );
+    await saveProject(duplicated);
+    _logger.info('Storage', 'Duplicated project "${original.name}" -> "$copyName" ($newId)');
+    return duplicated;
+  }
+
+  @override
   Future<void> deleteProject(String projectId) async {
     final dirPath = await projectDirectoryPath(projectId);
     final dir = Directory(dirPath);

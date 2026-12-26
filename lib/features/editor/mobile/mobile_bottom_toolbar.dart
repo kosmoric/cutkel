@@ -190,6 +190,11 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
             ),
           ],
           const MobileToolItem(
+            id: 'duplicate',
+            icon: Icons.copy_all_outlined,
+            label: 'Duplicate',
+          ),
+          const MobileToolItem(
             id: 'delete',
             icon: Icons.delete_outline,
             label: 'Delete',
@@ -215,6 +220,11 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
             id: 'speed',
             icon: Icons.speed_outlined,
             label: 'Speed',
+          ),
+          MobileToolItem(
+            id: 'duplicate',
+            icon: Icons.copy_all_outlined,
+            label: 'Duplicate',
           ),
           MobileToolItem(
             id: 'delete',
@@ -254,6 +264,11 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
             id: 'split',
             icon: Icons.content_cut,
             label: 'Split',
+          ),
+          const MobileToolItem(
+            id: 'duplicate',
+            icon: Icons.copy_all_outlined,
+            label: 'Duplicate',
           ),
           const MobileToolItem(
             id: 'delete',

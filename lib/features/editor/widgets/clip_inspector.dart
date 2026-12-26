@@ -144,7 +144,17 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
                   ),
                 ),
                 const Spacer(),
-                if (sel != null)
+                if (sel != null) ...<Widget>[
+                  IconButton(
+                    tooltip: 'Duplicate clip (Ctrl+D)',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: widget.controller.duplicateSelected,
+                    icon: const Icon(
+                      Icons.copy_all_outlined,
+                      size: 17,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
                   IconButton(
                     tooltip: 'Delete clip (Del)',
                     visualDensity: VisualDensity.compact,
@@ -155,6 +165,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
                       color: AppTheme.textSecondary,
                     ),
                   ),
+                ],
               ],
             ),
           ),

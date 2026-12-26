@@ -8,416 +8,172 @@ import '../../core/utils/timecode_formatter.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
 import '../../domain/models/project.dart';
 import '../editor/editor_screen.dart';
-import '../settings/settings_screen.dart';
 import '../shared/cutkel_logo.dart';
 import '../shared/glass_widgets.dart';
 import 'projects_controller.dart';
 
-class ProjectHubScreen extends ConsumerStatefulWidget {
-  const ProjectHubScreen({super.key});
-
-  @override
-  ConsumerState<ProjectHubScreen> createState() => _ProjectHubScreenState();
+/// Opens a project in [EditorScreen] and refreshes the local project list when
+/// returning to the hub.
+Future<void> openProjectInEditor(
+  BuildContext context,
+  WidgetRef ref,
+  String projectId,
+) async {
+  await pushKosmoricRoute<void>(
+    context,
+    EditorScreen(projectId: projectId),
+  );
+  if (context.mounted) {
+    await ref.read(projectListProvider.notifier).refresh();
+  }
 }
 
-class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
+/// Shows the smoked-glass New Project dialog and immediately opens the newly
+/// created local project inside [EditorScreen].
+Future<void> promptCreateProjectAndOpen(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final result = await showKosmoricDialog<
+      ({
+        String name,
+        AspectRatioPreset aspectRatio,
+        int? customWidth,
+        int? customHeight,
+      })?>(
+    context: context,
+    builder: (_) => const _CreateProjectDialog(),
+  );
+
+  if (result != null && context.mounted) {
+    final project = await ref.read(projectListProvider.notifier).createProject(
+          name: result.name,
+          aspectRatio: result.aspectRatio,
+          customAspectWidth: result.customWidth,
+          customAspectHeight: result.customHeight,
+        );
+    if (context.mounted) {
+      await openProjectInEditor(context, ref, project.id);
+    }
+  }
+}
+
+Future<void> promptRenameProject(
+  BuildContext context,
+  WidgetRef ref,
+  ProjectSummary summary,
+) async {
+  final ctrl = TextEditingController(text: summary.name);
+  final confirmed = await showKosmoricDialog<bool>(
+    context: context,
+    builder: (dialogCtx) => KosmoricGlassDialog(
+      maxWidth: 380,
+      title: const Text('Rename Project'),
+      content: TextField(
+        controller: ctrl,
+        autofocus: true,
+        onSubmitted: (_) => Navigator.of(dialogCtx).pop(true),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(dialogCtx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        TactileScale(
+          child: FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Rename'),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed == true && ctrl.text.trim().isNotEmpty && context.mounted) {
+    await ref
+        .read(projectListProvider.notifier)
+        .renameProject(summary.id, ctrl.text.trim());
+  }
+  ctrl.dispose();
+}
+
+Future<void> promptDuplicateProject(
+  BuildContext context,
+  WidgetRef ref,
+  ProjectSummary summary,
+) async {
+  final copy =
+      await ref.read(projectListProvider.notifier).duplicateProject(summary.id);
+  if (context.mounted) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text('Duplicated as "${copy.name}"'),
+        ),
+      );
+  }
+}
+
+Future<void> promptDeleteProject(
+  BuildContext context,
+  WidgetRef ref,
+  ProjectSummary summary,
+) async {
+  final confirmed = await showKosmoricDialog<bool>(
+    context: context,
+    builder: (dialogCtx) => KosmoricGlassDialog(
+      maxWidth: 390,
+      title: const Text('Delete Project?'),
+      content: Text(
+        'Remove "${summary.name}" and its local thumbnails/waveforms? Your original media files will NOT be deleted.',
+        style: Theme.of(dialogCtx).textTheme.bodySmall,
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(dialogCtx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        TactileScale(
+          child: FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed == true && context.mounted) {
+    await ref.read(projectListProvider.notifier).deleteProject(summary.id);
+  }
+}
+
+/// Tab 1 (`Projects`) inside Cutkel's unified 4-tab shell:
+/// Full local project manager with Search, Sort (`Last modified`, `Name A–Z`,
+/// `Duration`), List/Grid toggle, Open, Rename, Duplicate Project, and Delete.
+class ProjectsTabView extends ConsumerStatefulWidget {
+  const ProjectsTabView({
+    super.key,
+    required this.isDesktop,
+  });
+
+  final bool isDesktop;
+
+  @override
+  ConsumerState<ProjectsTabView> createState() => _ProjectsTabViewState();
+}
+
+class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
   final TextEditingController _searchCtrl = TextEditingController();
   ProjectSortMode _sortMode = ProjectSortMode.recentFirst;
+  bool _gridMode = true;
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final projectsAsync = ref.watch(projectListProvider);
-
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: Column(
-        children: <Widget>[
-          _buildTopBar(context),
-          Expanded(
-            child: projectsAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(color: AppTheme.accent),
-              ),
-              error: (err, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      const Icon(
-                        Icons.error_outline,
-                        color: AppTheme.textPrimary,
-                        size: 34,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Could not read local projects',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        err.toString(),
-                        style: Theme.of(context).textTheme.bodySmall,
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 18),
-                      OutlinedButton(
-                        onPressed: () =>
-                            ref.read(projectListProvider.notifier).refresh(),
-                        child: const Text('Retry'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              data: (projects) {
-                final filtered = _filterAndSort(projects);
-                if (projects.isEmpty) {
-                  return _buildEmptyState(context);
-                }
-                if (filtered.isEmpty) {
-                  return Center(
-                    child: Text(
-                      'No projects match "${_searchCtrl.text.trim()}"',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  );
-                }
-                return _buildProjectGrid(context, filtered);
-              },
-            ),
-          ),
-          const Divider(height: 1, color: AppTheme.border),
-          ColoredBox(
-            color: AppTheme.background,
-            child: SafeArea(
-              top: false,
-              child: Container(
-                height: 44,
-                width: double.infinity,
-                alignment: Alignment.center,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(5),
-                  onTap: () => openCutkelSettingsScreen(context),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: Text(
-                      'Built by Kosmoric',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.25,
-                        color: AppTheme.textMuted,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTopBar(BuildContext context) {
-    return KosmoricGlass(
-      borderRadius: BorderRadius.zero,
-      bottomEdgeOnly: true,
-      showShadow: false,
-      sigma: 14,
-      tint: AppTheme.glassSurface,
-      child: SafeArea(
-        bottom: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final compact = constraints.maxWidth < 860;
-            final ultraCompact = constraints.maxWidth < 680;
-
-            final sortButton = TactileScale(
-              child: PopupMenuButton<ProjectSortMode>(
-                tooltip: 'Sort projects',
-                initialValue: _sortMode,
-                onSelected: (mode) => setState(() => _sortMode = mode),
-                itemBuilder: (context) =>
-                    const <PopupMenuEntry<ProjectSortMode>>[
-                  PopupMenuItem(
-                    value: ProjectSortMode.recentFirst,
-                    child: Text('Last modified'),
-                  ),
-                  PopupMenuItem(
-                    value: ProjectSortMode.nameAsc,
-                    child: Text('Name (A–Z)'),
-                  ),
-                  PopupMenuItem(
-                    value: ProjectSortMode.longestFirst,
-                    child: Text('Duration'),
-                  ),
-                ],
-                child: Container(
-                  height: ultraCompact ? 40 : 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 11),
-                  decoration: BoxDecoration(
-                    color: AppTheme.elevated.withValues(alpha: 0.88),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.glassBorderTop),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      const Icon(
-                        Icons.sort,
-                        size: 16,
-                        color: AppTheme.textPrimary,
-                      ),
-                      if (!ultraCompact) ...<Widget>[
-                        const SizedBox(width: 6),
-                        const Text(
-                          'Sort',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            );
-
-            final searchField = TextField(
-              controller: _searchCtrl,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                hintText: ultraCompact
-                    ? 'Search projects...'
-                    : (compact ? 'Search...' : 'Search local projects...'),
-                prefixIcon: const Icon(
-                  Icons.search,
-                  size: 17,
-                  color: AppTheme.textMuted,
-                ),
-                suffixIcon: _searchCtrl.text.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(
-                          Icons.close,
-                          size: 15,
-                          color: AppTheme.textSecondary,
-                        ),
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          setState(() {});
-                        },
-                      ),
-              ),
-            );
-
-            if (ultraCompact) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        const CutkelLogo(size: 28),
-                        const Spacer(),
-                        IconButton(
-                          tooltip: 'Settings & About',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => openCutkelSettingsScreen(context),
-                          icon: const Icon(
-                            Icons.settings_outlined,
-                            size: 20,
-                            color: AppTheme.textSecondary,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        TactileScale(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              minimumSize: const Size(0, 38),
-                            ),
-                            onPressed: () => _showCreateProjectDialog(context),
-                            icon: const Icon(Icons.add, size: 16),
-                            label: const Text('New'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: SizedBox(height: 40, child: searchField),
-                        ),
-                        const SizedBox(width: 8),
-                        sortButton,
-                      ],
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            return Container(
-              height: 66,
-              padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 28),
-              child: Row(
-                children: <Widget>[
-                  CutkelLogo(size: compact ? 26 : 30),
-                  if (!compact) ...<Widget>[
-                    const SizedBox(width: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.elevated,
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(color: AppTheme.border),
-                      ),
-                      child: const Text(
-                        'OFFLINE',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.9,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: compact ? 190 : 250,
-                        ),
-                        child: searchField,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  sortButton,
-                  const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: 'Settings & About',
-                    onPressed: () => openCutkelSettingsScreen(context),
-                    icon: const Icon(
-                      Icons.settings_outlined,
-                      size: 19,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TactileScale(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: compact ? 12 : 16,
-                          vertical: 11,
-                        ),
-                      ),
-                      onPressed: () => _showCreateProjectDialog(context),
-                      icon: const Icon(Icons.add, size: 16),
-                      label: const Text('New Project'),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEmptyState(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: KosmoricGlass(
-          constraints: const BoxConstraints(maxWidth: 440),
-          borderRadius: BorderRadius.circular(14),
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const CutkelLogo(size: 54, showWordmark: false),
-              const SizedBox(height: 22),
-              Text(
-                'No local projects yet',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Create a blank project and import your own video, image, or audio files. Everything stays on your device.',
-                textAlign: TextAlign.center,
-                style:
-                    Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5),
-              ),
-              const SizedBox(height: 24),
-              TactileScale(
-                child: FilledButton.icon(
-                  onPressed: () => _showCreateProjectDialog(context),
-                  icon: const Icon(Icons.add, size: 17),
-                  label: const Text('Create First Project'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProjectGrid(
-    BuildContext context,
-    List<ProjectSummary> projects,
-  ) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final crossAxisCount = width >= 1280
-            ? 4
-            : (width >= 900 ? 3 : (width >= 600 ? 2 : 1));
-        return GridView.builder(
-          padding: EdgeInsets.all(width < 600 ? 16 : 28),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: crossAxisCount,
-            mainAxisSpacing: 18,
-            crossAxisSpacing: 18,
-            childAspectRatio: 1.28,
-          ),
-          itemCount: projects.length,
-          itemBuilder: (context, index) {
-            final summary = projects[index];
-            return _ProjectCard(
-              summary: summary,
-              onOpen: () => _openProject(summary.id),
-              onRename: () => _showRenameDialog(context, summary),
-              onDelete: () => _showDeleteDialog(context, summary),
-            );
-          },
-        );
-      },
-    );
   }
 
   List<ProjectSummary> _filterAndSort(List<ProjectSummary> projects) {
@@ -441,125 +197,395 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
     return filtered;
   }
 
-  Future<void> _openProject(String projectId) async {
-    await pushKosmoricRoute<void>(
-      context,
-      EditorScreen(projectId: projectId),
-    );
-    if (mounted) {
-      await ref.read(projectListProvider.notifier).refresh();
-    }
-  }
+  @override
+  Widget build(BuildContext context) {
+    final projectsAsync = ref.watch(projectListProvider);
+    final count = projectsAsync.asData?.value.length ?? 0;
 
-  Future<void> _showCreateProjectDialog(BuildContext context) async {
-    final result = await showKosmoricDialog<
-        ({
-          String name,
-          AspectRatioPreset aspectRatio,
-          int? customWidth,
-          int? customHeight,
-        })?>(
-      context: context,
-      builder: (_) => const _CreateProjectDialog(),
-    );
+    return Column(
+      children: <Widget>[
+        _buildTopBar(context, count),
+        Expanded(
+          child: projectsAsync.when(
+            loading: () => const Center(
+              child: CircularProgressIndicator(color: AppTheme.accent),
+            ),
+            error: (err, _) => Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(
+                      Icons.error_outline,
+                      color: AppTheme.textPrimary,
+                      size: 34,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Could not read local projects',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      err.toString(),
+                      style: Theme.of(context).textTheme.bodySmall,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 18),
+                    OutlinedButton(
+                      onPressed: () =>
+                          ref.read(projectListProvider.notifier).refresh(),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            data: (projects) {
+              final filtered = _filterAndSort(projects);
+              if (projects.isEmpty) {
+                return Center(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      24,
+                      20,
+                      widget.isDesktop ? 32 : 108,
+                    ),
+                    child: ProjectEmptyCard(
+                      onCreate: () => promptCreateProjectAndOpen(context, ref),
+                    ),
+                  ),
+                );
+              }
+              if (filtered.isEmpty) {
+                return Center(
+                  child: Text(
+                    'No projects match "${_searchCtrl.text.trim()}"',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                );
+              }
 
-    if (result != null && mounted) {
-      final project = await ref.read(projectListProvider.notifier).createProject(
-            name: result.name,
-            aspectRatio: result.aspectRatio,
-            customAspectWidth: result.customWidth,
-            customAspectHeight: result.customHeight,
-          );
-      await _openProject(project.id);
-    }
-  }
+              if (!_gridMode) {
+                return ListView.separated(
+                  padding: EdgeInsets.fromLTRB(
+                    widget.isDesktop ? 28 : 16,
+                    16,
+                    widget.isDesktop ? 28 : 16,
+                    widget.isDesktop ? 32 : 108,
+                  ),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final s = filtered[index];
+                    return ProjectListTile(
+                      summary: s,
+                      onOpen: () => openProjectInEditor(context, ref, s.id),
+                      onRename: () => promptRenameProject(context, ref, s),
+                      onDuplicate: () =>
+                          promptDuplicateProject(context, ref, s),
+                      onDelete: () => promptDeleteProject(context, ref, s),
+                    );
+                  },
+                );
+              }
 
-  Future<void> _showRenameDialog(
-    BuildContext context,
-    ProjectSummary summary,
-  ) async {
-    final ctrl = TextEditingController(text: summary.name);
-    final confirmed = await showKosmoricDialog<bool>(
-      context: context,
-      builder: (dialogCtx) => KosmoricGlassDialog(
-        maxWidth: 380,
-        title: const Text('Rename Project'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          onSubmitted: (_) => Navigator.of(dialogCtx).pop(true),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth;
+                  final crossAxisCount =
+                      w >= 1120 ? 4 : (w >= 820 ? 3 : (w >= 540 ? 2 : 1));
+                  return GridView.builder(
+                    padding: EdgeInsets.fromLTRB(
+                      widget.isDesktop ? 28 : 16,
+                      16,
+                      widget.isDesktop ? 28 : 16,
+                      widget.isDesktop ? 32 : 108,
+                    ),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: crossAxisCount,
+                      mainAxisSpacing: 16,
+                      crossAxisSpacing: 16,
+                      childAspectRatio: 1.28,
+                    ),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final s = filtered[index];
+                      return ProjectCard(
+                        summary: s,
+                        onOpen: () => openProjectInEditor(context, ref, s.id),
+                        onRename: () => promptRenameProject(context, ref, s),
+                        onDuplicate: () =>
+                            promptDuplicateProject(context, ref, s),
+                        onDelete: () => promptDeleteProject(context, ref, s),
+                      );
+                    },
+                  );
+                },
+              );
+            },
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Rename'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTopBar(BuildContext context, int count) {
+    final padX = widget.isDesktop ? 28.0 : 16.0;
+
+    final sortButton = TactileScale(
+      child: PopupMenuButton<ProjectSortMode>(
+        tooltip: 'Sort projects',
+        initialValue: _sortMode,
+        onSelected: (mode) => setState(() => _sortMode = mode),
+        itemBuilder: (context) => const <PopupMenuEntry<ProjectSortMode>>[
+          PopupMenuItem(
+            value: ProjectSortMode.recentFirst,
+            child: Text('Last modified'),
+          ),
+          PopupMenuItem(
+            value: ProjectSortMode.nameAsc,
+            child: Text('Name (A–Z)'),
+          ),
+          PopupMenuItem(
+            value: ProjectSortMode.longestFirst,
+            child: Text('Duration'),
           ),
         ],
+        child: Container(
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: AppTheme.elevated,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(Icons.sort, size: 16, color: AppTheme.textPrimary),
+              if (widget.isDesktop) ...<Widget>[
+                const SizedBox(width: 6),
+                const Text(
+                  'Sort',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textPrimary),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
 
-    if (confirmed == true && ctrl.text.trim().isNotEmpty && mounted) {
-      await ref
-          .read(projectListProvider.notifier)
-          .renameProject(summary.id, ctrl.text.trim());
-    }
-    ctrl.dispose();
-  }
-
-  Future<void> _showDeleteDialog(
-    BuildContext context,
-    ProjectSummary summary,
-  ) async {
-    final confirmed = await showKosmoricDialog<bool>(
-      context: context,
-      builder: (dialogCtx) => KosmoricGlassDialog(
-        maxWidth: 390,
-        title: const Text('Delete Project?'),
-        content: Text(
-          'Remove "${summary.name}" and its local thumbnails/waveforms? Your original media files will NOT be deleted.',
-          style: Theme.of(dialogCtx).textTheme.bodySmall,
+    final viewToggle = TactileScale(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() => _gridMode = !_gridMode),
+        child: Tooltip(
+          message: _gridMode ? 'Switch to list view' : 'Switch to grid view',
+          child: Container(
+            height: 38,
+            width: 38,
+            decoration: BoxDecoration(
+              color: AppTheme.elevated,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Icon(
+              _gridMode ? Icons.view_list_outlined : Icons.grid_view_outlined,
+              size: 17,
+              color: AppTheme.textPrimary,
+            ),
+          ),
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
       ),
     );
 
-    if (confirmed == true && mounted) {
-      await ref.read(projectListProvider.notifier).deleteProject(summary.id);
-    }
+    return KosmoricGlass(
+      borderRadius: BorderRadius.zero,
+      bottomEdgeOnly: true,
+      showShadow: false,
+      sigma: 14,
+      tint: AppTheme.glassSurface,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(padX, 14, padX, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  const Text(
+                    'Projects',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.4,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppTheme.elevated,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: AppTheme.monoStyle.copyWith(
+                        fontSize: 10.5,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  if (widget.isDesktop)
+                    TactileScale(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                        ),
+                        onPressed: () =>
+                            promptCreateProjectAndOpen(context, ref),
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text('New Project'),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: SizedBox(
+                      height: 38,
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
+                          hintText: 'Search local projects...',
+                          prefixIcon: const Icon(
+                            Icons.search,
+                            size: 17,
+                            color: AppTheme.textMuted,
+                          ),
+                          suffixIcon: _searchCtrl.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  icon: const Icon(
+                                    Icons.close,
+                                    size: 15,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() {});
+                                  },
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  sortButton,
+                  const SizedBox(width: 8),
+                  viewToggle,
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
-class _ProjectCard extends StatefulWidget {
-  const _ProjectCard({
+/// Clean empty-state card shared between Home Recents and Projects tab.
+class ProjectEmptyCard extends StatelessWidget {
+  const ProjectEmptyCard({
+    super.key,
+    required this.onCreate,
+    this.compact = false,
+  });
+
+  final VoidCallback onCreate;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 440),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 20 : 28,
+        vertical: compact ? 26 : 34,
+      ),
+      decoration: BoxDecoration(
+        color: compact ? AppTheme.background : AppTheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          CutkelLogo(size: compact ? 42 : 52, showWordmark: false),
+          SizedBox(height: compact ? 14 : 20),
+          Text(
+            'No local projects yet',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Create a blank project and import your own video, image, or audio files. Everything stays on your device.',
+            textAlign: TextAlign.center,
+            style:
+                Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.45),
+          ),
+          SizedBox(height: compact ? 18 : 22),
+          TactileScale(
+            child: FilledButton.icon(
+              onPressed: onCreate,
+              icon: const Icon(Icons.add, size: 17),
+              label: const Text('Create First Project'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Opaque matte project card (zero `BackdropFilter` inside scrolling lists!)
+/// with smooth hover elevation, tactile press bounce, and Duplicate option.
+class ProjectCard extends StatefulWidget {
+  const ProjectCard({
+    super.key,
     required this.summary,
     required this.onOpen,
     required this.onRename,
+    required this.onDuplicate,
     required this.onDelete,
   });
 
   final ProjectSummary summary;
   final VoidCallback onOpen;
   final VoidCallback onRename;
+  final VoidCallback onDuplicate;
   final VoidCallback onDelete;
 
   @override
-  State<_ProjectCard> createState() => _ProjectCardState();
+  State<ProjectCard> createState() => _ProjectCardState();
 }
 
-class _ProjectCardState extends State<_ProjectCard> {
+class _ProjectCardState extends State<ProjectCard> {
   bool _hovered = false;
 
   @override
@@ -570,8 +596,6 @@ class _ProjectCardState extends State<_ProjectCard> {
     final dateStr =
         '${updated.year}-${updated.month.toString().padLeft(2, '0')}-${updated.day.toString().padLeft(2, '0')}';
 
-    // Opaque matte card surface (no BackdropFilter inside scrolling grid items!)
-    // enhanced with smooth hover elevation + tactile press scale.
     return TactileScale(
       pressedScale: 0.97,
       duration: const Duration(milliseconds: 150),
@@ -606,118 +630,107 @@ class _ProjectCardState extends State<_ProjectCard> {
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: widget.onOpen,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: <Widget>[
-                    Container(
-                      color: AppTheme.background,
-                      child: hasCover
-                          ? Image.file(
-                              File(s.coverPath!),
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => _placeholderThumb(),
-                            )
-                          : _placeholderThumb(),
-                    ),
-                    Positioned(
-                      left: 10,
-                      top: 10,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: <Widget>[
+                        Container(
+                          color: AppTheme.background,
+                          child: hasCover
+                              ? Image.file(
+                                  File(s.coverPath!),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) =>
+                                      _placeholderThumb(),
+                                )
+                              : _placeholderThumb(),
                         ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.scrim,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        child: Text(
-                          s.aspectRatioLabel,
-                          style: AppTheme.monoStyle.copyWith(fontSize: 10),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      right: 10,
-                      bottom: 10,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.scrim,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        child: Text(
-                          TimecodeFormatter.formatCompact(s.durationMs),
-                          style: AppTheme.monoStyle.copyWith(fontSize: 10),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 11, 6, 11),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            s.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textPrimary,
+                        Positioned(
+                          left: 10,
+                          top: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.scrim,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: AppTheme.border),
+                            ),
+                            child: Text(
+                              s.aspectRatioLabel,
+                              style: AppTheme.monoStyle.copyWith(fontSize: 10),
                             ),
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            '$dateStr • ${s.clipCount} clip${s.clipCount == 1 ? '' : 's'}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppTheme.textMuted,
+                        ),
+                        Positioned(
+                          right: 10,
+                          bottom: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.scrim,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: AppTheme.border),
+                            ),
+                            child: Text(
+                              TimecodeFormatter.formatCompact(s.durationMs),
+                              style: AppTheme.monoStyle.copyWith(fontSize: 10),
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuButton<String>(
-                      icon: const Icon(
-                        Icons.more_vert,
-                        size: 17,
-                        color: AppTheme.textSecondary,
-                      ),
-                      onSelected: (value) {
-                        if (value == 'open') widget.onOpen();
-                        if (value == 'rename') widget.onRename();
-                        if (value == 'delete') widget.onDelete();
-                      },
-                      itemBuilder: (context) => const <PopupMenuEntry<String>>[
-                        PopupMenuItem(value: 'open', child: Text('Open')),
-                        PopupMenuItem(value: 'rename', child: Text('Rename')),
-                        PopupMenuDivider(),
-                        PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 11, 6, 11),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                s.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '$dateStr • ${s.clipCount} clip${s.clipCount == 1 ? '' : 's'}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        _projectMenu(
+                          onOpen: widget.onOpen,
+                          onRename: widget.onRename,
+                          onDuplicate: widget.onDuplicate,
+                          onDelete: widget.onDelete,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
         ),
       ),
     );
@@ -732,6 +745,159 @@ class _ProjectCardState extends State<_ProjectCard> {
       ),
     );
   }
+}
+
+/// Compact opaque matte row tile for Recents & Projects list view.
+class ProjectListTile extends StatefulWidget {
+  const ProjectListTile({
+    super.key,
+    required this.summary,
+    required this.onOpen,
+    required this.onRename,
+    required this.onDuplicate,
+    required this.onDelete,
+  });
+
+  final ProjectSummary summary;
+  final VoidCallback onOpen;
+  final VoidCallback onRename;
+  final VoidCallback onDuplicate;
+  final VoidCallback onDelete;
+
+  @override
+  State<ProjectListTile> createState() => _ProjectListTileState();
+}
+
+class _ProjectListTileState extends State<ProjectListTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.summary;
+    final hasCover = s.coverPath != null && File(s.coverPath!).existsSync();
+    final updated = DateTime.fromMillisecondsSinceEpoch(s.updatedAtMs);
+    final dateStr =
+        '${updated.year}-${updated.month.toString().padLeft(2, '0')}-${updated.day.toString().padLeft(2, '0')}';
+
+    return TactileScale(
+      pressedScale: 0.98,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: Material(
+          color: _hovered ? AppTheme.elevated : AppTheme.background,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(11),
+            side: BorderSide(
+              color: _hovered ? AppTheme.accent : AppTheme.border,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.onOpen,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 68,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface,
+                      borderRadius: BorderRadius.circular(7),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: hasCover
+                        ? Image.file(
+                            File(s.coverPath!),
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const Center(
+                              child: Icon(
+                                Icons.movie_creation_outlined,
+                                size: 18,
+                                color: AppTheme.textMuted,
+                              ),
+                            ),
+                          )
+                        : const Center(
+                            child: Icon(
+                              Icons.movie_creation_outlined,
+                              size: 18,
+                              color: AppTheme.textMuted,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${s.aspectRatioLabel} · ${TimecodeFormatter.formatCompact(s.durationMs)} · $dateStr',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.monoStyle.copyWith(
+                            fontSize: 10.5,
+                            color: AppTheme.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  _projectMenu(
+                    onOpen: widget.onOpen,
+                    onRename: widget.onRename,
+                    onDuplicate: widget.onDuplicate,
+                    onDelete: widget.onDelete,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Widget _projectMenu({
+  required VoidCallback onOpen,
+  required VoidCallback onRename,
+  required VoidCallback onDuplicate,
+  required VoidCallback onDelete,
+}) {
+  return PopupMenuButton<String>(
+    icon: const Icon(
+      Icons.more_vert,
+      size: 17,
+      color: AppTheme.textSecondary,
+    ),
+    onSelected: (value) {
+      if (value == 'open') onOpen();
+      if (value == 'rename') onRename();
+      if (value == 'duplicate') onDuplicate();
+      if (value == 'delete') onDelete();
+    },
+    itemBuilder: (context) => const <PopupMenuEntry<String>>[
+      PopupMenuItem(value: 'open', child: Text('Open')),
+      PopupMenuItem(value: 'rename', child: Text('Rename')),
+      PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
+      PopupMenuDivider(),
+      PopupMenuItem(value: 'delete', child: Text('Delete')),
+    ],
+  );
 }
 
 class _CreateProjectDialog extends StatefulWidget {
@@ -792,154 +958,155 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
+            Text(
+              'Project name',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _nameCtrl,
+              autofocus: false,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) {
+                if (canCreate) _submit();
+              },
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
                 Text(
-                  'Project name',
+                  'Aspect ratio',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _nameCtrl,
-                  autofocus: false,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) {
-                    if (canCreate) _submit();
-                  },
+                Text(
+                  _selectedRatio == AspectRatioPreset.custom
+                      ? (customValid
+                          ? AspectRatioPreset.custom.resolveLabel(
+                              customWidth: cw,
+                              customHeight: ch,
+                            )
+                          : 'Enter W & H')
+                      : _selectedRatio.description,
+                  style: AppTheme.monoStyle.copyWith(
+                    fontSize: 11,
+                    color: AppTheme.textMuted,
+                  ),
                 ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Text(
-                      'Aspect ratio',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    Text(
-                      _selectedRatio == AspectRatioPreset.custom
-                          ? (customValid
-                              ? AspectRatioPreset.custom.resolveLabel(
-                                  customWidth: cw,
-                                  customHeight: ch,
-                                )
-                              : 'Enter W & H')
-                          : _selectedRatio.description,
-                      style: AppTheme.monoStyle.copyWith(
-                        fontSize: 11,
-                        color: AppTheme.textMuted,
+              ],
+            ),
+            const SizedBox(height: 10),
+            for (var row = 0; row < 2; row++) ...<Widget>[
+              if (row > 0) const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  for (var col = 0; col < 3; col++) ...<Widget>[
+                    if (col > 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: _ratioTile(
+                        preset: _presets[row * 3 + col],
+                        selected: _selectedRatio == _presets[row * 3 + col],
+                        onTap: () => setState(
+                          () => _selectedRatio = _presets[row * 3 + col],
+                        ),
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 10),
-                for (var row = 0; row < 2; row++) ...<Widget>[
-                  if (row > 0) const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      for (var col = 0; col < 3; col++) ...<Widget>[
-                        if (col > 0) const SizedBox(width: 8),
-                        Expanded(
-                          child: _ratioTile(
-                            preset: _presets[row * 3 + col],
-                            selected:
-                                _selectedRatio == _presets[row * 3 + col],
-                            onTap: () => setState(
-                              () => _selectedRatio = _presets[row * 3 + col],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
                 ],
-                const SizedBox(height: 8),
-                InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => setState(
-                    () => _selectedRatio = AspectRatioPreset.custom,
+              ),
+            ],
+            const SizedBox(height: 8),
+            TactileScale(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setState(
+                  () => _selectedRatio = AspectRatioPreset.custom,
+                ),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
                   ),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
+                  decoration: BoxDecoration(
+                    color: _selectedRatio == AspectRatioPreset.custom
+                        ? AppTheme.accent
+                        : AppTheme.elevated,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
                       color: _selectedRatio == AspectRatioPreset.custom
                           ? AppTheme.accent
-                          : AppTheme.elevated,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: _selectedRatio == AspectRatioPreset.custom
-                            ? AppTheme.accent
-                            : AppTheme.border,
-                      ),
+                          : AppTheme.border,
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: <Widget>[
-                        Icon(
-                          Icons.aspect_ratio,
-                          size: 15,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Icon(
+                        Icons.aspect_ratio,
+                        size: 15,
+                        color: _selectedRatio == AspectRatioPreset.custom
+                            ? AppTheme.onAccent
+                            : AppTheme.textPrimary,
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        'Custom Ratio (W : H)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
                           color: _selectedRatio == AspectRatioPreset.custom
                               ? AppTheme.onAccent
                               : AppTheme.textPrimary,
                         ),
-                        const SizedBox(width: 7),
-                        Text(
-                          'Custom Ratio (W : H)',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: _selectedRatio == AspectRatioPreset.custom
-                                ? AppTheme.onAccent
-                                : AppTheme.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (_selectedRatio == AspectRatioPreset.custom) ...<Widget>[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: _customWCtrl,
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Width',
-                            hintText: 'e.g. 1080',
-                          ),
-                        ),
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 10),
-                        child: Text(
-                          ':',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textMuted,
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _customHCtrl,
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Height',
-                            hintText: 'e.g. 1350',
-                          ),
-                        ),
                       ),
                     ],
                   ),
-                ],
-              ],
+                ),
+              ),
             ),
+            if (_selectedRatio == AspectRatioPreset.custom) ...<Widget>[
+              const SizedBox(height: 12),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      controller: _customWCtrl,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Width',
+                        hintText: 'e.g. 1080',
+                      ),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(
+                      ':',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _customHCtrl,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Height',
+                        hintText: 'e.g. 1350',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
       ),
       actions: <Widget>[
         TextButton(

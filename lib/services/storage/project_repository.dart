@@ -13,6 +13,7 @@ abstract class ProjectRepository {
   Future<CutkelProject> loadProject(String projectId);
   Future<void> saveProject(CutkelProject project);
   Future<CutkelProject> renameProject(String projectId, String newName);
+  Future<CutkelProject> duplicateProject(String projectId);
   Future<void> deleteProject(String projectId);
   Future<String> projectDirectoryPath(String projectId);
   Future<String> projectsRootPath();

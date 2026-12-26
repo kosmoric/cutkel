@@ -964,4 +964,94 @@ abstract final class TimelineOps {
         ),
     };
   }
+
+  /// Duplicates the target clip cleanly across Video, Overlay, Text, Subtitle,
+  /// or Audio tracks, preserving styling/transforms/keyframes and selecting the clone.
+  static ({CutkelProject project, SelectedClipRef newSelection})? duplicateClip({
+    required CutkelProject project,
+    required SelectedClipRef target,
+    required String newClipId,
+  }) {
+    switch (target.track) {
+      case TrackKind.video:
+        final idx = project.videoClips.indexWhere((c) => c.id == target.clipId);
+        if (idx < 0) return null;
+        final orig = project.videoClips[idx];
+        final clone = orig.copyWith(
+          id: newClipId,
+          transitionOut: ClipTransition.none,
+        );
+        final updated = List<VideoClip>.from(project.videoClips)
+          ..insert(idx + 1, clone);
+        return (
+          project: project.copyWith(videoClips: updated),
+          newSelection: SelectedClipRef(track: TrackKind.video, clipId: newClipId),
+        );
+
+      case TrackKind.overlay:
+        final idx =
+            project.overlayClips.indexWhere((c) => c.id == target.clipId);
+        if (idx < 0) return null;
+        final orig = project.overlayClips[idx];
+        final clone = orig.copyWith(
+          id: newClipId,
+          timelineStartMs: orig.timelineEndMs,
+        );
+        final updated = List<OverlayClip>.from(project.overlayClips)
+          ..insert(idx + 1, clone);
+        return (
+          project: project.copyWith(overlayClips: updated),
+          newSelection:
+              SelectedClipRef(track: TrackKind.overlay, clipId: newClipId),
+        );
+
+      case TrackKind.text:
+        final idx = project.textClips.indexWhere((c) => c.id == target.clipId);
+        if (idx < 0) return null;
+        final orig = project.textClips[idx];
+        final clone = orig.copyWith(
+          id: newClipId,
+          timelineStartMs: orig.timelineEndMs,
+        );
+        final updated = List<TextClip>.from(project.textClips)
+          ..insert(idx + 1, clone);
+        return (
+          project: project.copyWith(textClips: updated),
+          newSelection: SelectedClipRef(track: TrackKind.text, clipId: newClipId),
+        );
+
+      case TrackKind.subtitle:
+        final idx = project.subtitles.indexWhere((s) => s.id == target.clipId);
+        if (idx < 0) return null;
+        final orig = project.subtitles[idx];
+        final clone = orig.copyWith(
+          id: newClipId,
+          startMs: orig.endMs,
+          endMs: orig.endMs + orig.durationMs,
+        );
+        final updated = List<SubtitleEntry>.from(project.subtitles)
+          ..insert(idx + 1, clone)
+          ..sort((a, b) => a.startMs.compareTo(b.startMs));
+        return (
+          project: project.copyWith(subtitles: updated),
+          newSelection:
+              SelectedClipRef(track: TrackKind.subtitle, clipId: newClipId),
+        );
+
+      case TrackKind.audio:
+        final idx = project.audioClips.indexWhere((c) => c.id == target.clipId);
+        if (idx < 0) return null;
+        final orig = project.audioClips[idx];
+        final clone = orig.copyWith(
+          id: newClipId,
+          timelineStartMs: orig.timelineEndMs,
+        );
+        final updated = List<AudioClip>.from(project.audioClips)
+          ..insert(idx + 1, clone);
+        return (
+          project: project.copyWith(audioClips: updated),
+          newSelection: SelectedClipRef(track: TrackKind.audio, clipId: newClipId),
+        );
+    }
+  }
 }

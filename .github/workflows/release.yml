@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version label for manual build (e.g. v1.2.8)'
+        description: 'Version label for manual build (e.g. v1.3.0)'
         required: false
-        default: 'v1.2.8'
+        default: 'v1.3.0'
 
 permissions:
   contents: write
@@ -59,7 +59,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.2.8' }}" }
+          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.3.0' }}" }
           Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "Cutkel-$tag-windows-x64-portable.zip" -Force
 
       - name: Install Inno Setup & build Windows installer
@@ -74,7 +74,7 @@ jobs:
             $iscc = (Get-Command iscc -ErrorAction Stop).Source
           }
           $tag = "${{ github.ref_name }}"
-          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.2.8' }}" }
+          if ($tag -eq "main" -or [string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ inputs.tag || 'v1.3.0' }}" }
           & $iscc "/DMyAppVersion=$tag" "packaging\windows\cutkel.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -106,7 +106,7 @@ jobs:
           flutter pub get
           flutter build apk --release --split-per-abi
           TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.8' }}"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.3.0' }}"; fi
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "Cutkel-${TAG}-android-arm64-v8a.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "Cutkel-${TAG}-android-armeabi-v7a.apk"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "Cutkel-${TAG}-android-x86_64.apk"
@@ -140,7 +140,7 @@ jobs:
           flutter pub get
           flutter build linux --release
           TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.8' }}"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.3.0' }}"; fi
           cp linux/cutkel.png build/linux/x64/release/bundle/cutkel.png
           cp packaging/linux/cutkel.desktop build/linux/x64/release/bundle/cutkel.desktop
           tar -czf "Cutkel-${TAG}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
@@ -148,7 +148,7 @@ jobs:
       - name: Package Debian/Ubuntu installer (.deb)
         run: |
           TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.2.8' }}"; fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then TAG="${{ inputs.tag || 'v1.3.0' }}"; fi
           DEB_VER="${TAG#v}"
           STAGE="deb_stage"
           rm -rf "$STAGE"

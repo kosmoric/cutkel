@@ -3,7 +3,7 @@
 #define MyAppURL "https://kosmoric.github.io/cutkel/"
 #define MyAppExeName "cutkel.exe"
 #ifndef MyAppVersion
-  #define MyAppVersion "v1.2.8"
+  #define MyAppVersion "v1.3.0"
 #endif
 
 [Setup]

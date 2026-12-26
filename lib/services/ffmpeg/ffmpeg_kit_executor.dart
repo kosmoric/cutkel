@@ -528,6 +528,90 @@ class FfmpegKitExecutor implements FfmpegExecutor {
     );
   }
 
+  @override
+  Future<ExportResult> runCustomFfmpeg({
+    required List<String> argsBeforeOutput,
+    required String outputPath,
+    required int expectedDurationMs,
+    String activeStage = 'Processing...',
+    String finalizingStage = 'Finalizing...',
+    void Function(ExportProgress progress)? onProgress,
+    FfmpegCancelToken? cancelToken,
+  }) async {
+    final outputFile = File(outputPath);
+    await outputFile.parent.create(recursive: true);
+
+    final ext = p.extension(outputPath);
+    final partPath = '$outputPath.part${ext.isEmpty ? '.tmp' : ext}';
+    final partFile = File(partPath);
+    if (await partFile.exists()) await partFile.delete();
+
+    final args = <String>[
+      '-y',
+      '-hide_banner',
+      ...argsBeforeOutput,
+      partPath,
+    ];
+
+    final stopwatch = Stopwatch()..start();
+    await _runTrackedSession(
+      args: args,
+      totalDurationMs: expectedDurationMs,
+      activeStage: activeStage,
+      finalizingStage: finalizingStage,
+      partFile: partFile,
+      finalPath: outputPath,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+    stopwatch.stop();
+
+    final sizeBytes = await File(outputPath).length();
+    return ExportResult(
+      outputPath: outputPath,
+      durationMs: expectedDurationMs,
+      fileSizeBytes: sizeBytes,
+      elapsed: stopwatch.elapsed,
+    );
+  }
+
+  @override
+  Future<({String? videoCodec, String? audioCodec})> probeCodecs(
+    String filePath,
+  ) async {
+    try {
+      final session = await FFprobeKit.executeWithArguments(<String>[
+        '-v',
+        'error',
+        '-print_format',
+        'json',
+        '-show_streams',
+        filePath,
+      ]);
+      final rc = await session.getReturnCode();
+      if (!ReturnCode.isSuccess(rc)) {
+        return (videoCodec: null, audioCodec: null);
+      }
+      final rawJson = (await session.getOutput())?.trim() ?? '';
+      if (rawJson.isEmpty) return (videoCodec: null, audioCodec: null);
+      final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
+      final streams =
+          (decoded['streams'] as List<dynamic>? ?? const <dynamic>[])
+              .cast<Map<String, dynamic>>();
+      String? vCodec;
+      String? aCodec;
+      for (final s in streams) {
+        final type = s['codec_type'] as String?;
+        final name = (s['codec_name'] as String?)?.toLowerCase();
+        if (type == 'video' && vCodec == null) vCodec = name;
+        if (type == 'audio' && aCodec == null) aCodec = name;
+      }
+      return (videoCodec: vCodec, audioCodec: aCodec);
+    } catch (_) {
+      return (videoCodec: null, audioCodec: null);
+    }
+  }
+
   Future<void> _runTrackedSession({
     required List<String> args,
     required int totalDurationMs,

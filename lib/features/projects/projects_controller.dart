@@ -46,6 +46,13 @@ class ProjectListNotifier extends AsyncNotifier<List<ProjectSummary>> {
     await refresh();
   }
 
+  Future<CutkelProject> duplicateProject(String projectId) async {
+    final repo = ref.read(projectRepositoryProvider);
+    final duplicated = await repo.duplicateProject(projectId);
+    await refresh();
+    return duplicated;
+  }
+
   Future<void> deleteProject(String projectId) async {
     final repo = ref.read(projectRepositoryProvider);
     await repo.deleteProject(projectId);

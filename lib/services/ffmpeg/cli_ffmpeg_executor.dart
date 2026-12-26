@@ -668,6 +668,150 @@ class CliFfmpegExecutor implements FfmpegExecutor {
     );
   }
 
+  @override
+  Future<ExportResult> runCustomFfmpeg({
+    required List<String> argsBeforeOutput,
+    required String outputPath,
+    required int expectedDurationMs,
+    String activeStage = 'Processing...',
+    String finalizingStage = 'Finalizing...',
+    void Function(ExportProgress progress)? onProgress,
+    FfmpegCancelToken? cancelToken,
+  }) async {
+    final paths = await _requirePaths();
+    final outputFile = File(outputPath);
+    await outputFile.parent.create(recursive: true);
+
+    final ext = p.extension(outputPath);
+    final partPath = '$outputPath.part${ext.isEmpty ? '.tmp' : ext}';
+    final partFile = File(partPath);
+    if (await partFile.exists()) {
+      await partFile.delete();
+    }
+
+    final cliArgs = <String>[
+      '-y',
+      '-hide_banner',
+      '-nostats',
+      '-progress',
+      'pipe:1',
+      ...argsBeforeOutput,
+      partPath,
+    ];
+
+    final stopwatch = Stopwatch()..start();
+    final process = await Process.start(
+      paths.ffmpegPath,
+      cliArgs,
+      runInShell: false,
+    );
+
+    var cancelled = false;
+    cancelToken?.onCancel(() {
+      cancelled = true;
+      process.kill();
+    });
+
+    final parser = FfmpegProgressParser(
+      totalDurationMs: expectedDurationMs,
+      activeStage: activeStage,
+      finalizingStage: finalizingStage,
+    );
+    final stderrLines = <String>[];
+
+    final stdoutSub = process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      final update = parser.parseLine(line);
+      if (update != null) onProgress?.call(update);
+    });
+
+    final stderrSub = process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      if (stderrLines.length >= 60) stderrLines.removeAt(0);
+      stderrLines.add(line);
+    });
+
+    final exitCode = await process.exitCode;
+    await stdoutSub.cancel();
+    await stderrSub.cancel();
+    stopwatch.stop();
+
+    if (cancelled || (cancelToken?.isCancelled ?? false)) {
+      if (await partFile.exists()) await partFile.delete();
+      throw const CutkelException(
+        CutkelErrorCode.ffmpegCancelled,
+        'Operation cancelled.',
+      );
+    }
+
+    if (exitCode != 0) {
+      if (await partFile.exists()) await partFile.delete();
+      final tail = stderrLines.takeLast(12).join('\n');
+      _logger.error('Tools', 'FFmpeg failed ($exitCode): $tail');
+      throw CutkelException(
+        CutkelErrorCode.ffmpegFailed,
+        'FFmpeg processing failed (exit code $exitCode).',
+        details: tail,
+      );
+    }
+
+    if (await outputFile.exists()) {
+      await outputFile.delete();
+    }
+    await partFile.rename(outputPath);
+
+    final sizeBytes = await File(outputPath).length();
+    return ExportResult(
+      outputPath: outputPath,
+      durationMs: expectedDurationMs,
+      fileSizeBytes: sizeBytes,
+      elapsed: stopwatch.elapsed,
+    );
+  }
+
+  @override
+  Future<({String? videoCodec, String? audioCodec})> probeCodecs(
+    String filePath,
+  ) async {
+    try {
+      final paths = await _requirePaths();
+      final res = await Process.run(
+        paths.ffprobePath,
+        <String>[
+          '-v',
+          'error',
+          '-print_format',
+          'json',
+          '-show_streams',
+          filePath,
+        ],
+        runInShell: false,
+      );
+      if (res.exitCode != 0) {
+        return (videoCodec: null, audioCodec: null);
+      }
+      final decoded = jsonDecode(res.stdout.toString()) as Map<String, dynamic>;
+      final streams =
+          (decoded['streams'] as List<dynamic>? ?? const <dynamic>[])
+              .cast<Map<String, dynamic>>();
+      String? vCodec;
+      String? aCodec;
+      for (final s in streams) {
+        final type = s['codec_type'] as String?;
+        final name = (s['codec_name'] as String?)?.toLowerCase();
+        if (type == 'video' && vCodec == null) vCodec = name;
+        if (type == 'audio' && aCodec == null) aCodec = name;
+      }
+      return (videoCodec: vCodec, audioCodec: aCodec);
+    } catch (_) {
+      return (videoCodec: null, audioCodec: null);
+    }
+  }
+
   static double? _parseFrameRate(String? raw) {
     if (raw == null || raw.isEmpty || raw == '0/0') return null;
     if (raw.contains('/')) {

@@ -349,6 +349,14 @@ class _TimelinePanelState extends State<TimelinePanel> {
             ),
             const SizedBox(width: 6),
             _toolButton(
+              icon: Icons.copy_all_outlined,
+              label: 'Duplicate',
+              tooltip: 'Duplicate selected clip (Ctrl+D)',
+              enabled: hasSelection,
+              onTap: hasSelection ? widget.controller.duplicateSelected : null,
+            ),
+            const SizedBox(width: 6),
+            _toolButton(
               icon: Icons.delete_outline,
               label: 'Delete',
               tooltip: 'Delete selected clip (Del)',
@@ -1391,6 +1399,20 @@ class _TimelinePanelState extends State<TimelinePanel> {
             ],
           ),
         ),
+        const PopupMenuItem<String>(
+          value: 'duplicate',
+          child: Row(
+            children: <Widget>[
+              Icon(
+                Icons.copy_all_outlined,
+                size: 15,
+                color: AppTheme.textPrimary,
+              ),
+              SizedBox(width: 8),
+              Text('Duplicate Clip', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
         const PopupMenuDivider(height: 1),
         const PopupMenuItem<String>(
           value: 'delete',
@@ -1420,6 +1442,10 @@ class _TimelinePanelState extends State<TimelinePanel> {
         );
       case 'split':
         widget.onSplit();
+      case 'duplicate':
+        widget.controller.duplicateClip(
+          SelectedClipRef(track: TrackKind.video, clipId: clip.id),
+        );
       case 'delete':
         widget.controller.deleteSelected();
     }

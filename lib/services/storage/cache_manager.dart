@@ -38,6 +38,11 @@ class CacheManager {
   String stagedExportsDir(String projectDir) =>
       p.join(projectDir, 'cache', 'exports');
 
+  /// Temporary staging folder for standalone Offline Media Tools outputs.
+  /// Stored under [projectsRoot] and wiped cleanly by [clearAllCaches].
+  String toolsStagingDir(String projectsRoot) =>
+      p.join(projectsRoot, '_tools_cache');
+
   Future<List<String>> listCachedThumbnails(
     String projectDir,
     String assetId,
@@ -88,13 +93,20 @@ class CacheManager {
     return bytes;
   }
 
-  /// Computes total cache bytes across all projects under [projectsRoot].
+  /// Computes total cache bytes across all projects and standalone tools cache.
   Future<int> computeTotalCacheBytes(String projectsRoot) async {
     final rootDir = Directory(projectsRoot);
     if (!await rootDir.exists()) return 0;
     var bytes = 0;
     await for (final entry in rootDir.list(followLinks: false)) {
       if (entry is! Directory) continue;
+      if (p.basename(entry.path) == '_tools_cache') {
+        await for (final f
+            in entry.list(recursive: true, followLinks: false)) {
+          if (f is File) bytes += await f.length();
+        }
+        continue;
+      }
       final cacheDir = Directory(p.join(entry.path, 'cache'));
       if (!await cacheDir.exists()) continue;
       await for (final f in cacheDir.list(recursive: true, followLinks: false)) {
@@ -106,8 +118,8 @@ class CacheManager {
     return bytes;
   }
 
-  /// Deletes all thumbnail, waveform, reversed, temp, and staged export caches
-  /// across projects while preserving `cache/cover.jpg` thumbnails.
+  /// Deletes all thumbnail, waveform, reversed, temp, staged export, and
+  /// standalone tools caches while preserving `cache/cover.jpg` thumbnails.
   Future<void> clearAllCaches(String projectsRoot) async {
     final rootDir = Directory(projectsRoot);
     if (!await rootDir.exists()) return;
@@ -120,6 +132,10 @@ class CacheManager {
     ];
     await for (final entry in rootDir.list(followLinks: false)) {
       if (entry is! Directory) continue;
+      if (p.basename(entry.path) == '_tools_cache') {
+        await entry.delete(recursive: true);
+        continue;
+      }
       final cacheDir = Directory(p.join(entry.path, 'cache'));
       if (!await cacheDir.exists()) continue;
       for (final sub in clearableSubdirs) {

@@ -152,10 +152,66 @@ class MediaPickerService {
     );
   }
 
-  /// Opens the native offline share sheet for a local file.
+  /// Picks one or more videos (on Android uses multi-select file picker so
+  /// Merge Videos can pick multiple clips in one step; single-video pickers
+  /// use [pickSingleVideo] with the native Android Photo Picker).
+  Future<List<String>> pickMultipleVideos({
+    List<String>? customExtensions,
+  }) async {
+    final files = await FilePicker.pickFiles(
+      dialogTitle: 'Select Videos',
+      type: customExtensions != null ? FileType.custom : FileType.video,
+      allowedExtensions: customExtensions,
+    );
+    return files
+        .map((f) => f.path)
+        .whereType<String>()
+        .where((path) => path.isNotEmpty)
+        .toList();
+  }
+
+  /// Picks a single video (uses native Android Photo Picker on Android,
+  /// or [FilePicker] when [allowExtendedContainers] is true for MKV/FLV/AVI/TS).
+  Future<String?> pickSingleVideo({bool allowExtendedContainers = false}) async {
+    if (Platform.isAndroid && !allowExtendedContainers) {
+      final item = await ImagePicker().pickVideo(source: ImageSource.gallery);
+      if (item == null || item.path.isEmpty) return null;
+      return item.path;
+    }
+    const extended = <String>[
+      'mp4',
+      'mov',
+      'mkv',
+      'webm',
+      'avi',
+      'flv',
+      'ts',
+      'm4v',
+      'm2ts',
+      '3gp',
+      'wmv',
+    ];
+    final file = await FilePicker.pickFile(
+      dialogTitle: 'Select Local Video',
+      type: FileType.custom,
+      allowedExtensions:
+          allowExtendedContainers ? extended : EditorConstants.videoExtensions,
+    );
+    return file?.path;
+  }
+
+  /// Opens the native offline share sheet for a single local file.
   Future<void> shareFile(String filePath) {
     return SharePlus.instance.share(
       ShareParams(files: <XFile>[XFile(filePath)]),
+    );
+  }
+
+  /// Opens the native offline share sheet for multiple local files (batch tools).
+  Future<void> shareFiles(List<String> filePaths) {
+    if (filePaths.isEmpty) return Future<void>.value();
+    return SharePlus.instance.share(
+      ShareParams(files: filePaths.map(XFile.new).toList()),
     );
   }
 

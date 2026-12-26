@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/constants/editor_constants.dart';
 import 'core/theme/app_theme.dart';
-import 'features/projects/project_hub_screen.dart';
+import 'features/shell/cutkel_shell_screen.dart';
 
 class CutkelApp extends StatelessWidget {
   const CutkelApp({super.key});
@@ -23,7 +23,7 @@ class CutkelApp extends StatelessWidget {
         title: EditorConstants.appName,
         debugShowCheckedModeBanner: false,
         theme: AppTheme.buildDarkTheme(),
-        home: const ProjectHubScreen(),
+        home: const CutkelShellScreen(),
       ),
     );
   }

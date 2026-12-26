@@ -23,6 +23,7 @@ Future<void> showShortcutsDialog(BuildContext context) {
           children: <Widget>[
             _ShortcutItem('Space', 'Play / Pause'),
             _ShortcutItem('S  or  Ctrl + B', 'Split clip at playhead'),
+            _ShortcutItem('Ctrl + D', 'Duplicate selected clip'),
             _ShortcutItem('Delete  /  Backspace', 'Remove selected clip'),
             _ShortcutItem('Ctrl + Z', 'Undo'),
             _ShortcutItem('Ctrl + Y  /  Ctrl + Shift + Z', 'Redo'),

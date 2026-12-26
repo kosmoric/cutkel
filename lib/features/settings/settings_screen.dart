@@ -20,7 +20,16 @@ Future<void> openCutkelSettingsScreen(BuildContext context) {
 }
 
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({
+    super.key,
+    this.embedded = false,
+    this.bottomClearance = 24,
+  });
+
+  /// When true, Settings is embedded as Tab 3 inside Cutkel's 4-tab shell
+  /// (hides the back arrow and respects floating dock clearance).
+  final bool embedded;
+  final double bottomClearance;
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -130,19 +139,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final ffmpegAsync = ref.watch(ffmpegStatusProvider);
     final settings = settingsAsync.asData?.value ?? const CutkelSettings();
 
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: Column(
-        children: <Widget>[
-          _buildTopBar(context),
-          Expanded(
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
-                  vertical: 24,
-                ),
+    final body = Column(
+      children: <Widget>[
+        _buildTopBar(context),
+        Expanded(
+          child: SafeArea(
+            top: false,
+            bottom: !widget.embedded,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
+                24,
+                MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
+                widget.bottomClearance,
+              ),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 680),
@@ -208,11 +218,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
               ),
-              ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
+    );
+
+    if (widget.embedded) {
+      return ColoredBox(color: AppTheme.background, child: body);
+    }
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: body,
     );
   }
 
@@ -227,26 +244,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         bottom: false,
         child: Container(
           height: 58,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          padding: EdgeInsets.symmetric(horizontal: widget.embedded ? 20 : 14),
           child: Row(
             children: <Widget>[
-              IconButton(
-                tooltip: 'Back',
-                visualDensity: VisualDensity.compact,
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(
-                  Icons.arrow_back,
-                  size: 19,
-                  color: AppTheme.textPrimary,
+              if (!widget.embedded) ...<Widget>[
+                IconButton(
+                  tooltip: 'Back',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(
+                    Icons.arrow_back,
+                    size: 19,
+                    color: AppTheme.textPrimary,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              const Text(
+                const SizedBox(width: 10),
+              ],
+              Text(
                 'Settings',
                 style: TextStyle(
-                  fontSize: 16,
+                  fontSize: widget.embedded ? 20 : 16,
                   fontWeight: FontWeight.w600,
-                  letterSpacing: -0.3,
+                  letterSpacing: -0.35,
                   color: AppTheme.textPrimary,
                 ),
               ),

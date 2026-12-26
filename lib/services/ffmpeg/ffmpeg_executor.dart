@@ -87,4 +87,25 @@ abstract class FfmpegExecutor {
     void Function(ExportProgress progress)? onProgress,
     FfmpegCancelToken? cancelToken,
   });
+
+  /// Runs a standalone FFmpeg command writing atomically to [outputPath] with
+  /// live progress, ETA, and cancellation (used by Offline Media Tools).
+  ///
+  /// [argsBeforeOutput] must omit `-y`, `-hide_banner`, `-nostats`,
+  /// `-progress pipe:1`, and the trailing output path.
+  Future<ExportResult> runCustomFfmpeg({
+    required List<String> argsBeforeOutput,
+    required String outputPath,
+    required int expectedDurationMs,
+    String activeStage = 'Processing...',
+    String finalizingStage = 'Finalizing...',
+    void Function(ExportProgress progress)? onProgress,
+    FfmpegCancelToken? cancelToken,
+  });
+
+  /// Probes primary video and audio codec names (lowercase) for a local media
+  /// file so Format Converter can fast-remux H.264/AAC inputs without quality loss.
+  Future<({String? videoCodec, String? audioCodec})> probeCodecs(
+    String filePath,
+  );
 }

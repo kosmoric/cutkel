@@ -807,6 +807,26 @@ class EditorSessionController extends ChangeNotifier {
     _commitProject(updated, clearSelection: true);
   }
 
+  bool duplicateSelected() {
+    final s = _state;
+    if (s == null || s.selection == null) return false;
+    return duplicateClip(s.selection!);
+  }
+
+  bool duplicateClip(SelectedClipRef target) {
+    final s = _state;
+    if (s == null) return false;
+    final res = TimelineOps.duplicateClip(
+      project: s.project,
+      target: target,
+      newClipId: _uuid.v4(),
+    );
+    if (res == null) return false;
+    _commitProject(res.project, selection: res.newSelection);
+    unawaited(_ensureReversedCachesForProject());
+    return true;
+  }
+
   void reorderVideoClip(int oldIndex, int newIndex) {
     final s = _state;
     if (s == null) return;

@@ -177,6 +177,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       _controller.redo();
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.keyD && ctrl) {
+      _controller.duplicateSelected();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.keyM && !ctrl) {
       _controller.toggleMuteSelected();
       return KeyEventResult.handled;

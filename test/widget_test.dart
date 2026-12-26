@@ -1,8 +1,12 @@
 import 'package:cutkel/app.dart';
 import 'package:cutkel/core/logging/local_logger.dart';
 import 'package:cutkel/domain/models/aspect_ratio_preset.dart';
+import 'package:cutkel/domain/models/audio_clip.dart';
+import 'package:cutkel/domain/models/clip_transition.dart';
 import 'package:cutkel/domain/models/media_asset.dart';
+import 'package:cutkel/domain/models/overlay_clip.dart';
 import 'package:cutkel/domain/models/project.dart';
+import 'package:cutkel/domain/models/subtitle_entry.dart';
 import 'package:cutkel/domain/models/text_clip.dart';
 import 'package:cutkel/domain/models/transform_keyframe.dart';
 import 'package:cutkel/domain/models/video_clip.dart';
@@ -15,6 +19,8 @@ import 'package:cutkel/features/editor/widgets/clip_inspector.dart';
 import 'package:cutkel/features/export/export_dialog.dart';
 import 'package:cutkel/features/projects/projects_controller.dart';
 import 'package:cutkel/features/shared/glass_widgets.dart';
+import 'package:cutkel/features/tools/media_tools_logic.dart';
+import 'package:cutkel/features/tools/tools_hub_view.dart';
 import 'package:cutkel/services/ffmpeg/cli_ffmpeg_executor.dart';
 import 'package:cutkel/services/ffmpeg/ffmpeg_locator.dart';
 import 'package:cutkel/services/fonts/font_manager_service.dart';
@@ -176,10 +182,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Cutkel'), findsOneWidget);
-    expect(find.text('OFFLINE'), findsOneWidget);
-    expect(find.text('No local projects yet'), findsOneWidget);
-    expect(find.text('Create First Project'), findsOneWidget);
+    expect(find.text('Cutkel'), findsWidgets);
+    expect(find.text('OFFLINE'), findsWidgets);
+    expect(find.text('No local projects yet'), findsWidgets);
+    expect(find.text('Create First Project'), findsWidgets);
   });
 
   testWidgets('Project Hub top bar fits at narrow 800px width', (tester) async {
@@ -198,9 +204,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Cutkel'), findsOneWidget);
-    expect(find.text('No local projects yet'), findsOneWidget);
-    expect(find.text('Built by Kosmoric'), findsOneWidget);
+    expect(find.text('Cutkel'), findsWidgets);
+    expect(find.text('No local projects yet'), findsWidgets);
+    expect(find.text('Recents'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('dock_tab_0')), findsOneWidget);
   });
 
   testWidgets('Project Hub respects Android status & gesture insets at 390px',
@@ -222,16 +229,19 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final logoTop = tester.getTopLeft(find.text('Cutkel')).dy;
-    final footerBottom = tester.getBottomLeft(find.text('Built by Kosmoric')).dy;
-    final searchWidth = tester.getSize(find.byType(TextField)).width;
+    final logoTop = tester.getTopLeft(find.text('Cutkel').first).dy;
+    final dockBottom = tester
+        .getBottomLeft(find.byKey(const ValueKey<String>('dock_tab_0')))
+        .dy;
+    final searchWidth = tester.getSize(find.byType(TextField).first).width;
 
     expect(logoTop, greaterThanOrEqualTo(48));
-    expect(footerBottom, lessThanOrEqualTo(844 - 34));
+    expect(dockBottom, lessThanOrEqualTo(844 - 34));
     expect(searchWidth, greaterThan(220));
   });
 
-  testWidgets('Tapping footer opens Settings & About screen', (tester) async {
+  testWidgets('Selecting Settings tab opens embedded Settings & About view',
+      (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -258,13 +268,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Built by Kosmoric'));
+    await tester.tap(find.byKey(const ValueKey<String>('sidebar_tab_3')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
+    expect(find.byIcon(Icons.arrow_back), findsNothing);
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.2.8 · MIT License'), findsOneWidget);
+    expect(find.text('v1.3.0 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -366,7 +377,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Create First Project'));
+    await tester.tap(find.text('Create First Project').first);
     await tester.pumpAndSettle();
 
     for (final label in <String>['16:9', '9:16', '1:1', '4:5', '4:3', '21:9']) {
@@ -375,11 +386,14 @@ void main() {
     await tester.tap(find.text('Custom Ratio (W : H)'));
     await tester.pumpAndSettle();
 
-    final fields = find.byType(TextField);
-    // 0: search bar behind dialog, 1: project name, 2: width, 3: height
-    expect(fields, findsNWidgets(4));
-    await tester.enterText(fields.at(2), '3');
-    await tester.enterText(fields.at(3), '2');
+    final fields = find.descendant(
+      of: find.byType(KosmoricGlassDialog),
+      matching: find.byType(TextField),
+    );
+    // 0: project name, 1: width, 2: height
+    expect(fields, findsNWidgets(3));
+    await tester.enterText(fields.at(1), '3');
+    await tester.enterText(fields.at(2), '2');
     await tester.pumpAndSettle();
     expect(find.text('3:2'), findsOneWidget);
 
@@ -932,5 +946,285 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     await g.up();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'Mobile 4-tab shell switches forward and backward cleanly with zero frozen outgoing tabs',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          projectListProvider.overrideWith(_EmptyProjectListNotifier.new),
+          projectRepositoryProvider.overrideWithValue(
+            LocalProjectRepository(
+              rootOverridePath: r'C:\Cutkel\build\test_tmp',
+            ),
+          ),
+          ffmpegStatusProvider.overrideWith(
+            (ref) async => const FfmpegToolStatus(
+              isAvailable: true,
+              sourceLabel: 'Bundled',
+              hasLibx264: true,
+              hasAac: true,
+            ),
+          ),
+        ],
+        child: const CutkelApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    void expectOnlyTabOpaque(int activeIdx) {
+      for (var i = 0; i < 4; i++) {
+        final opFinder = find.byKey(ValueKey<String>('cutkel_shell_tab_$i'));
+        expect(opFinder, findsOneWidget);
+        final opWidget = tester.widget<AnimatedOpacity>(opFinder);
+        expect(
+          opWidget.opacity,
+          i == activeIdx ? 1.0 : 0.0,
+          reason:
+              'Tab $i AnimatedOpacity.opacity should be ${i == activeIdx ? 1.0 : 0.0} when active tab is $activeIdx',
+        );
+        // Also inspect underlying FadeTransition / RenderAnimatedOpacity to
+        // guarantee outgoing higher-index tabs actually animated down to 0.0.
+        final renderOp = tester.renderObject(opFinder);
+        expect(
+          (renderOp as dynamic).opacity.value,
+          closeTo(i == activeIdx ? 1.0 : 0.0, 0.001),
+          reason:
+              'Tab $i rendered opacity froze instead of fading to ${i == activeIdx ? 1.0 : 0.0}',
+        );
+      }
+    }
+
+    expectOnlyTabOpaque(0);
+
+    // Forward walk: 0 -> 1 -> 2 -> 3
+    for (final next in const <int>[1, 2, 3]) {
+      await tester.tap(find.byKey(ValueKey<String>('dock_tab_$next')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expectOnlyTabOpaque(next);
+    }
+
+    // Backward walk: 3 -> 2 -> 1 -> 0
+    for (final next in const <int>[2, 1, 0]) {
+      await tester.tap(find.byKey(ValueKey<String>('dock_tab_$next')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expectOnlyTabOpaque(next);
+    }
+
+    // Direct jump: 0 -> 3 -> 0
+    await tester.tap(find.byKey(const ValueKey<String>('dock_tab_3')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expectOnlyTabOpaque(3);
+
+    await tester.tap(find.byKey(const ValueKey<String>('dock_tab_0')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expectOnlyTabOpaque(0);
+  });
+
+  testWidgets('Tools Hub lists flagship compressors & quick tools without Video to GIF',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ToolsHubView(isDesktop: false),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Compress Video'), findsOneWidget);
+    expect(find.text('Compress Image'), findsOneWidget);
+    expect(find.text('Quick Trim'), findsOneWidget);
+    expect(find.text('Burn Subtitles'), findsOneWidget);
+    expect(find.textContaining('Video to GIF'), findsNothing);
+    expect(find.textContaining('GIF'), findsNothing);
+    expect(MediaToolKind.values.length, 11);
+  });
+
+  test('Image Compressor & Video Compressor tier and target-size logic are deterministic',
+      () {
+    // 4 graduated Image Compression tiers
+    expect(ImageCompressionTier.light.maxLongEdgePx, isNull);
+    expect(ImageCompressionTier.balanced.maxLongEdgePx, 2400);
+    expect(ImageCompressionTier.high.maxLongEdgePx, 1600);
+    expect(ImageCompressionTier.maximum.maxLongEdgePx, 1080);
+
+    expect(
+      MediaToolsLogic.jpgQscaleFromQuality(ImageCompressionTier.light.jpgQuality),
+      lessThan(
+        MediaToolsLogic.jpgQscaleFromQuality(
+          ImageCompressionTier.maximum.jpgQuality,
+        ),
+      ),
+    );
+
+    final webpArgs = MediaToolsLogic.buildImageCompressArgs(
+      inputPath: '/tmp/in.png',
+      format: ImageOutputFormat.webp,
+      qualityPercent: ImageCompressionTier.balanced.webpQuality,
+      maxLongEdgePx: ImageCompressionTier.balanced.maxLongEdgePx,
+    );
+    expect(webpArgs, containsAllInOrder(<String>['-c:v', 'libwebp']));
+    expect(webpArgs, containsAllInOrder(<String>['-map_metadata', '-1']));
+
+    // 4 graduated Video Compression tiers
+    expect(VideoCompressionTier.light.crf, 21);
+    expect(VideoCompressionTier.balanced.crf, 25);
+    expect(VideoCompressionTier.high.crf, 29);
+    expect(VideoCompressionTier.maximum.crf, 34);
+    expect(VideoCompressionTier.maximum.maxHeight, 480);
+    expect(VideoCompressionTier.maximum.maxFps, 30);
+
+    // Target Size (MB) bitrate calculation
+    final plan25 = VideoTargetBitratePlan.calculate(
+      targetMb: 25.0,
+      durationMs: 60000,
+      hasAudio: true,
+    );
+    expect(plan25.videoBitrateKbps, greaterThan(2500));
+    expect(plan25.videoBitrateKbps, lessThan(3600));
+    expect(plan25.audioBitrateKbps, 128);
+    expect(plan25.wasClampedToMinimum, isFalse);
+
+    final tinyPlan = VideoTargetBitratePlan.calculate(
+      targetMb: 1.0,
+      durationMs: 3600000, // 1 hour into 1 MB -> safe minimum clamp
+      hasAudio: false,
+    );
+    expect(tinyPlan.videoBitrateKbps, VideoTargetBitratePlan.minVideoBitrateKbps);
+    expect(tinyPlan.audioBitrateKbps, 0);
+    expect(tinyPlan.wasClampedToMinimum, isTrue);
+
+    expect(
+      MediaToolsLogic.formatBeforeAfter(10 * 1024 * 1024, 2 * 1024 * 1024),
+      '10.0 MB → 2.0 MB · -80%',
+    );
+    expect(
+      MediaToolsLogic.canFastRemuxToMp4(videoCodec: 'h264', audioCodec: 'aac'),
+      isTrue,
+    );
+    expect(
+      MediaToolsLogic.canFastRemuxToMp4(videoCodec: 'vp9', audioCodec: 'opus'),
+      isFalse,
+    );
+  });
+
+  test('TimelineOps.duplicateClip duplicates across Video, Overlay, Text, Subtitle, and Audio',
+      () {
+    const project = CutkelProject(
+      id: 'p_dup',
+      name: 'Duplicate Test',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      videoClips: <VideoClip>[
+        VideoClip(
+          id: 'v1',
+          assetId: 'a1',
+          sourceInMs: 500,
+          sourceOutMs: 4500,
+          speed: 1.5,
+          transitionOut: ClipTransition(
+            type: TransitionType.crossfade,
+            durationMs: 500,
+          ),
+        ),
+      ],
+      overlayClips: <OverlayClip>[
+        OverlayClip(
+          id: 'ov1',
+          assetId: 'a2',
+          timelineStartMs: 1000,
+          sourceInMs: 0,
+          sourceOutMs: 2000,
+          opacity: 0.7,
+        ),
+      ],
+      textClips: <TextClip>[
+        TextClip(
+          id: 't1',
+          timelineStartMs: 500,
+          durationMs: 2000,
+          text: 'سڵاو',
+          rotationDeg: 15.0,
+        ),
+      ],
+      subtitles: <SubtitleEntry>[
+        SubtitleEntry(id: 's1', startMs: 0, endMs: 1500, text: 'Line 1'),
+      ],
+      audioClips: <AudioClip>[
+        AudioClip(
+          id: 'au1',
+          assetId: 'a3',
+          timelineStartMs: 200,
+          sourceInMs: 0,
+          sourceOutMs: 3000,
+          volume: 0.8,
+        ),
+      ],
+    );
+
+    final vRes = TimelineOps.duplicateClip(
+      project: project,
+      target: const SelectedClipRef(track: TrackKind.video, clipId: 'v1'),
+      newClipId: 'v2',
+    )!;
+    expect(vRes.project.videoClips.length, 2);
+    expect(vRes.project.videoClips[1].id, 'v2');
+    expect(vRes.project.videoClips[1].speed, 1.5);
+    expect(vRes.project.videoClips[1].transitionOut.type, TransitionType.none);
+    expect(vRes.newSelection.clipId, 'v2');
+
+    final ovRes = TimelineOps.duplicateClip(
+      project: vRes.project,
+      target: const SelectedClipRef(track: TrackKind.overlay, clipId: 'ov1'),
+      newClipId: 'ov2',
+    )!;
+    expect(ovRes.project.overlayClips.length, 2);
+    expect(ovRes.project.overlayClips[1].timelineStartMs, 3000);
+    expect(ovRes.project.overlayClips[1].opacity, 0.7);
+
+    final tRes = TimelineOps.duplicateClip(
+      project: ovRes.project,
+      target: const SelectedClipRef(track: TrackKind.text, clipId: 't1'),
+      newClipId: 't2',
+    )!;
+    expect(tRes.project.textClips.length, 2);
+    expect(tRes.project.textClips[1].timelineStartMs, 2500);
+    expect(tRes.project.textClips[1].rotationDeg, 15.0);
+    expect(tRes.project.textClips[1].text, 'سڵاو');
+
+    final sRes = TimelineOps.duplicateClip(
+      project: tRes.project,
+      target: const SelectedClipRef(track: TrackKind.subtitle, clipId: 's1'),
+      newClipId: 's2',
+    )!;
+    expect(sRes.project.subtitles.length, 2);
+    expect(sRes.project.subtitles[1].startMs, 1500);
+    expect(sRes.project.subtitles[1].endMs, 3000);
+
+    final aRes = TimelineOps.duplicateClip(
+      project: sRes.project,
+      target: const SelectedClipRef(track: TrackKind.audio, clipId: 'au1'),
+      newClipId: 'au2',
+    )!;
+    expect(aRes.project.audioClips.length, 2);
+    expect(aRes.project.audioClips[1].timelineStartMs, 3200);
+    expect(aRes.project.audioClips[1].volume, 0.8);
   });
 }
