@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,15 +18,15 @@ import '../../../domain/timeline/timeline_ops.dart';
 import '../../timeline/timeline_painters.dart';
 import '../editor_controller.dart';
 
-/// Modern mobile timeline with:
+/// Modern mobile timeline with zero-fight raw pointer ergonomics:
 /// - Fixed pure-white center playhead + 50% leading/trailing scroll padding
 /// - Pinch-to-zoom and dynamic tracks only
-/// - Instant ScrollView locking on trim/drag/reorder (`NeverScrollableScrollPhysics`)
-/// - 36px invisible touch targets over sleek 14px white trim handles
-/// - Dynamic runway expansion + edge auto-scroll while trimming or moving clips
-/// - Live monospace duration pill (`3.0s`), magnetic snap guide line, and haptics
-/// - Free drag-to-move on Text, Subtitle, PiP Overlay, and Audio clips
-/// - Long-press drag-to-reorder on Main Video clips with insertion seam indicator
+/// - Never deselects when tapping an already-selected clip (tap empty area or `<` to deselect)
+/// - Instant first-drag on selected Text/Subtitle/Overlay/Audio clips (frame-0 scroll lock)
+/// - Fast 180ms hold-and-drag on unselected secondary clips in one continuous motion
+/// - Outward-biased 36px trim hit zones (24px outside + up to 12px / 20% inside)
+/// - Edge auto-scroll (48px edges), dynamic runway expansion, magnetic snap line, duration pill & haptics
+/// - 220ms hold on Main Video clips enters Compact Square-Thumbnail Reorder Mode (56x56px tiles)
 class MobileTimeline extends StatefulWidget {
   const MobileTimeline({
     super.key,
@@ -58,47 +57,81 @@ class _MobileTimelineState extends State<MobileTimeline> {
   static const double _rulerHeight = 22;
   static const double _trimHandleWidth = 14;
   static const double _trimHitWidth = 36;
-  static const double _trimOutward = _trimHitWidth - _trimHandleWidth; // 22px
+  static const double _trimMaxInward = 12;
   static const double _muteBoxWidth = 34;
-  static const double _autoScrollEdgePx = 52;
+  static const double _autoScrollEdgePx = 48;
   static const double _maxAutoScrollPxPerTick = 12;
+
+  // Compact Reorder Mode tile geometry.
+  static const double _compactTileSize = 56;
+  static const double _compactTileGap = 6;
+  static const double _compactStride = _compactTileSize + _compactTileGap;
+
+  static const Duration _secondaryHoldDuration = Duration(milliseconds: 180);
+  static const Duration _videoReorderHoldDuration = Duration(milliseconds: 220);
+  static const double _holdSlopPx = 10.0;
+  static const double _dragStartSlopPx = 3.0;
 
   final ScrollController _scrollCtrl = ScrollController();
   final GlobalKey _viewportKey = GlobalKey();
+  final GlobalKey _videoLaneKey = GlobalKey();
 
   bool _isUserScrolling = false;
   bool _syncingFromPlayhead = false;
+  bool _autoScrollingNow = false;
   double _lastViewportWidth = 390;
+  double _lockedScrollOffset = 0;
 
-  // Scroll-lock & active interaction flags.
+  // Raw pointer hit-routing guards.
+  bool _pointerHitChild = false;
+  int? _bgTapPointerId;
+  Offset? _bgTapDownPos;
+
+  // Active trim session (driven directly by pointer ID).
   bool _isTrimming = false;
-  bool _isDraggingClip = false;
-  bool _isReorderingVideo = false;
-  bool _bodyPointerLock = false;
-
-  // Active trim baseline state (eliminates sub-pixel drift & enables clean snap).
+  int? _trimPointerId;
   SelectedClipRef? _activeTrimRef;
   bool _trimIsLeft = false;
   double _trimAccumulatedPx = 0;
-  int _trimBaseA = 0; // sourceInMs or timelineStartMs
-  int _trimBaseB = 0; // sourceOutMs or timelineEndMs
+  int _trimBaseA = 0;
+  int _trimBaseB = 0;
   double _trimBaseSpeed = 1.0;
   bool _trimHitBound = false;
 
-  // Active secondary clip drag-to-move state.
+  // Active secondary clip drag-to-move session (driven directly by pointer ID).
+  bool _isDraggingClip = false;
+  bool _moveHasMoved = false;
+  int? _movePointerId;
+  Offset? _moveDownGlobal;
   SelectedClipRef? _draggingClipRef;
   int _dragOriginStartMs = 0;
   int _dragClipDurationMs = 0;
   double _dragAccumulatedPx = 0;
-  double _dragLastLongPressOffsetX = 0;
 
-  // Active main video track drag-to-reorder state.
+  // Pending 180ms hold on unselected secondary clip.
+  Timer? _secondaryHoldTimer;
+  int? _pendingSecPointerId;
+  Offset? _pendingSecDownGlobal;
+  SelectedClipRef? _pendingSecRef;
+  int _pendingSecStartMs = 0;
+  int _pendingSecDurationMs = 0;
+
+  // Pending 220ms hold on main-track video clip -> Compact Reorder Mode.
+  Timer? _videoHoldTimer;
+  int? _pendingVidPointerId;
+  Offset? _pendingVidDownGlobal;
+  String? _pendingVidClipId;
+  int _pendingVidIndex = 0;
+
+  // Active Compact Square-Thumbnail Reorder Mode state.
+  bool _isReorderingVideo = false;
+  int? _reorderPointerId;
   String? _reorderingClipId;
   int? _reorderSourceIndex;
   int? _reorderTargetIndex;
-  double _reorderDragOffsetPx = 0;
-  double _reorderLastLongPressOffsetX = 0;
-  double? _reorderSeamX;
+  double _reorderDraggedTileX = 0;
+  double _compactStripScroll = 0;
+  double _compactLaneTopInViewport = 60;
 
   // Active magnetic snap indicator line (timeline ms).
   int? _activeSnapMs;
@@ -117,7 +150,6 @@ class _MobileTimelineState extends State<MobileTimeline> {
       _isTrimming ||
       _isDraggingClip ||
       _isReorderingVideo ||
-      _bodyPointerLock ||
       _pointers.length >= 2;
 
   @override
@@ -138,6 +170,7 @@ class _MobileTimelineState extends State<MobileTimeline> {
 
   @override
   void dispose() {
+    _cancelPendingHolds();
     _stopAutoScroll();
     widget.playheadMs.removeListener(_onPlayheadChanged);
     _scrollCtrl.removeListener(_onScrollChanged);
@@ -154,6 +187,19 @@ class _MobileTimelineState extends State<MobileTimeline> {
   String _formatDurationPill(int ms) =>
       '${(ms / 1000.0).toStringAsFixed(1)}s';
 
+  /// Computes outward-biased 36px trim hit zone: 24px outside + 12px inside,
+  /// dynamically capped at 20% inward on short clips so the center move zone
+  /// stays wide and unobstructed.
+  ({double outward, double inward}) _trimHitSplit(double clipWidth) {
+    final inward = math.min(_trimMaxInward, clipWidth * 0.20);
+    final outward = _trimHitWidth - inward;
+    return (outward: outward, inward: inward);
+  }
+
+  void _captureScrollLock() {
+    _lockedScrollOffset = _scrollCtrl.hasClients ? _scrollCtrl.offset : 0.0;
+  }
+
   void _onPlayheadChanged() {
     if (_isUserScrolling || _scrollLocked || !_scrollCtrl.hasClients) return;
     final targetOffset = _msToPx(widget.playheadMs.value)
@@ -165,7 +211,23 @@ class _MobileTimelineState extends State<MobileTimeline> {
   }
 
   void _onScrollChanged() {
-    if (_syncingFromPlayhead || _scrollLocked || !_scrollCtrl.hasClients) return;
+    if (_syncingFromPlayhead || _autoScrollingNow || !_scrollCtrl.hasClients) {
+      return;
+    }
+    // Frame-0 defense: if SingleChildScrollView nudges offset on the same frame
+    // a trim/drag pointer touched down before physics rebuilt, pin it back.
+    if (_isTrimming || _isDraggingClip || _isReorderingVideo) {
+      final clamped = _lockedScrollOffset.clamp(
+        0.0,
+        _scrollCtrl.position.maxScrollExtent,
+      );
+      if ((_scrollCtrl.offset - clamped).abs() > 0.2) {
+        _syncingFromPlayhead = true;
+        _scrollCtrl.jumpTo(clamped);
+        _syncingFromPlayhead = false;
+      }
+      return;
+    }
     if (!_isUserScrolling) return;
     final project = widget.editorState.project;
     final maxMs = math.max(project.timelineExtentMs, 0);
@@ -173,19 +235,120 @@ class _MobileTimelineState extends State<MobileTimeline> {
     widget.onSeek(rawMs, exact: false);
   }
 
-  void _handlePointerDown(PointerDownEvent e) {
+  void _cancelPendingHolds() {
+    _secondaryHoldTimer?.cancel();
+    _secondaryHoldTimer = null;
+    _pendingSecPointerId = null;
+    _pendingSecDownGlobal = null;
+    _pendingSecRef = null;
+
+    _videoHoldTimer?.cancel();
+    _videoHoldTimer = null;
+    _pendingVidPointerId = null;
+    _pendingVidDownGlobal = null;
+    _pendingVidClipId = null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Top-Level Unified Raw Pointer Router (Zero Gesture-Arena Fighting!)
+  // ---------------------------------------------------------------------------
+
+  void _handleRootPointerDown(PointerDownEvent e) {
     _pointers[e.pointer] = e.position;
+    final hitChild = _pointerHitChild;
+    _pointerHitChild = false;
+
+    if (!hitChild && !_isTrimming && !_isDraggingClip && !_isReorderingVideo) {
+      _bgTapPointerId = e.pointer;
+      _bgTapDownPos = e.position;
+    } else {
+      _bgTapPointerId = null;
+      _bgTapDownPos = null;
+    }
+
     if (_pointers.length == 2) {
-      final pts = _pointers.values.toList();
-      _pinchStartDist = (pts[0] - pts[1]).distance;
-      _pinchStartPps = widget.editorState.pixelsPerSecond;
-      setState(() {});
+      _cancelPendingHolds();
+      _bgTapPointerId = null;
+      if (!_isTrimming && !_isDraggingClip && !_isReorderingVideo) {
+        final pts = _pointers.values.toList();
+        _pinchStartDist = (pts[0] - pts[1]).distance;
+        _pinchStartPps = widget.editorState.pixelsPerSecond;
+        setState(() {});
+      }
     }
   }
 
-  void _handlePointerMove(PointerMoveEvent e) {
-    if (!_pointers.containsKey(e.pointer)) return;
-    _pointers[e.pointer] = e.position;
+  void _handleRootPointerMove(PointerMoveEvent e) {
+    if (_pointers.containsKey(e.pointer)) {
+      _pointers[e.pointer] = e.position;
+    }
+
+    // 1) Active Trim Handle Pointer
+    if (e.pointer == _trimPointerId && _isTrimming) {
+      _activeGlobalX = e.position.dx;
+      _applyTrimDeltaPx(e.delta.dx);
+      return;
+    }
+
+    // 2) Active Secondary Clip Drag-to-Move Pointer
+    if (e.pointer == _movePointerId && _isDraggingClip) {
+      _activeGlobalX = e.position.dx;
+      if (!_moveHasMoved) {
+        final down = _moveDownGlobal ?? e.position;
+        if ((e.position.dx - down.dx).abs() >= _dragStartSlopPx) {
+          _moveHasMoved = true;
+          widget.controller.beginGesture();
+          HapticFeedback.selectionClick();
+          _startAutoScroll(
+            (scrollDeltaPx) => _applyMoveSecondaryDelta(scrollDeltaPx),
+          );
+          _applyMoveSecondaryDelta(e.position.dx - down.dx);
+          setState(() {});
+        }
+      } else {
+        _applyMoveSecondaryDelta(e.delta.dx);
+      }
+      return;
+    }
+
+    // 3) Active Compact Video Reorder Pointer
+    if (e.pointer == _reorderPointerId && _isReorderingVideo) {
+      _activeGlobalX = e.position.dx;
+      _updateCompactReorderFromGlobalX(e.position.dx);
+      return;
+    }
+
+    // 4) Pending 180ms Hold on Unselected Secondary Clip (cancel if user scrolls)
+    if (e.pointer == _pendingSecPointerId && _pendingSecDownGlobal != null) {
+      if ((e.position - _pendingSecDownGlobal!).distance > _holdSlopPx) {
+        _secondaryHoldTimer?.cancel();
+        _secondaryHoldTimer = null;
+        _pendingSecPointerId = null;
+        _pendingSecDownGlobal = null;
+        _pendingSecRef = null;
+      }
+    }
+
+    // 5) Pending 220ms Hold on Main Video Clip (cancel if user scrolls)
+    if (e.pointer == _pendingVidPointerId && _pendingVidDownGlobal != null) {
+      if ((e.position - _pendingVidDownGlobal!).distance > _holdSlopPx) {
+        _videoHoldTimer?.cancel();
+        _videoHoldTimer = null;
+        _pendingVidPointerId = null;
+        _pendingVidDownGlobal = null;
+        _pendingVidClipId = null;
+      }
+    }
+
+    // 6) Cancel background tap if user scrolled
+    if (e.pointer == _bgTapPointerId && _bgTapDownPos != null) {
+      if ((e.position - _bgTapDownPos!).distance > _holdSlopPx) {
+        _bgTapPointerId = null;
+        _bgTapDownPos = null;
+      }
+    }
+
+    // 7) Two-finger Pinch-to-Zoom
     if (_pointers.length == 2 &&
         !_isTrimming &&
         !_isDraggingClip &&
@@ -200,7 +363,7 @@ class _MobileTimelineState extends State<MobileTimeline> {
     }
   }
 
-  void _handlePointerUp(PointerEvent e) {
+  void _handleRootPointerUpOrCancel(PointerEvent e, {required bool cancelled}) {
     final wasPinching = _pointers.length >= 2;
     _pointers.remove(e.pointer);
     if (_pointers.length < 2) {
@@ -208,10 +371,79 @@ class _MobileTimelineState extends State<MobileTimeline> {
       _pinchStartPps = null;
       if (wasPinching && mounted) setState(() {});
     }
+
+    // 1) Finish Trim
+    if (e.pointer == _trimPointerId) {
+      _endTrim();
+      return;
+    }
+
+    // 2) Finish Selected/Held Secondary Clip Drag (or keep selected on clean tap)
+    if (e.pointer == _movePointerId) {
+      _endMoveSecondary();
+      return;
+    }
+
+    // 3) Finish Compact Video Reorder
+    if (e.pointer == _reorderPointerId) {
+      _endCompactReorder(cancelled: cancelled);
+      return;
+    }
+
+    // 4) Released Unselected Secondary Clip before 180ms -> Select it!
+    if (e.pointer == _pendingSecPointerId) {
+      final ref = _pendingSecRef;
+      final down = _pendingSecDownGlobal;
+      _secondaryHoldTimer?.cancel();
+      _secondaryHoldTimer = null;
+      _pendingSecPointerId = null;
+      _pendingSecDownGlobal = null;
+      _pendingSecRef = null;
+      if (!cancelled &&
+          ref != null &&
+          down != null &&
+          (e.position - down).distance <= _holdSlopPx) {
+        widget.controller.selectClip(ref);
+      }
+      return;
+    }
+
+    // 5) Released Main Video Clip before 220ms -> Select (NEVER deselect!)
+    if (e.pointer == _pendingVidPointerId) {
+      final clipId = _pendingVidClipId;
+      final down = _pendingVidDownGlobal;
+      _videoHoldTimer?.cancel();
+      _videoHoldTimer = null;
+      _pendingVidPointerId = null;
+      _pendingVidDownGlobal = null;
+      _pendingVidClipId = null;
+      if (!cancelled &&
+          clipId != null &&
+          down != null &&
+          (e.position - down).distance <= _holdSlopPx) {
+        widget.controller.selectClip(
+          SelectedClipRef(track: TrackKind.video, clipId: clipId),
+        );
+      }
+      return;
+    }
+
+    // 6) Clean Tap on Empty Timeline Background -> Deselect!
+    if (e.pointer == _bgTapPointerId) {
+      final down = _bgTapDownPos;
+      _bgTapPointerId = null;
+      _bgTapDownPos = null;
+      if (!cancelled &&
+          down != null &&
+          (e.position - down).distance <= _holdSlopPx &&
+          widget.editorState.selection != null) {
+        widget.controller.selectClip(null);
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
-  // Edge Auto-Scroll Engine (60 Hz)
+  // Edge Auto-Scroll Engine (60 Hz, 48px Viewport Edges)
   // ---------------------------------------------------------------------------
 
   void _startAutoScroll(void Function(double scrollDeltaPx) onDelta) {
@@ -231,7 +463,7 @@ class _MobileTimelineState extends State<MobileTimeline> {
   }
 
   void _tickAutoScroll() {
-    if (!mounted || !_scrollCtrl.hasClients || _activeGlobalX == null) return;
+    if (!mounted || _activeGlobalX == null) return;
     final box = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final localX = box.globalToLocal(Offset(_activeGlobalX!, 0)).dx;
@@ -249,15 +481,29 @@ class _MobileTimelineState extends State<MobileTimeline> {
     }
     if (step.abs() < 0.25) return;
 
+    if (_isReorderingVideo) {
+      final count = widget.editorState.project.videoClips.length;
+      final stripW = _compactStripWidth(count);
+      final maxCompactScroll = math.max(0.0, stripW - (w - 32));
+      if (maxCompactScroll <= 0) return;
+      final next = (_compactStripScroll + step).clamp(0.0, maxCompactScroll);
+      if ((next - _compactStripScroll).abs() < 0.1) return;
+      setState(() => _compactStripScroll = next);
+      _updateCompactReorderFromGlobalX(_activeGlobalX!);
+      return;
+    }
+
+    if (!_scrollCtrl.hasClients) return;
     final cur = _scrollCtrl.offset;
     final maxExt = _scrollCtrl.position.maxScrollExtent;
     final next = (cur + step).clamp(0.0, maxExt);
     final actualDelta = next - cur;
     if (actualDelta.abs() < 0.1) return;
 
-    _syncingFromPlayhead = true;
+    _autoScrollingNow = true;
+    _lockedScrollOffset = next;
     _scrollCtrl.jumpTo(next);
-    _syncingFromPlayhead = false;
+    _autoScrollingNow = false;
     _onAutoScrollDelta?.call(actualDelta);
   }
 
@@ -343,23 +589,28 @@ class _MobileTimelineState extends State<MobileTimeline> {
   }
 
   // ---------------------------------------------------------------------------
-  // Trim Session Lifecycle (Pointer-Lock + Baseline Accumulation + Auto-Scroll)
+  // Raw-Pointer Trim Session (Instant Scroll Lock, Zero Arena Delay)
   // ---------------------------------------------------------------------------
 
-  void _setTrimPointerLock(bool locked) {
-    if (_isTrimming == locked) return;
-    setState(() => _isTrimming = locked);
-  }
+  void _onTrimHandlePointerDown(
+    PointerDownEvent e,
+    SelectedClipRef ref, {
+    required bool isLeft,
+  }) {
+    _pointerHitChild = true;
+    _cancelPendingHolds();
+    _captureScrollLock();
 
-  void _beginTrim(SelectedClipRef ref, {required bool isLeft}) {
     final project = widget.editorState.project;
     widget.controller.beginGesture();
     HapticFeedback.selectionClick();
 
+    _trimPointerId = e.pointer;
     _activeTrimRef = ref;
     _trimIsLeft = isLeft;
     _trimAccumulatedPx = 0;
     _trimHitBound = false;
+    _activeGlobalX = e.position.dx;
 
     switch (ref.track) {
       case TrackKind.video:
@@ -403,11 +654,6 @@ class _MobileTimelineState extends State<MobileTimeline> {
     _startAutoScroll((scrollDeltaPx) => _applyTrimDeltaPx(scrollDeltaPx));
   }
 
-  void _updateTrim(DragUpdateDetails details) {
-    _activeGlobalX = details.globalPosition.dx;
-    _applyTrimDeltaPx(details.delta.dx);
-  }
-
   void _applyTrimDeltaPx(double dx) {
     final ref = _activeTrimRef;
     if (ref == null) return;
@@ -428,9 +674,13 @@ class _MobileTimelineState extends State<MobileTimeline> {
         final sourceDelta = (totalTimelineDeltaMs * _trimBaseSpeed).round();
         if (_trimIsLeft) {
           final desired = _trimBaseA + sourceDelta;
-          final clamped =
-              desired.clamp(0, (_trimBaseB - minSourceSpan).clamp(0, maxSourceMs));
-          _triggerBoundHaptic(desired <= 0 || desired >= _trimBaseB - minSourceSpan);
+          final clamped = desired.clamp(
+            0,
+            (_trimBaseB - minSourceSpan).clamp(0, maxSourceMs),
+          );
+          _triggerBoundHaptic(
+            desired <= 0 || desired >= _trimBaseB - minSourceSpan,
+          );
           widget.controller.trimVideoClip(ref.clipId, newSourceInMs: clamped);
         } else {
           final slots = TimelineOps.computeVideoSlots(project.videoClips);
@@ -439,13 +689,13 @@ class _MobileTimelineState extends State<MobileTimeline> {
           if (slotIdx >= 0 && widget.editorState.snapEnabled) {
             final baseTimelineDur =
                 ((_trimBaseB - _trimBaseA) / _trimBaseSpeed).round();
-            final candidateEndMs =
-                slots[slotIdx].timelineStartMs + baseTimelineDur + totalTimelineDeltaMs;
+            final candidateEndMs = slots[slotIdx].timelineStartMs +
+                baseTimelineDur +
+                totalTimelineDeltaMs;
             final snappedEnd =
                 _applySnapEdge(candidateEndMs, excludeClipId: ref.clipId);
             if (snappedEnd != candidateEndMs) {
-              final snappedDur =
-                  snappedEnd - slots[slotIdx].timelineStartMs;
+              final snappedDur = snappedEnd - slots[slotIdx].timelineStartMs;
               desiredSourceOut =
                   _trimBaseA + (snappedDur * _trimBaseSpeed).round();
             }
@@ -511,8 +761,7 @@ class _MobileTimelineState extends State<MobileTimeline> {
               ref.clipId,
               deltaStartTimelineMs: deltaFromCur,
             );
-            final after =
-                widget.editorState.project.audioClipById(ref.clipId);
+            final after = widget.editorState.project.audioClipById(ref.clipId);
             _triggerBoundHaptic(
               after != null && after.timelineStartMs == prevStart,
             );
@@ -527,8 +776,7 @@ class _MobileTimelineState extends State<MobileTimeline> {
               ref.clipId,
               deltaEndTimelineMs: deltaFromCur,
             );
-            final after =
-                widget.editorState.project.audioClipById(ref.clipId);
+            final after = widget.editorState.project.audioClipById(ref.clipId);
             _triggerBoundHaptic(
               after != null && after.timelineEndMs == prevEnd,
             );
@@ -579,6 +827,7 @@ class _MobileTimelineState extends State<MobileTimeline> {
       widget.controller.endGesture();
     }
     _stopAutoScroll();
+    _trimPointerId = null;
     _activeTrimRef = null;
     _trimHitBound = false;
     if (mounted) {
@@ -590,33 +839,72 @@ class _MobileTimelineState extends State<MobileTimeline> {
   }
 
   // ---------------------------------------------------------------------------
-  // Secondary Clip Free Drag-to-Move (Text, Subtitle, Overlay, Audio)
+  // Secondary Clip Instant First-Drag (Selected) & 180ms Hold-Drag (Unselected)
   // ---------------------------------------------------------------------------
 
-  void _beginMoveSecondary(
-    SelectedClipRef ref, {
-    required int originStartMs,
+  void _onSecondaryBodyPointerDown(
+    PointerDownEvent e, {
+    required SelectedClipRef ref,
+    required bool selected,
+    required int startMs,
     required int durationMs,
-    required double globalX,
   }) {
-    widget.controller.selectClip(ref);
-    widget.controller.beginGesture();
-    HapticFeedback.mediumImpact();
+    _pointerHitChild = true;
+    _cancelPendingHolds();
 
-    _draggingClipRef = ref;
-    _dragOriginStartMs = originStartMs;
-    _dragClipDurationMs = durationMs;
-    _dragAccumulatedPx = 0;
-    _dragLastLongPressOffsetX = 0;
-    _activeGlobalX = globalX;
+    if (selected) {
+      // Selected clip: lock ScrollView IMMEDIATELY on pointer down so first
+      // horizontal drag moves the clip instantaneously with zero delay!
+      _captureScrollLock();
+      _movePointerId = e.pointer;
+      _moveDownGlobal = e.position;
+      _moveHasMoved = false;
+      _draggingClipRef = ref;
+      _dragOriginStartMs = startMs;
+      _dragClipDurationMs = durationMs;
+      _dragAccumulatedPx = 0;
+      _activeGlobalX = e.position.dx;
+      setState(() => _isDraggingClip = true);
+      return;
+    }
 
-    setState(() => _isDraggingClip = true);
-    _startAutoScroll((scrollDeltaPx) => _applyMoveSecondaryDelta(scrollDeltaPx));
-  }
+    // Unselected clip: start fast 180ms hold timer; if held, auto-select,
+    // lock ScrollView, elevate clip, and continue dragging in one gesture!
+    _pendingSecPointerId = e.pointer;
+    _pendingSecDownGlobal = e.position;
+    _pendingSecRef = ref;
+    _pendingSecStartMs = startMs;
+    _pendingSecDurationMs = durationMs;
+    _secondaryHoldTimer = Timer(_secondaryHoldDuration, () {
+      if (!mounted || _pendingSecPointerId != e.pointer) return;
+      final holdRef = _pendingSecRef;
+      final holdPos = _pointers[e.pointer] ?? _pendingSecDownGlobal;
+      if (holdRef == null || holdPos == null) return;
 
-  void _updateMoveSecondary(double dx, double globalX) {
-    _activeGlobalX = globalX;
-    _applyMoveSecondaryDelta(dx);
+      _secondaryHoldTimer = null;
+      _pendingSecPointerId = null;
+      _pendingSecDownGlobal = null;
+      _pendingSecRef = null;
+
+      _captureScrollLock();
+      widget.controller.selectClip(holdRef);
+      widget.controller.beginGesture();
+      HapticFeedback.mediumImpact();
+
+      _movePointerId = e.pointer;
+      _moveDownGlobal = holdPos;
+      _moveHasMoved = true;
+      _draggingClipRef = holdRef;
+      _dragOriginStartMs = _pendingSecStartMs;
+      _dragClipDurationMs = _pendingSecDurationMs;
+      _dragAccumulatedPx = 0;
+      _activeGlobalX = holdPos.dx;
+
+      setState(() => _isDraggingClip = true);
+      _startAutoScroll(
+        (scrollDeltaPx) => _applyMoveSecondaryDelta(scrollDeltaPx),
+      );
+    });
   }
 
   void _applyMoveSecondaryDelta(double dx) {
@@ -662,110 +950,208 @@ class _MobileTimelineState extends State<MobileTimeline> {
   }
 
   void _endMoveSecondary() {
-    if (_draggingClipRef != null) {
+    if (_moveHasMoved) {
       widget.controller.endGesture();
     }
     _stopAutoScroll();
+    _movePointerId = null;
+    _moveDownGlobal = null;
+    _moveHasMoved = false;
     _draggingClipRef = null;
     if (mounted) {
       setState(() {
         _isDraggingClip = false;
-        _bodyPointerLock = false;
         _activeSnapMs = null;
       });
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Main Video Track Drag-to-Reorder
+  // Compact Square-Thumbnail Reorder Mode (Main Video Track, 220ms Hold)
   // ---------------------------------------------------------------------------
 
-  void _beginReorderVideo(String clipId, int index, double globalX) {
-    final slots = TimelineOps.computeVideoSlots(
-      widget.editorState.project.videoClips,
-    );
-    if (slots.length < 2 || index < 0 || index >= slots.length) return;
+  double _compactStripWidth(int count) {
+    if (count <= 0) return 0;
+    return (count * _compactTileSize) + ((count - 1) * _compactTileGap);
+  }
 
+  double _compactStripOriginX(double viewportW, int count) {
+    final stripW = _compactStripWidth(count);
+    if (stripW <= viewportW - 32) {
+      return (viewportW - stripW) / 2;
+    }
+    return 16.0 - _compactStripScroll;
+  }
+
+  void _onVideoBodyPointerDown(
+    PointerDownEvent e, {
+    required String clipId,
+    required int slotIndex,
+    required bool canReorder,
+  }) {
+    _pointerHitChild = true;
+    _cancelPendingHolds();
+
+    _pendingVidPointerId = e.pointer;
+    _pendingVidDownGlobal = e.position;
+    _pendingVidClipId = clipId;
+    _pendingVidIndex = slotIndex;
+
+    if (!canReorder) return;
+
+    _videoHoldTimer = Timer(_videoReorderHoldDuration, () {
+      if (!mounted || _pendingVidPointerId != e.pointer) return;
+      final holdClipId = _pendingVidClipId;
+      final holdPos = _pointers[e.pointer] ?? _pendingVidDownGlobal;
+      if (holdClipId == null || holdPos == null) return;
+
+      _videoHoldTimer = null;
+      _pendingVidPointerId = null;
+      _pendingVidDownGlobal = null;
+      _pendingVidClipId = null;
+
+      _enterCompactReorderMode(
+        pointerId: e.pointer,
+        clipId: holdClipId,
+        slotIndex: _pendingVidIndex,
+        globalPos: holdPos,
+      );
+    });
+  }
+
+  void _enterCompactReorderMode({
+    required int pointerId,
+    required String clipId,
+    required int slotIndex,
+    required Offset globalPos,
+  }) {
+    final clips = widget.editorState.project.videoClips;
+    if (clips.length < 2 || slotIndex < 0 || slotIndex >= clips.length) return;
+
+    _captureScrollLock();
     widget.controller.selectClip(
       SelectedClipRef(track: TrackKind.video, clipId: clipId),
     );
     HapticFeedback.mediumImpact();
 
-    _activeGlobalX = globalX;
-    _reorderLastLongPressOffsetX = 0;
+    final vpBox = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    final laneBox =
+        _videoLaneKey.currentContext?.findRenderObject() as RenderBox?;
+    final vpW = vpBox?.size.width ?? _lastViewportWidth;
+    final localX =
+        vpBox != null ? vpBox.globalToLocal(globalPos).dx : (vpW / 2);
+
+    double laneTop = (_lastViewportWidth > 0 ? 60.0 : 60.0);
+    if (vpBox != null && laneBox != null && laneBox.hasSize) {
+      laneTop = vpBox.globalToLocal(laneBox.localToGlobal(Offset.zero)).dy;
+    }
+
+    // Initialize compact strip scroll so the dragged tile starts near the finger
+    // when there are too many tiles to fit in a single centered screen width.
+    final stripW = _compactStripWidth(clips.length);
+    final maxCompactScroll = math.max(0.0, stripW - (vpW - 32));
+    double initialScroll = 0;
+    if (maxCompactScroll > 0) {
+      final tileCenterInStrip =
+          (slotIndex * _compactStride) + (_compactTileSize / 2);
+      initialScroll =
+          (tileCenterInStrip + 16.0 - localX).clamp(0.0, maxCompactScroll);
+    }
+
+    _reorderPointerId = pointerId;
+    _activeGlobalX = globalPos.dx;
+
     setState(() {
       _isReorderingVideo = true;
       _reorderingClipId = clipId;
-      _reorderSourceIndex = index;
-      _reorderTargetIndex = index;
-      _reorderDragOffsetPx = 0;
-      _reorderSeamX = _msToPx(slots[index].timelineStartMs);
+      _reorderSourceIndex = slotIndex;
+      _reorderTargetIndex = slotIndex;
+      _compactStripScroll = initialScroll;
+      _compactLaneTopInViewport = laneTop;
+      _reorderDraggedTileX = (localX - (_compactTileSize / 2))
+          .clamp(4.0, math.max(4.0, vpW - _compactTileSize - 4.0))
+          .toDouble();
     });
-    _startAutoScroll((scrollDeltaPx) => _applyReorderDelta(scrollDeltaPx));
+
+    _startAutoScroll((_) {});
   }
 
-  void _updateReorderVideo(double dx, double globalX) {
-    _activeGlobalX = globalX;
-    _applyReorderDelta(dx);
-  }
-
-  void _applyReorderDelta(double dx) {
+  void _updateCompactReorderFromGlobalX(double globalX) {
     final srcIdx = _reorderSourceIndex;
-    if (!_isReorderingVideo || srcIdx == null) return;
-    final slots = TimelineOps.computeVideoSlots(
-      widget.editorState.project.videoClips,
-    );
-    if (srcIdx < 0 || srcIdx >= slots.length) return;
+    final clips = widget.editorState.project.videoClips;
+    if (!_isReorderingVideo || srcIdx == null || clips.length < 2) return;
 
-    final nextOffset = _reorderDragOffsetPx + dx;
-    final srcSlot = slots[srcIdx];
-    final draggedCenterX =
-        _msToPx(srcSlot.timelineStartMs + srcSlot.timelineDurationMs ~/ 2) +
-            nextOffset;
+    final vpBox = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    final vpW = vpBox?.size.width ?? _lastViewportWidth;
+    final localX = vpBox != null
+        ? vpBox.globalToLocal(Offset(globalX, 0)).dx
+        : (vpW / 2);
 
-    var targetIdx = slots.length - 1;
-    for (var i = 0; i < slots.length; i++) {
-      final midX =
-          _msToPx(slots[i].timelineStartMs + slots[i].timelineDurationMs ~/ 2);
-      if (draggedCenterX < midX) {
-        targetIdx = i;
-        break;
-      }
-    }
+    final tileX = (localX - (_compactTileSize / 2))
+        .clamp(4.0, math.max(4.0, vpW - _compactTileSize - 4.0))
+        .toDouble();
+    final originX = _compactStripOriginX(vpW, clips.length);
+    final draggedCenterX = tileX + (_compactTileSize / 2);
 
-    final seamX = targetIdx > srcIdx
-        ? _msToPx(slots[targetIdx].timelineEndMs)
-        : _msToPx(slots[targetIdx].timelineStartMs);
+    final relCenter = draggedCenterX - originX;
+    final targetIdx = ((relCenter - (_compactTileSize / 2)) / _compactStride)
+        .round()
+        .clamp(0, clips.length - 1);
 
     if (targetIdx != _reorderTargetIndex) {
       HapticFeedback.selectionClick();
     }
     setState(() {
-      _reorderDragOffsetPx = nextOffset;
+      _reorderDraggedTileX = tileX;
       _reorderTargetIndex = targetIdx;
-      _reorderSeamX = seamX;
     });
   }
 
-  void _endReorderVideo({bool cancelled = false}) {
+  void _endCompactReorder({required bool cancelled}) {
     final srcIdx = _reorderSourceIndex;
     final dstIdx = _reorderTargetIndex;
+    final movedClipId = _reorderingClipId;
     _stopAutoScroll();
-    if (!cancelled &&
-        srcIdx != null &&
-        dstIdx != null &&
-        srcIdx != dstIdx) {
+    _reorderPointerId = null;
+
+    final didMove =
+        !cancelled && srcIdx != null && dstIdx != null && srcIdx != dstIdx;
+    if (didMove) {
       widget.controller.reorderVideoClip(srcIdx, dstIdx);
       HapticFeedback.mediumImpact();
     }
+
     if (mounted) {
       setState(() {
         _isReorderingVideo = false;
         _reorderingClipId = null;
         _reorderSourceIndex = null;
         _reorderTargetIndex = null;
-        _reorderDragOffsetPx = 0;
-        _reorderSeamX = null;
+        _compactStripScroll = 0;
+      });
+    }
+
+    if (didMove && movedClipId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final curProject =
+            widget.controller.state?.project ?? widget.editorState.project;
+        final updatedSlots = TimelineOps.computeVideoSlots(
+          curProject.videoClips,
+        );
+        final slotIdx =
+            updatedSlots.indexWhere((sl) => sl.clip.id == movedClipId);
+        if (slotIdx >= 0) {
+          final newStartMs = updatedSlots[slotIdx].timelineStartMs;
+          if (_scrollCtrl.hasClients) {
+            final targetPx = _msToPx(newStartMs)
+                .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+            _syncingFromPlayhead = true;
+            _scrollCtrl.jumpTo(targetPx);
+            _syncingFromPlayhead = false;
+          }
+          widget.onSeek(newStartMs, exact: true);
+        }
       });
     }
   }
@@ -792,15 +1178,18 @@ class _MobileTimelineState extends State<MobileTimeline> {
           final halfPad = viewportW / 2;
           final baseExtentMs = math.max(project.timelineExtentMs, 4000);
           final extraRunwayMs =
-              (_isTrimming || _isDraggingClip || _isReorderingVideo) ? 8000 : 0;
+              (_isTrimming || _isDraggingClip) ? 8000 : 0;
           final innerWidth =
               math.max(180.0, _msToPx(baseExtentMs + extraRunwayMs));
 
           return Listener(
-            onPointerDown: _handlePointerDown,
-            onPointerMove: _handlePointerMove,
-            onPointerUp: _handlePointerUp,
-            onPointerCancel: _handlePointerUp,
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _handleRootPointerDown,
+            onPointerMove: _handleRootPointerMove,
+            onPointerUp: (e) =>
+                _handleRootPointerUpOrCancel(e, cancelled: false),
+            onPointerCancel: (e) =>
+                _handleRootPointerUpOrCancel(e, cancelled: true),
             child: Stack(
               fit: StackFit.expand,
               children: <Widget>[
@@ -839,31 +1228,84 @@ class _MobileTimelineState extends State<MobileTimeline> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: <Widget>[
-                                _buildRuler(innerWidth, pps),
+                                AnimatedOpacity(
+                                  duration: const Duration(milliseconds: 160),
+                                  opacity: _isReorderingVideo ? 0.22 : 1.0,
+                                  child: _buildRuler(innerWidth, pps),
+                                ),
                                 const SizedBox(height: 10),
                                 if (hasText) ...<Widget>[
-                                  _buildTextLane(project, innerWidth),
+                                  AnimatedOpacity(
+                                    duration: const Duration(milliseconds: 160),
+                                    opacity: _isReorderingVideo ? 0.22 : 1.0,
+                                    child: IgnorePointer(
+                                      ignoring: _isReorderingVideo,
+                                      child: _buildTextLane(project, innerWidth),
+                                    ),
+                                  ),
                                   const SizedBox(height: 8),
                                 ],
                                 if (hasSubs) ...<Widget>[
-                                  _buildSubtitleLane(project, innerWidth),
+                                  AnimatedOpacity(
+                                    duration: const Duration(milliseconds: 160),
+                                    opacity: _isReorderingVideo ? 0.22 : 1.0,
+                                    child: IgnorePointer(
+                                      ignoring: _isReorderingVideo,
+                                      child: _buildSubtitleLane(
+                                        project,
+                                        innerWidth,
+                                      ),
+                                    ),
+                                  ),
                                   const SizedBox(height: 8),
                                 ],
                                 if (hasOverlays) ...<Widget>[
-                                  _buildOverlayLane(project, innerWidth),
+                                  AnimatedOpacity(
+                                    duration: const Duration(milliseconds: 160),
+                                    opacity: _isReorderingVideo ? 0.22 : 1.0,
+                                    child: IgnorePointer(
+                                      ignoring: _isReorderingVideo,
+                                      child: _buildOverlayLane(
+                                        project,
+                                        innerWidth,
+                                      ),
+                                    ),
+                                  ),
                                   const SizedBox(height: 8),
                                 ],
-                                _buildMainVideoLane(project, slots, innerWidth),
+                                SizedBox(
+                                  key: _videoLaneKey,
+                                  height: _videoLaneHeight,
+                                  width: innerWidth + 72,
+                                  child: AnimatedOpacity(
+                                    duration: const Duration(milliseconds: 140),
+                                    opacity: _isReorderingVideo ? 0.0 : 1.0,
+                                    child: IgnorePointer(
+                                      ignoring: _isReorderingVideo,
+                                      child: _buildMainVideoLane(
+                                        project,
+                                        slots,
+                                        innerWidth,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                                 const SizedBox(height: 10),
-                                if (hasAudio)
-                                  _buildAudioLane(project, innerWidth)
-                                else
-                                  _buildAddAudioStrip(innerWidth),
+                                AnimatedOpacity(
+                                  duration: const Duration(milliseconds: 160),
+                                  opacity: _isReorderingVideo ? 0.22 : 1.0,
+                                  child: IgnorePointer(
+                                    ignoring: _isReorderingVideo,
+                                    child: hasAudio
+                                        ? _buildAudioLane(project, innerWidth)
+                                        : _buildAddAudioStrip(innerWidth),
+                                  ),
+                                ),
                               ],
                             ),
 
                             // Crisp vertical white snap guide line across tracks
-                            if (_activeSnapMs != null)
+                            if (_activeSnapMs != null && !_isReorderingVideo)
                               Positioned(
                                 left: _msToPx(_activeSnapMs!) - 0.6,
                                 top: _rulerHeight,
@@ -882,32 +1324,41 @@ class _MobileTimelineState extends State<MobileTimeline> {
                   ),
                 ),
 
-                // Fixed center playhead line (pure white)
-                Positioned(
-                  left: halfPad - 4,
-                  top: 4,
-                  bottom: 6,
-                  child: IgnorePointer(
-                    child: Column(
-                      children: <Widget>[
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: AppTheme.playhead,
-                            shape: BoxShape.circle,
+                // Fixed center playhead line (hidden cleanly during compact reorder)
+                if (!_isReorderingVideo)
+                  Positioned(
+                    left: halfPad - 4,
+                    top: 4,
+                    bottom: 6,
+                    child: IgnorePointer(
+                      child: Column(
+                        children: <Widget>[
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: AppTheme.playhead,
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                        Expanded(
-                          child: Container(
-                            width: 1.8,
-                            color: AppTheme.playhead,
+                          Expanded(
+                            child: Container(
+                              width: 1.8,
+                              color: AppTheme.playhead,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
+
+                // Compact Square-Thumbnail Reorder Strip (56x56px tiles)
+                if (_isReorderingVideo)
+                  _buildCompactReorderOverlay(
+                    project,
+                    slots,
+                    viewportW: viewportW,
+                  ),
               ],
             ),
           );
@@ -915,6 +1366,233 @@ class _MobileTimelineState extends State<MobileTimeline> {
       ),
     );
   }
+
+  Widget _buildCompactReorderOverlay(
+    CutkelProject project,
+    List<VideoClipSlot> slots, {
+    required double viewportW,
+  }) {
+    final srcIdx = _reorderSourceIndex ?? 0;
+    final dstIdx = _reorderTargetIndex ?? srcIdx;
+    final originX = _compactStripOriginX(viewportW, slots.length);
+    final insertionX = originX + (dstIdx * _compactStride) - (_compactTileGap / 2);
+
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: math.max(24.0, _compactLaneTopInViewport),
+      height: _compactTileSize,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          // Subtle mode badge above the compact strip
+          Positioned(
+            left: 0,
+            right: 0,
+            top: -24,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.borderStrong),
+                  ),
+                  child: Text(
+                    'Drag to reorder · ${dstIdx + 1} / ${slots.length}',
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // Subtle landing pocket showing exact target slot
+          Positioned(
+            left: originX + (dstIdx * _compactStride),
+            top: 0,
+            width: _compactTileSize,
+            height: _compactTileSize,
+            child: IgnorePointer(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppTheme.surface.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.borderStrong, width: 1),
+                ),
+              ),
+            ),
+          ),
+
+          // Non-dragged compact square tiles that glide smoothly apart
+          for (var i = 0; i < slots.length; i++)
+            if (i != srcIdx)
+              AnimatedPositioned(
+                key: ValueKey<String>('compact_${slots[i].clip.id}'),
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                left: originX +
+                    (_shiftedCompactIndex(i, srcIdx, dstIdx) * _compactStride),
+                top: 0,
+                width: _compactTileSize,
+                height: _compactTileSize,
+                child: _buildCompactTile(
+                  project,
+                  slots[i],
+                  isDragged: false,
+                ),
+              ),
+
+          // Crisp 2.5px vertical white insertion seam indicator
+          Positioned(
+            left: insertionX - 3,
+            top: -6,
+            bottom: -6,
+            child: IgnorePointer(
+              child: Column(
+                children: <Widget>[
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: AppTheme.accent,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  Expanded(
+                    child: Container(
+                      width: 2.5,
+                      color: AppTheme.accent,
+                    ),
+                  ),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: AppTheme.accent,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Lifted dragged square tile following the user's finger
+          if (srcIdx >= 0 && srcIdx < slots.length)
+            Positioned(
+              left: _reorderDraggedTileX,
+              top: 0,
+              width: _compactTileSize,
+              height: _compactTileSize,
+              child: Transform.scale(
+                scale: 1.08,
+                child: _buildCompactTile(
+                  project,
+                  slots[srcIdx],
+                  isDragged: true,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  int _shiftedCompactIndex(int originalIdx, int srcIdx, int dstIdx) {
+    if (srcIdx < dstIdx && originalIdx > srcIdx && originalIdx <= dstIdx) {
+      return originalIdx - 1;
+    }
+    if (srcIdx > dstIdx && originalIdx >= dstIdx && originalIdx < srcIdx) {
+      return originalIdx + 1;
+    }
+    return originalIdx;
+  }
+
+  Widget _buildCompactTile(
+    CutkelProject project,
+    VideoClipSlot slot, {
+    required bool isDragged,
+  }) {
+    final clip = slot.clip;
+    final asset = project.assetById(clip.assetId);
+    final thumbs = widget.editorState.thumbnailsByAssetId[clip.assetId] ??
+        const <String>[];
+    final coverPath = thumbs.isNotEmpty
+        ? thumbs.first
+        : (asset?.type == MediaAssetType.image ? asset?.path : null);
+    final hasCover = coverPath != null && File(coverPath).existsSync();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.clipVideoBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDragged ? AppTheme.accent : AppTheme.borderStrong,
+          width: isDragged ? 2.0 : 1.0,
+        ),
+        boxShadow: isDragged
+            ? const <BoxShadow>[
+                BoxShadow(
+                  color: Color(0xBB000000),
+                  blurRadius: 14,
+                  offset: Offset(0, 6),
+                ),
+              ]
+            : null,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          if (hasCover)
+            Image.file(
+              File(coverPath),
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => _compactFallbackIcon(asset),
+            )
+          else
+            _compactFallbackIcon(asset),
+          Positioned(
+            left: 3,
+            bottom: 3,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: AppTheme.background.withValues(alpha: 0.86),
+                borderRadius: BorderRadius.circular(3),
+              ),
+              child: Text(
+                _formatDurationPill(slot.timelineDurationMs),
+                style: AppTheme.monoStyle.copyWith(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _compactFallbackIcon(MediaAsset? asset) => Center(
+        child: Icon(
+          asset?.type == MediaAssetType.image
+              ? Icons.image_outlined
+              : Icons.videocam_outlined,
+          size: 18,
+          color: AppTheme.textMuted,
+        ),
+      );
 
   Widget _buildRuler(double width, double pps) {
     return SizedBox(
@@ -938,26 +1616,25 @@ class _MobileTimelineState extends State<MobileTimeline> {
     final indexed = <({int index, VideoClipSlot slot})>[
       for (var i = 0; i < slots.length; i++) (index: i, slot: slots[i]),
     ];
-    // Render selected / reordering clip LAST so outward 36px hit targets win.
+    // Render selected clip LAST so outward 36px trim hit targets win.
     indexed.sort((a, b) {
-      final aTop = a.slot.clip.id == _reorderingClipId ||
-          (sel?.track == TrackKind.video && sel?.clipId == a.slot.clip.id);
-      final bTop = b.slot.clip.id == _reorderingClipId ||
-          (sel?.track == TrackKind.video && sel?.clipId == b.slot.clip.id);
+      final aTop =
+          sel?.track == TrackKind.video && sel?.clipId == a.slot.clip.id;
+      final bTop =
+          sel?.track == TrackKind.video && sel?.clipId == b.slot.clip.id;
       if (aTop == bTop) return a.index.compareTo(b.index);
       return aTop ? 1 : -1;
     });
 
-    return SizedBox(
-      height: _videoLaneHeight,
-      width: innerWidth + 72,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: <Widget>[
-          // Tiny unobtrusive Mute button scrolling just left of clip 0.
-          Positioned(
-            left: -_muteBoxWidth - 8,
-            top: (_videoLaneHeight - 30) / 2,
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        // Tiny unobtrusive Mute button scrolling just left of clip 0.
+        Positioned(
+          left: -_muteBoxWidth - 8,
+          top: (_videoLaneHeight - 30) / 2,
+          child: Listener(
+            onPointerDown: (_) => _pointerHitChild = true,
             child: InkWell(
               borderRadius: BorderRadius.circular(6),
               onTap: widget.controller.toggleVideoTrackMute,
@@ -981,12 +1658,15 @@ class _MobileTimelineState extends State<MobileTimeline> {
               ),
             ),
           ),
+        ),
 
-          if (slots.isEmpty)
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
+        if (slots.isEmpty)
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            child: Listener(
+              onPointerDown: (_) => _pointerHitChild = true,
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onTap: widget.onAddMedia,
@@ -1014,56 +1694,24 @@ class _MobileTimelineState extends State<MobileTimeline> {
                   ),
                 ),
               ),
-            )
-          else ...<Widget>[
-            for (final entry in indexed)
-              _buildVideoClip(
-                project,
-                entry.slot,
-                entry.index,
-                canReorder: slots.length > 1,
-              ),
-            if (!_isReorderingVideo)
-              for (var i = 0; i < slots.length - 1; i++)
-                _buildTransitionButton(slots[i], slots[i + 1]),
-            if (_isReorderingVideo && _reorderSeamX != null)
-              Positioned(
-                left: _reorderSeamX! - 3,
-                top: -5,
-                bottom: -5,
-                child: IgnorePointer(
-                  child: Column(
-                    children: <Widget>[
-                      Container(
-                        width: 6,
-                        height: 6,
-                        decoration: const BoxDecoration(
-                          color: AppTheme.accent,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      Expanded(
-                        child: Container(
-                          width: 2.5,
-                          color: AppTheme.accent,
-                        ),
-                      ),
-                      Container(
-                        width: 6,
-                        height: 6,
-                        decoration: const BoxDecoration(
-                          color: AppTheme.accent,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            // Trailing crisp [+] add-media button at the end of the main track.
-            Positioned(
-              left: _msToPx(slots.last.timelineEndMs) + 10,
-              top: (_videoLaneHeight - 36) / 2,
+            ),
+          )
+        else ...<Widget>[
+          for (final entry in indexed)
+            _buildVideoClip(
+              project,
+              entry.slot,
+              entry.index,
+              canReorder: slots.length > 1,
+            ),
+          for (var i = 0; i < slots.length - 1; i++)
+            _buildTransitionButton(slots[i], slots[i + 1]),
+          // Trailing crisp [+] add-media button at the end of the main track.
+          Positioned(
+            left: _msToPx(slots.last.timelineEndMs) + 10,
+            top: (_videoLaneHeight - 36) / 2,
+            child: Listener(
+              onPointerDown: (_) => _pointerHitChild = true,
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onTap: widget.onAddMedia,
@@ -1083,9 +1731,9 @@ class _MobileTimelineState extends State<MobileTimeline> {
                 ),
               ),
             ),
-          ],
+          ),
         ],
-      ),
+      ],
     );
   }
 
@@ -1099,12 +1747,10 @@ class _MobileTimelineState extends State<MobileTimeline> {
     final asset = project.assetById(clip.assetId);
     final ref = SelectedClipRef(track: TrackKind.video, clipId: clip.id);
     final selected = widget.editorState.selection == ref;
-    final isReorderingThis =
-        _isReorderingVideo && _reorderingClipId == clip.id;
-    final outward = selected ? _trimOutward : 0.0;
-    final left = _msToPx(slot.timelineStartMs) +
-        (isReorderingThis ? _reorderDragOffsetPx : 0.0);
+    final left = _msToPx(slot.timelineStartMs);
     final width = math.max(28.0, _msToPx(slot.timelineDurationMs));
+    final split = _trimHitSplit(width);
+    final outward = selected ? split.outward : 0.0;
     final thumbs = widget.editorState.thumbnailsByAssetId[clip.assetId] ??
         const <String>[];
     final isReversing =
@@ -1116,39 +1762,24 @@ class _MobileTimelineState extends State<MobileTimeline> {
       width: width + outward * 2,
       height: _videoLaneHeight,
       child: _MobileClipFrame(
-        selected: selected,
-        elevated: isReorderingThis,
+        selected: selected && !_isReorderingVideo,
+        elevated: false,
         outwardPad: outward,
-        durationLabel: selected
+        inwardHit: split.inward,
+        clipWidth: width,
+        durationLabel: (selected && !_isReorderingVideo)
             ? _formatDurationPill(slot.timelineDurationMs)
             : null,
         backgroundColor: AppTheme.clipVideoBg,
         borderColor: AppTheme.clipVideoBorder,
-        onHandlePointerDown: () => _setTrimPointerLock(true),
-        onHandlePointerUp: () {
-          if (_activeTrimRef == null) _setTrimPointerLock(false);
-        },
-        onTrimLeftStart: () => _beginTrim(ref, isLeft: true),
-        onTrimRightStart: () => _beginTrim(ref, isLeft: false),
-        onTrimUpdate: _updateTrim,
-        onTrimEnd: _endTrim,
-        bodyWrapper: (body) => _ShortLongPressWrapper(
-          enabled: canReorder,
-          onTap: () => widget.controller.selectClip(selected ? null : ref),
-          onLongPressStart: (d) =>
-              _beginReorderVideo(clip.id, slotIndex, d.globalPosition.dx),
-          onLongPressMoveUpdate: (d) {
-            final dx = d.offsetFromOrigin.dx - _reorderLastLongPressOffsetX;
-            _reorderLastLongPressOffsetX = d.offsetFromOrigin.dx;
-            _updateReorderVideo(dx, d.globalPosition.dx);
-          },
-          onLongPressEnd: (_) => _endReorderVideo(),
-          onLongPressCancel: () {
-            if (_isReorderingVideo && _reorderingClipId == clip.id) {
-              _endReorderVideo(cancelled: true);
-            }
-          },
-          child: body,
+        onLeftHandleDown: (e) => _onTrimHandlePointerDown(e, ref, isLeft: true),
+        onRightHandleDown: (e) =>
+            _onTrimHandlePointerDown(e, ref, isLeft: false),
+        onBodyPointerDown: (e) => _onVideoBodyPointerDown(
+          e,
+          clipId: clip.id,
+          slotIndex: slotIndex,
+          canReorder: canReorder,
         ),
         child: Stack(
           fit: StackFit.expand,
@@ -1215,21 +1846,24 @@ class _MobileTimelineState extends State<MobileTimeline> {
       top: (_videoLaneHeight - 22) / 2,
       width: 22,
       height: 22,
-      child: GestureDetector(
-        onTap: () => widget.onOpenTransition(left.clip.id),
-        child: Container(
-          decoration: BoxDecoration(
-            color: active ? AppTheme.accent : AppTheme.background,
-            borderRadius: BorderRadius.circular(5),
-            border: Border.all(
-              color: AppTheme.accent,
-              width: active ? 1.5 : 1.0,
+      child: Listener(
+        onPointerDown: (_) => _pointerHitChild = true,
+        child: GestureDetector(
+          onTap: () => widget.onOpenTransition(left.clip.id),
+          child: Container(
+            decoration: BoxDecoration(
+              color: active ? AppTheme.accent : AppTheme.background,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(
+                color: AppTheme.accent,
+                width: active ? 1.5 : 1.0,
+              ),
             ),
-          ),
-          child: Icon(
-            active ? Icons.compare_arrows : Icons.add,
-            size: 13,
-            color: active ? AppTheme.onAccent : AppTheme.textPrimary,
+            child: Icon(
+              active ? Icons.compare_arrows : Icons.add,
+              size: 13,
+              color: active ? AppTheme.onAccent : AppTheme.textPrimary,
+            ),
           ),
         ),
       ),
@@ -1237,32 +1871,35 @@ class _MobileTimelineState extends State<MobileTimeline> {
   }
 
   Widget _buildAddAudioStrip(double innerWidth) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(7),
-      onTap: widget.onAddAudio,
-      child: Container(
-        height: 30,
-        width: math.max(150, math.min(innerWidth, _lastViewportWidth * 0.56)),
-        padding: const EdgeInsets.symmetric(horizontal: 11),
-        decoration: BoxDecoration(
-          color: AppTheme.surface,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: AppTheme.border),
-        ),
-        child: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(Icons.add, size: 14, color: AppTheme.textSecondary),
-            SizedBox(width: 6),
-            Text(
-              'Add audio',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                color: AppTheme.textSecondary,
+    return Listener(
+      onPointerDown: (_) => _pointerHitChild = true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(7),
+        onTap: widget.onAddAudio,
+        child: Container(
+          height: 30,
+          width: math.max(150, math.min(innerWidth, _lastViewportWidth * 0.56)),
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(Icons.add, size: 14, color: AppTheme.textSecondary),
+              SizedBox(width: 6),
+              Text(
+                'Add audio',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: AppTheme.textSecondary,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1278,10 +1915,12 @@ class _MobileTimelineState extends State<MobileTimeline> {
     required Widget child,
   }) {
     final selected = widget.editorState.selection == ref;
-    final isDraggingThis = _isDraggingClip && _draggingClipRef == ref;
-    final outward = selected ? _trimOutward : 0.0;
+    final isDraggingThis =
+        _isDraggingClip && _moveHasMoved && _draggingClipRef == ref;
     final left = _msToPx(startMs);
     final width = math.max(28.0, _msToPx(durationMs));
+    final split = _trimHitSplit(width);
+    final outward = selected ? split.outward : 0.0;
 
     return Positioned(
       left: left - outward,
@@ -1292,72 +1931,20 @@ class _MobileTimelineState extends State<MobileTimeline> {
         selected: selected,
         elevated: isDraggingThis,
         outwardPad: outward,
+        inwardHit: split.inward,
+        clipWidth: width,
         durationLabel: selected ? _formatDurationPill(durationMs) : null,
         backgroundColor: backgroundColor,
         borderColor: borderColor,
-        onHandlePointerDown: () => _setTrimPointerLock(true),
-        onHandlePointerUp: () {
-          if (_activeTrimRef == null) _setTrimPointerLock(false);
-        },
-        onTrimLeftStart: () => _beginTrim(ref, isLeft: true),
-        onTrimRightStart: () => _beginTrim(ref, isLeft: false),
-        onTrimUpdate: _updateTrim,
-        onTrimEnd: _endTrim,
-        // Center body supports:
-        // 1) Short 160ms long-press drag (selected or unselected)
-        // 2) Direct center-body horizontal drag when already selected
-        bodyWrapper: (body) => Listener(
-          onPointerDown: (_) {
-            if (selected) {
-              setState(() => _bodyPointerLock = true);
-            }
-          },
-          onPointerUp: (_) {
-            if (_bodyPointerLock && !_isDraggingClip) {
-              setState(() => _bodyPointerLock = false);
-            }
-          },
-          onPointerCancel: (_) {
-            if (_bodyPointerLock && !_isDraggingClip) {
-              setState(() => _bodyPointerLock = false);
-            }
-          },
-          child: _ShortLongPressWrapper(
-            enabled: true,
-            enableDirectHorizontalDrag: selected,
-            onTap: () => widget.controller.selectClip(selected ? null : ref),
-            onHorizontalDragStart: (d) => _beginMoveSecondary(
-              ref,
-              originStartMs: startMs,
-              durationMs: durationMs,
-              globalX: d.globalPosition.dx,
-            ),
-            onHorizontalDragUpdate: (d) =>
-                _updateMoveSecondary(d.delta.dx, d.globalPosition.dx),
-            onHorizontalDragEnd: (_) => _endMoveSecondary(),
-            onHorizontalDragCancel: _endMoveSecondary,
-            onLongPressStart: (d) {
-              _dragLastLongPressOffsetX = 0;
-              _beginMoveSecondary(
-                ref,
-                originStartMs: startMs,
-                durationMs: durationMs,
-                globalX: d.globalPosition.dx,
-              );
-            },
-            onLongPressMoveUpdate: (d) {
-              final dx = d.offsetFromOrigin.dx - _dragLastLongPressOffsetX;
-              _dragLastLongPressOffsetX = d.offsetFromOrigin.dx;
-              _updateMoveSecondary(dx, d.globalPosition.dx);
-            },
-            onLongPressEnd: (_) => _endMoveSecondary(),
-            onLongPressCancel: () {
-              if (_isDraggingClip && _draggingClipRef == ref) {
-                _endMoveSecondary();
-              }
-            },
-            child: body,
-          ),
+        onLeftHandleDown: (e) => _onTrimHandlePointerDown(e, ref, isLeft: true),
+        onRightHandleDown: (e) =>
+            _onTrimHandlePointerDown(e, ref, isLeft: false),
+        onBodyPointerDown: (e) => _onSecondaryBodyPointerDown(
+          e,
+          ref: ref,
+          selected: selected,
+          startMs: startMs,
+          durationMs: durationMs,
         ),
         child: child,
       ),
@@ -1596,120 +2183,42 @@ class _MobileTimelineState extends State<MobileTimeline> {
   }
 }
 
-/// Gesture wrapper with a crisp ~160ms long-press threshold (much snappier than
-/// Flutter's 500ms default) plus optional direct horizontal drag & tap.
-class _ShortLongPressWrapper extends StatelessWidget {
-  const _ShortLongPressWrapper({
-    required this.enabled,
-    this.enableDirectHorizontalDrag = false,
-    required this.onTap,
-    required this.onLongPressStart,
-    required this.onLongPressMoveUpdate,
-    required this.onLongPressEnd,
-    required this.onLongPressCancel,
-    this.onHorizontalDragStart,
-    this.onHorizontalDragUpdate,
-    this.onHorizontalDragEnd,
-    this.onHorizontalDragCancel,
-    required this.child,
-  });
-
-  final bool enabled;
-  final bool enableDirectHorizontalDrag;
-  final VoidCallback onTap;
-  final GestureLongPressStartCallback onLongPressStart;
-  final GestureLongPressMoveUpdateCallback onLongPressMoveUpdate;
-  final GestureLongPressEndCallback onLongPressEnd;
-  final VoidCallback onLongPressCancel;
-  final GestureDragStartCallback? onHorizontalDragStart;
-  final GestureDragUpdateCallback? onHorizontalDragUpdate;
-  final GestureDragEndCallback? onHorizontalDragEnd;
-  final VoidCallback? onHorizontalDragCancel;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final gestures = <Type, GestureRecognizerFactory>{
-      TapGestureRecognizer:
-          GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-        TapGestureRecognizer.new,
-        (TapGestureRecognizer r) {
-          r.onTap = onTap;
-        },
-      ),
-    };
-
-    if (enabled) {
-      gestures[LongPressGestureRecognizer] =
-          GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-        () => LongPressGestureRecognizer(
-          duration: const Duration(milliseconds: 160),
-        ),
-        (LongPressGestureRecognizer r) {
-          r.onLongPressStart = onLongPressStart;
-          r.onLongPressMoveUpdate = onLongPressMoveUpdate;
-          r.onLongPressEnd = onLongPressEnd;
-          r.onLongPressCancel = onLongPressCancel;
-        },
-      );
-    }
-
-    if (enableDirectHorizontalDrag && onHorizontalDragStart != null) {
-      gestures[HorizontalDragGestureRecognizer] =
-          GestureRecognizerFactoryWithHandlers<HorizontalDragGestureRecognizer>(
-        HorizontalDragGestureRecognizer.new,
-        (HorizontalDragGestureRecognizer r) {
-          r.onStart = onHorizontalDragStart;
-          r.onUpdate = onHorizontalDragUpdate;
-          r.onEnd = onHorizontalDragEnd;
-          r.onCancel = onHorizontalDragCancel;
-        },
-      );
-    }
-
-    return RawGestureDetector(
-      behavior: HitTestBehavior.opaque,
-      gestures: gestures,
-      child: child,
-    );
-  }
-}
-
 class _MobileClipFrame extends StatelessWidget {
   const _MobileClipFrame({
     required this.selected,
     this.elevated = false,
     required this.outwardPad,
+    required this.inwardHit,
+    required this.clipWidth,
     this.durationLabel,
     required this.backgroundColor,
     required this.borderColor,
     required this.child,
-    required this.onHandlePointerDown,
-    required this.onHandlePointerUp,
-    required this.onTrimLeftStart,
-    required this.onTrimRightStart,
-    required this.onTrimUpdate,
-    required this.onTrimEnd,
-    this.bodyWrapper,
+    required this.onLeftHandleDown,
+    required this.onRightHandleDown,
+    required this.onBodyPointerDown,
   });
 
   final bool selected;
   final bool elevated;
   final double outwardPad;
+  final double inwardHit;
+  final double clipWidth;
   final String? durationLabel;
   final Color backgroundColor;
   final Color borderColor;
   final Widget child;
-  final VoidCallback onHandlePointerDown;
-  final VoidCallback onHandlePointerUp;
-  final VoidCallback onTrimLeftStart;
-  final VoidCallback onTrimRightStart;
-  final ValueChanged<DragUpdateDetails> onTrimUpdate;
-  final VoidCallback onTrimEnd;
-  final Widget Function(Widget body)? bodyWrapper;
+  final PointerDownEventListener onLeftHandleDown;
+  final PointerDownEventListener onRightHandleDown;
+  final PointerDownEventListener onBodyPointerDown;
 
   @override
   Widget build(BuildContext context) {
+    final visibleHandleW = math.min(
+      _MobileTimelineState._trimHandleWidth,
+      math.max(6.0, clipWidth * 0.25),
+    );
+
     final clipBody = Container(
       decoration: BoxDecoration(
         color: backgroundColor,
@@ -1732,32 +2241,28 @@ class _MobileClipFrame extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          bodyWrapper != null ? bodyWrapper!(child) : child,
+          child,
           if (selected) ...<Widget>[
-            // Sleek visible 14px white left trim handle (non-interactive;
-            // the 36px hit target sits cleanly on top in the outer Stack).
             Positioned(
               left: 0,
               top: 0,
               bottom: 0,
-              width: _MobileTimelineState._trimHandleWidth,
-              child: IgnorePointer(
-                child: _buildVisibleHandle(),
-              ),
+              width: visibleHandleW,
+              child: IgnorePointer(child: _buildVisibleHandle()),
             ),
             Positioned(
               right: 0,
               top: 0,
               bottom: 0,
-              width: _MobileTimelineState._trimHandleWidth,
-              child: IgnorePointer(
-                child: _buildVisibleHandle(),
-              ),
+              width: visibleHandleW,
+              child: IgnorePointer(child: _buildVisibleHandle()),
             ),
           ],
         ],
       ),
     );
+
+    final centerInset = selected ? (outwardPad + inwardHit) : 0.0;
 
     final framed = Stack(
       clipBehavior: Clip.none,
@@ -1766,6 +2271,19 @@ class _MobileClipFrame extends StatelessWidget {
         Padding(
           padding: EdgeInsets.symmetric(horizontal: outwardPad),
           child: clipBody,
+        ),
+
+        // Unobstructed center-body touch zone (strictly outside trim handles).
+        Positioned(
+          left: centerInset,
+          right: centerInset,
+          top: 0,
+          bottom: 0,
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: onBodyPointerDown,
+            child: const SizedBox.expand(),
+          ),
         ),
 
         // Compact floating duration pill at top-left when selected/trimming.
@@ -1794,7 +2312,7 @@ class _MobileClipFrame extends StatelessWidget {
             ),
           ),
 
-        // 36px-wide invisible touch targets extending 22px outward past clip edges.
+        // Outward-biased 36px invisible touch targets (24px outside + <=12px/20% inside).
         if (selected) ...<Widget>[
           Positioned(
             left: 0,
@@ -1803,17 +2321,8 @@ class _MobileClipFrame extends StatelessWidget {
             width: _MobileTimelineState._trimHitWidth,
             child: Listener(
               behavior: HitTestBehavior.opaque,
-              onPointerDown: (_) => onHandlePointerDown(),
-              onPointerUp: (_) => onHandlePointerUp(),
-              onPointerCancel: (_) => onHandlePointerUp(),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragStart: (_) => onTrimLeftStart(),
-                onHorizontalDragUpdate: onTrimUpdate,
-                onHorizontalDragEnd: (_) => onTrimEnd(),
-                onHorizontalDragCancel: onTrimEnd,
-                child: const SizedBox.expand(),
-              ),
+              onPointerDown: onLeftHandleDown,
+              child: const SizedBox.expand(),
             ),
           ),
           Positioned(
@@ -1823,17 +2332,8 @@ class _MobileClipFrame extends StatelessWidget {
             width: _MobileTimelineState._trimHitWidth,
             child: Listener(
               behavior: HitTestBehavior.opaque,
-              onPointerDown: (_) => onHandlePointerDown(),
-              onPointerUp: (_) => onHandlePointerUp(),
-              onPointerCancel: (_) => onHandlePointerUp(),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragStart: (_) => onTrimRightStart(),
-                onHorizontalDragUpdate: onTrimUpdate,
-                onHorizontalDragEnd: (_) => onTrimEnd(),
-                onHorizontalDragCancel: onTrimEnd,
-                child: const SizedBox.expand(),
-              ),
+              onPointerDown: onRightHandleDown,
+              child: const SizedBox.expand(),
             ),
           ),
         ],

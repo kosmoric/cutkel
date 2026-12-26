@@ -1,13 +1,22 @@
 import 'package:cutkel/app.dart';
+import 'package:cutkel/core/logging/local_logger.dart';
 import 'package:cutkel/domain/models/aspect_ratio_preset.dart';
 import 'package:cutkel/domain/models/media_asset.dart';
 import 'package:cutkel/domain/models/project.dart';
 import 'package:cutkel/domain/models/text_clip.dart';
 import 'package:cutkel/domain/models/video_clip.dart';
+import 'package:cutkel/domain/timeline/timeline_ops.dart';
+import 'package:cutkel/features/editor/editor_controller.dart';
 import 'package:cutkel/features/editor/mobile/mobile_bottom_toolbar.dart';
+import 'package:cutkel/features/editor/mobile/mobile_timeline.dart';
 import 'package:cutkel/features/export/export_dialog.dart';
 import 'package:cutkel/features/projects/projects_controller.dart';
+import 'package:cutkel/services/ffmpeg/cli_ffmpeg_executor.dart';
+import 'package:cutkel/services/ffmpeg/ffmpeg_locator.dart';
+import 'package:cutkel/services/fonts/font_manager_service.dart';
+import 'package:cutkel/services/media_import/media_picker_service.dart';
 import 'package:cutkel/services/providers.dart';
+import 'package:cutkel/services/storage/cache_manager.dart';
 import 'package:cutkel/services/storage/local_project_repository.dart';
 import 'package:cutkel/services/storage/settings_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +26,106 @@ import 'package:material_ui/material_ui.dart';
 class _EmptyProjectListNotifier extends ProjectListNotifier {
   @override
   Future<List<ProjectSummary>> build() async => const <ProjectSummary>[];
+}
+
+class _TestTimelineController extends EditorSessionController {
+  _TestTimelineController(EditorState initial)
+      : _fakeState = initial,
+        super(
+          projectId: initial.project.id,
+          repository: LocalProjectRepository(
+            rootOverridePath: r'C:\Cutkel\build\test_tmp',
+          ),
+          ffmpeg: CliFfmpegExecutor(
+            locator: const FfmpegLocator(),
+            settingsReader: () => const CutkelSettings(),
+            logger: LocalLogger(),
+          ),
+          picker: const MediaPickerService(),
+          cacheManager: const CacheManager(),
+          fontManager: FontManagerService(
+            repo: LocalProjectRepository(
+              rootOverridePath: r'C:\Cutkel\build\test_tmp',
+            ),
+            logger: LocalLogger(),
+          ),
+          logger: LocalLogger(),
+        );
+
+  EditorState _fakeState;
+
+  @override
+  EditorState? get state => _fakeState;
+
+  @override
+  void beginGesture() {}
+
+  @override
+  void endGesture() {}
+
+  @override
+  void selectClip(SelectedClipRef? ref) {
+    _fakeState = _fakeState.copyWith(
+      selection: ref,
+      clearSelection: ref == null,
+    );
+    notifyListeners();
+  }
+
+  @override
+  void updateTextClip(
+    String clipId, {
+    String? text,
+    String? fontFamily,
+    double? fontSizeRatio,
+    int? textColorArgb,
+    bool? hasBackgroundBox,
+    int? boxColorArgb,
+    double? boxOpacity,
+    int? strokeColorArgb,
+    double? strokeWidthRatio,
+    bool? hasShadow,
+    double? shadowOpacity,
+    double? lineSpacing,
+    double? letterSpacing,
+    bool? isRtl,
+    bool clearIsRtl = false,
+    double? positionX,
+    double? positionY,
+    double? rotationDeg,
+    OverlayTextAlign? alignment,
+    bool? bold,
+    int? timelineStartMs,
+    int? durationMs,
+    TextAnimationType? enterAnimation,
+    TextAnimationType? exitAnimation,
+    int? animationDurationMs,
+    dynamic keyframes,
+    bool recordUndo = true,
+  }) {
+    final updated = _fakeState.project.textClips.map((c) {
+      if (c.id != clipId) return c;
+      return c.copyWith(
+        timelineStartMs: timelineStartMs ?? c.timelineStartMs,
+        durationMs: durationMs ?? c.durationMs,
+      );
+    }).toList();
+    _fakeState = _fakeState.copyWith(
+      project: _fakeState.project.copyWith(textClips: updated),
+    );
+    notifyListeners();
+  }
+
+  @override
+  void reorderVideoClip(int oldIndex, int newIndex) {
+    final updated = TimelineOps.reorderVideoClip(
+      project: _fakeState.project,
+      oldIndex: oldIndex,
+      newIndex: newIndex,
+    );
+    _fakeState = _fakeState.copyWith(project: updated);
+    notifyListeners();
+  }
 }
 
 void main() {
@@ -124,7 +233,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.2.4 · MIT License'), findsOneWidget);
+    expect(find.text('v1.2.5 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -369,5 +478,187 @@ void main() {
     for (final kf in exportKfs) {
       expect(kf.rotationDeg, -30.0);
     }
+  });
+
+  testWidgets(
+      'MobileTimeline keeps selection on re-tap, instant-drags selected text clip, and deselects on empty tap',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 320);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final project = CutkelProject(
+      id: 'p_tl',
+      name: 'Timeline Test',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      assets: const <MediaAsset>[
+        MediaAsset(
+          id: 'a1',
+          type: MediaAssetType.video,
+          path: 'C:/fake/a1.mp4',
+          displayName: 'a1.mp4',
+          durationMs: 6000,
+        ),
+      ],
+      videoClips: const <VideoClip>[
+        VideoClip(id: 'v1', assetId: 'a1', sourceInMs: 0, sourceOutMs: 6000),
+      ],
+      textClips: const <TextClip>[
+        TextClip(
+          id: 't1',
+          timelineStartMs: 500,
+          durationMs: 2500,
+          text: 'Hello World',
+        ),
+      ],
+    );
+
+    const textRef = SelectedClipRef(track: TrackKind.text, clipId: 't1');
+    final ctrl = _TestTimelineController(
+      EditorState(
+        project: project,
+        projectDir: r'C:\Cutkel\build\test_tmp\p_tl',
+        selection: textRef,
+        pixelsPerSecond: 64,
+        snapEnabled: false,
+      ),
+    );
+    final playhead = ValueNotifier<int>(0);
+    addTearDown(playhead.dispose);
+    addTearDown(ctrl.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: ctrl,
+            builder: (_, _) => MobileTimeline(
+              controller: ctrl,
+              editorState: ctrl.state!,
+              playheadMs: playhead,
+              onSeek: (ms, {exact = true}) => playhead.value = ms,
+              onAddMedia: () {},
+              onAddAudio: () {},
+              onOpenTransition: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final textCenter = tester.getCenter(find.text('Hello World'));
+
+    // 1) Tapping an already-selected clip keeps it selected (never deselects)
+    await tester.tapAt(textCenter);
+    await tester.pump();
+    expect(ctrl.state!.selection, textRef);
+
+    // 2) Immediate first drag on the selected text clip moves it cleanly
+    final gesture = await tester.startGesture(textCenter);
+    await tester.pump();
+    await gesture.moveBy(const Offset(64, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    expect(ctrl.state!.project.textClips.first.timelineStartMs, greaterThan(1200));
+
+    // 3) Tapping empty timeline area deselects cleanly
+    await tester.tapAt(const Offset(12, 12));
+    await tester.pump();
+    expect(ctrl.state!.selection, isNull);
+  });
+
+  testWidgets(
+      'MobileTimeline enters compact square-thumbnail reorder mode on 220ms hold and reorders clips',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 320);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final project = CutkelProject(
+      id: 'p_reord',
+      name: 'Reorder Test',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      assets: const <MediaAsset>[
+        MediaAsset(
+          id: 'a1',
+          type: MediaAssetType.video,
+          path: 'C:/fake/a1.mp4',
+          displayName: 'a1.mp4',
+          durationMs: 20000,
+        ),
+        MediaAsset(
+          id: 'a2',
+          type: MediaAssetType.video,
+          path: 'C:/fake/a2.mp4',
+          displayName: 'a2.mp4',
+          durationMs: 15000,
+        ),
+      ],
+      videoClips: const <VideoClip>[
+        VideoClip(id: 'v1', assetId: 'a1', sourceInMs: 0, sourceOutMs: 20000),
+        VideoClip(id: 'v2', assetId: 'a2', sourceInMs: 0, sourceOutMs: 15000),
+      ],
+    );
+
+    final ctrl = _TestTimelineController(
+      EditorState(
+        project: project,
+        projectDir: r'C:\Cutkel\build\test_tmp\p_reord',
+        pixelsPerSecond: 64,
+      ),
+    );
+    final playhead = ValueNotifier<int>(0);
+    addTearDown(playhead.dispose);
+    addTearDown(ctrl.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: ctrl,
+            builder: (_, _) => MobileTimeline(
+              controller: ctrl,
+              editorState: ctrl.state!,
+              playheadMs: playhead,
+              onSeek: (ms, {exact = true}) => playhead.value = ms,
+              onAddMedia: () {},
+              onAddAudio: () {},
+              onOpenTransition: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Hold 250ms on first long video clip (starts at center playhead x=195)
+    final clip1Point = Offset(230, tester.getCenter(find.byType(MobileTimeline)).dy);
+    final hold = await tester.startGesture(clip1Point);
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Compact square-thumbnail reorder mode is active with both clips visible
+    expect(find.text('Drag to reorder · 1 / 2'), findsOneWidget);
+    expect(find.text('20.0s'), findsOneWidget);
+    expect(find.text('15.0s'), findsOneWidget);
+
+    // Drag right across clip 2's midpoint and drop
+    await hold.moveBy(const Offset(90, 0));
+    await tester.pump();
+    expect(find.text('Drag to reorder · 2 / 2'), findsOneWidget);
+
+    await hold.up();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Drag to reorder · 2 / 2'), findsNothing);
+    expect(ctrl.state!.project.videoClips.map((c) => c.id).toList(), <String>[
+      'v2',
+      'v1',
+    ]);
   });
 }
