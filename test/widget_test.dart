@@ -2,6 +2,7 @@ import 'package:cutkel/app.dart';
 import 'package:cutkel/domain/models/aspect_ratio_preset.dart';
 import 'package:cutkel/domain/models/media_asset.dart';
 import 'package:cutkel/domain/models/project.dart';
+import 'package:cutkel/domain/models/text_clip.dart';
 import 'package:cutkel/domain/models/video_clip.dart';
 import 'package:cutkel/features/editor/mobile/mobile_bottom_toolbar.dart';
 import 'package:cutkel/features/export/export_dialog.dart';
@@ -123,7 +124,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.2.3 · MIT License'), findsOneWidget);
+    expect(find.text('v1.2.4 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -345,5 +346,28 @@ void main() {
     expect(find.text('Style'), findsOneWidget);
     expect(find.text('Font'), findsOneWidget);
     expect(find.text('Animate'), findsOneWidget);
+  });
+
+  test('TextClip persists rotationDeg in JSON and toExportKeyframes', () {
+    const clip = TextClip(
+      id: 'txt_rot',
+      timelineStartMs: 500,
+      durationMs: 3000,
+      text: 'سڵاو کوردستان',
+      rotationDeg: -30.0,
+      enterAnimation: TextAnimationType.fade,
+    );
+
+    final roundTrip = TextClip.fromJson(clip.toJson());
+    expect(roundTrip.rotationDeg, -30.0);
+
+    final wrapped = clip.copyWith(rotationDeg: 270.0);
+    expect(wrapped.rotationDeg, -90.0);
+
+    final exportKfs = roundTrip.toExportKeyframes();
+    expect(exportKfs, isNotEmpty);
+    for (final kf in exportKfs) {
+      expect(kf.rotationDeg, -30.0);
+    }
   });
 }

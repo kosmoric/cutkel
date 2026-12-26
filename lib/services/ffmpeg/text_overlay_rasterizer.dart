@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
@@ -161,11 +162,18 @@ class TextOverlayRasterizer {
     final boxWidth = fillPainter.width + padding.horizontal + strokeW;
     final boxHeight = fillPainter.height + padding.vertical + strokeW;
 
+    final hasAnimatedRotation = clip.rotationDeg.abs() > 0.01 ||
+        clip.keyframes.any((k) => k.rotationDeg.abs() > 0.01);
+    final diagSize =
+        math.sqrt((boxWidth * boxWidth) + (boxHeight * boxHeight)) + 16;
+
     final outW = tightBox
-        ? (((boxWidth + 12) / 2).ceil() * 2).clamp(16, canvasWidth * 2)
+        ? (((hasAnimatedRotation ? diagSize : (boxWidth + 12)) / 2).ceil() * 2)
+            .clamp(16, math.max(canvasWidth, canvasHeight) * 2)
         : canvasWidth;
     final outH = tightBox
-        ? (((boxHeight + 12) / 2).ceil() * 2).clamp(16, canvasHeight * 2)
+        ? (((hasAnimatedRotation ? diagSize : (boxHeight + 12)) / 2).ceil() * 2)
+            .clamp(16, math.max(canvasWidth, canvasHeight) * 2)
         : canvasHeight;
 
     final recorder = ui.PictureRecorder();
@@ -182,6 +190,16 @@ class TextOverlayRasterizer {
         ? (outH - boxHeight) / 2
         : ((clip.positionY * canvasHeight) - boxHeight / 2)
             .clamp(0.0, (canvasHeight - boxHeight).clamp(0.0, double.infinity));
+
+    final shouldRotateCanvas = !tightBox && clip.rotationDeg.abs() > 0.01;
+    if (shouldRotateCanvas) {
+      final cx = left + boxWidth / 2;
+      final cy = top + boxHeight / 2;
+      canvas.save();
+      canvas.translate(cx, cy);
+      canvas.rotate(clip.rotationDeg * math.pi / 180.0);
+      canvas.translate(-cx, -cy);
+    }
 
     if (clip.hasBackgroundBox) {
       final baseColor = Color(clip.boxColorArgb);
@@ -204,6 +222,10 @@ class TextOverlayRasterizer {
     );
     strokePainter?.paint(canvas, textOffset);
     fillPainter.paint(canvas, textOffset);
+
+    if (shouldRotateCanvas) {
+      canvas.restore();
+    }
 
     final picture = recorder.endRecording();
     final image = await picture.toImage(outW, outH);

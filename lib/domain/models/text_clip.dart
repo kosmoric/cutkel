@@ -78,6 +78,7 @@ class TextClip {
     this.isRtl,
     this.positionX = 0.5,
     this.positionY = 0.82,
+    this.rotationDeg = 0.0,
     this.alignment = OverlayTextAlign.center,
     this.bold = true,
     this.enterAnimation = TextAnimationType.none,
@@ -108,6 +109,7 @@ class TextClip {
 
   final double positionX;
   final double positionY;
+  final double rotationDeg;
   final OverlayTextAlign alignment;
   final bool bold;
   final TextAnimationType enterAnimation;
@@ -210,6 +212,7 @@ class TextClip {
         scale: startAnim.scale,
         positionX: positionX,
         positionY: (positionY + startAnim.offsetYFraction).clamp(0.0, 1.0),
+        rotationDeg: rotationDeg,
         opacity: startAnim.opacity,
         easing: KeyframeEasing.easeInOut,
       ),
@@ -222,6 +225,7 @@ class TextClip {
           scale: 1.0,
           positionX: positionX,
           positionY: positionY,
+          rotationDeg: rotationDeg,
           opacity: 1.0,
         ),
       );
@@ -234,6 +238,7 @@ class TextClip {
           scale: 1.0,
           positionX: positionX,
           positionY: positionY,
+          rotationDeg: rotationDeg,
           opacity: 1.0,
           easing: KeyframeEasing.easeInOut,
         ),
@@ -247,6 +252,7 @@ class TextClip {
         scale: endAnim.scale,
         positionX: positionX,
         positionY: (positionY + endAnim.offsetYFraction).clamp(0.0, 1.0),
+        rotationDeg: rotationDeg,
         opacity: endAnim.opacity,
       ),
     );
@@ -274,6 +280,7 @@ class TextClip {
     bool clearIsRtl = false,
     double? positionX,
     double? positionY,
+    double? rotationDeg,
     OverlayTextAlign? alignment,
     bool? bold,
     TextAnimationType? enterAnimation,
@@ -305,6 +312,9 @@ class TextClip {
       isRtl: clearIsRtl ? null : (isRtl ?? this.isRtl),
       positionX: (positionX ?? this.positionX).clamp(0.05, 0.95),
       positionY: (positionY ?? this.positionY).clamp(0.05, 0.95),
+      rotationDeg: rotationDeg != null
+          ? _normalizeAngleDeg(rotationDeg)
+          : this.rotationDeg,
       alignment: alignment ?? this.alignment,
       bold: bold ?? this.bold,
       enterAnimation: enterAnimation ?? this.enterAnimation,
@@ -335,6 +345,7 @@ class TextClip {
         'isRtl': isRtl,
         'positionX': positionX,
         'positionY': positionY,
+        'rotationDeg': rotationDeg,
         'alignment': alignment.name,
         'bold': bold,
         'enterAnimation': enterAnimation.name,
@@ -376,6 +387,9 @@ class TextClip {
             ((json['positionX'] as num?)?.toDouble() ?? 0.5).clamp(0.05, 0.95),
         positionY:
             ((json['positionY'] as num?)?.toDouble() ?? 0.82).clamp(0.05, 0.95),
+        rotationDeg: _normalizeAngleDeg(
+          (json['rotationDeg'] as num?)?.toDouble() ?? 0.0,
+        ),
         alignment: OverlayTextAlign.fromName(json['alignment'] as String?),
         bold: json['bold'] as bool? ?? true,
         enterAnimation:
@@ -390,4 +404,11 @@ class TextClip {
             .map(TransformKeyframe.fromJson)
             .toList(),
       );
+
+  static double _normalizeAngleDeg(double deg) {
+    var a = deg % 360.0;
+    if (a > 180.0) a -= 360.0;
+    if (a <= -180.0) a += 360.0;
+    return a.abs() < 0.0001 ? 0.0 : a;
+  }
 }

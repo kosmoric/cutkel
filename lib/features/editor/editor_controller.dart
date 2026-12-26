@@ -994,6 +994,7 @@ class EditorSessionController extends ChangeNotifier {
     bool clearIsRtl = false,
     double? positionX,
     double? positionY,
+    double? rotationDeg,
     OverlayTextAlign? alignment,
     bool? bold,
     int? timelineStartMs,
@@ -1026,6 +1027,7 @@ class EditorSessionController extends ChangeNotifier {
         clearIsRtl: clearIsRtl,
         positionX: positionX,
         positionY: positionY,
+        rotationDeg: rotationDeg,
         alignment: alignment,
         bold: bold,
         enterAnimation: enterAnimation,
@@ -1587,6 +1589,7 @@ class EditorSessionController extends ChangeNotifier {
           scale: 1.0,
           positionX: clip.positionX,
           positionY: clip.positionY,
+          rotationDeg: clip.rotationDeg,
           opacity: 1.0,
         ),
       );

@@ -166,6 +166,7 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                   compact: true,
                   frameless: true,
                   hideTransport: true,
+                  onEditText: () => _openTool(MobileToolKind.editText),
                 ),
                 if (_fullscreen)
                   Positioned(
