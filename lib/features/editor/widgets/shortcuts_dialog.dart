@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../shared/glass_widgets.dart';
 
 /// Monochrome Kosmoric keyboard shortcuts cheat-sheet dialog.
 Future<void> showShortcutsDialog(BuildContext context) {
-  return showDialog<void>(
+  return showKosmoricDialog<void>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => KosmoricGlassDialog(
+      maxWidth: 440,
       title: const Row(
         children: <Widget>[
           Icon(Icons.keyboard_outlined, size: 19, color: AppTheme.textPrimary),
@@ -14,8 +16,7 @@ Future<void> showShortcutsDialog(BuildContext context) {
           Text('Keyboard Shortcuts'),
         ],
       ),
-      content: const SizedBox(
-        width: 400,
+      content: const SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -35,9 +36,11 @@ Future<void> showShortcutsDialog(BuildContext context) {
         ),
       ),
       actions: <Widget>[
-        FilledButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('Close'),
+        TactileScale(
+          child: FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
         ),
       ],
     ),

@@ -40,6 +40,14 @@ abstract final class AppTheme {
   static const Color canvasBlack = Color(0xFF000000);
   static const Color tooltipBg = Color(0xFF111113);
 
+  // Subtle Smoked Liquid Glass tokens (strictly monochrome obsidian + white specular)
+  static const Color glassSurface = Color(0xD1141417); // #141417 @ ~0.82 alpha
+  static const Color glassSurfaceSubtle = Color(0xC7141417); // #141417 @ ~0.78 alpha
+  static const Color glassSurfaceDialog = Color(0xD6141417); // #141417 @ ~0.84 alpha
+  static const Color glassBorderTop = Color(0x26FFFFFF); // 15% white top specular
+  static const Color glassBorderBottom = Color(0x0DFFFFFF); // 5% white bottom specular
+  static const Color glassShadow = Color(0x52000000); // Soft ambient drop shadow
+
   /// Tabular monospace style for exact timecodes (`MM:SS.cc`).
   static const TextStyle monoStyle = TextStyle(
     fontFamily: 'JetBrainsMono',

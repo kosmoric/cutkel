@@ -14,6 +14,7 @@ import 'package:cutkel/features/editor/mobile/mobile_tool_panel.dart';
 import 'package:cutkel/features/editor/widgets/clip_inspector.dart';
 import 'package:cutkel/features/export/export_dialog.dart';
 import 'package:cutkel/features/projects/projects_controller.dart';
+import 'package:cutkel/features/shared/glass_widgets.dart';
 import 'package:cutkel/services/ffmpeg/cli_ffmpeg_executor.dart';
 import 'package:cutkel/services/ffmpeg/ffmpeg_locator.dart';
 import 'package:cutkel/services/fonts/font_manager_service.dart';
@@ -263,7 +264,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.2.7 · MIT License'), findsOneWidget);
+    expect(find.text('v1.2.8 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -872,5 +873,64 @@ void main() {
 
     expect(ctrl.state!.project.textClips.first.rotationDeg, 0.0);
     expect(find.text('ROTATION (0°)'), findsOneWidget);
+  });
+
+  testWidgets(
+      'KosmoricGlass, GlidingGlassSegmentedControl, and TactileScale animate cleanly',
+      (tester) async {
+    String selected = '16:9';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              return Center(
+                child: KosmoricGlass(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      GlidingGlassSegmentedControl<String>(
+                        expanded: false,
+                        segmentWidth: 64,
+                        selectedValue: selected,
+                        onSelected: (next) => setState(() => selected = next),
+                        segments: const <GlidingSegment<String>>[
+                          GlidingSegment<String>(value: '16:9', label: '16:9'),
+                          GlidingSegment<String>(value: '9:16', label: '9:16'),
+                          GlidingSegment<String>(value: '1:1', label: '1:1'),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TactileScale(
+                        child: FilledButton(
+                          onPressed: () {},
+                          child: const Text('Tactile Action'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(selected, '16:9');
+    await tester.tap(find.text('9:16'));
+    await tester.pump(const Duration(milliseconds: 130));
+    await tester.pumpAndSettle();
+    expect(selected, '9:16');
+
+    final g = await tester.startGesture(
+      tester.getCenter(find.text('Tactile Action')),
+    );
+    await tester.pump(const Duration(milliseconds: 80));
+    await g.up();
+    await tester.pumpAndSettle();
   });
 }

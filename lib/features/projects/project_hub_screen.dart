@@ -10,6 +10,7 @@ import '../../domain/models/project.dart';
 import '../editor/editor_screen.dart';
 import '../settings/settings_screen.dart';
 import '../shared/cutkel_logo.dart';
+import '../shared/glass_widgets.dart';
 import 'projects_controller.dart';
 
 class ProjectHubScreen extends ConsumerStatefulWidget {
@@ -38,7 +39,6 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
       body: Column(
         children: <Widget>[
           _buildTopBar(context),
-          const Divider(height: 1, color: AppTheme.border),
           Expanded(
             child: projectsAsync.when(
               loading: () => const Center(
@@ -127,8 +127,12 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
-    return ColoredBox(
-      color: AppTheme.surface,
+    return KosmoricGlass(
+      borderRadius: BorderRadius.zero,
+      bottomEdgeOnly: true,
+      showShadow: false,
+      sigma: 14,
+      tint: AppTheme.glassSurface,
       child: SafeArea(
         bottom: false,
         child: LayoutBuilder(
@@ -136,54 +140,54 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
             final compact = constraints.maxWidth < 860;
             final ultraCompact = constraints.maxWidth < 680;
 
-            final sortButton = PopupMenuButton<ProjectSortMode>(
-              tooltip: 'Sort projects',
-              initialValue: _sortMode,
-              onSelected: (mode) => setState(() => _sortMode = mode),
-              itemBuilder: (context) =>
-                  const <PopupMenuEntry<ProjectSortMode>>[
-                PopupMenuItem(
-                  value: ProjectSortMode.recentFirst,
-                  child: Text('Last modified'),
-                ),
-                PopupMenuItem(
-                  value: ProjectSortMode.nameAsc,
-                  child: Text('Name (A–Z)'),
-                ),
-                PopupMenuItem(
-                  value: ProjectSortMode.longestFirst,
-                  child: Text('Duration'),
-                ),
-              ],
-              child: Container(
-                height: ultraCompact ? 40 : 36,
-                padding: EdgeInsets.symmetric(
-                  horizontal: ultraCompact ? 11 : 11,
-                ),
-                decoration: BoxDecoration(
-                  color: AppTheme.elevated,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Icon(
-                      Icons.sort,
-                      size: 16,
-                      color: AppTheme.textPrimary,
-                    ),
-                    if (!ultraCompact) ...<Widget>[
-                      const SizedBox(width: 6),
-                      const Text(
-                        'Sort',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textPrimary,
-                        ),
+            final sortButton = TactileScale(
+              child: PopupMenuButton<ProjectSortMode>(
+                tooltip: 'Sort projects',
+                initialValue: _sortMode,
+                onSelected: (mode) => setState(() => _sortMode = mode),
+                itemBuilder: (context) =>
+                    const <PopupMenuEntry<ProjectSortMode>>[
+                  PopupMenuItem(
+                    value: ProjectSortMode.recentFirst,
+                    child: Text('Last modified'),
+                  ),
+                  PopupMenuItem(
+                    value: ProjectSortMode.nameAsc,
+                    child: Text('Name (A–Z)'),
+                  ),
+                  PopupMenuItem(
+                    value: ProjectSortMode.longestFirst,
+                    child: Text('Duration'),
+                  ),
+                ],
+                child: Container(
+                  height: ultraCompact ? 40 : 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  decoration: BoxDecoration(
+                    color: AppTheme.elevated.withValues(alpha: 0.88),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppTheme.glassBorderTop),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const Icon(
+                        Icons.sort,
+                        size: 16,
+                        color: AppTheme.textPrimary,
                       ),
+                      if (!ultraCompact) ...<Widget>[
+                        const SizedBox(width: 6),
+                        const Text(
+                          'Sort',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             );
@@ -237,17 +241,19 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
+                        TactileScale(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              minimumSize: const Size(0, 38),
                             ),
-                            minimumSize: const Size(0, 38),
+                            onPressed: () => _showCreateProjectDialog(context),
+                            icon: const Icon(Icons.add, size: 16),
+                            label: const Text('New'),
                           ),
-                          onPressed: () => _showCreateProjectDialog(context),
-                          icon: const Icon(Icons.add, size: 16),
-                          label: const Text('New'),
                         ),
                       ],
                     ),
@@ -320,16 +326,18 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: compact ? 12 : 16,
-                        vertical: 11,
+                  TactileScale(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compact ? 12 : 16,
+                          vertical: 11,
+                        ),
                       ),
+                      onPressed: () => _showCreateProjectDialog(context),
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('New Project'),
                     ),
-                    onPressed: () => _showCreateProjectDialog(context),
-                    icon: const Icon(Icons.add, size: 16),
-                    label: const Text('New Project'),
                   ),
                 ],
               ),
@@ -344,14 +352,10 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: Container(
+        child: KosmoricGlass(
           constraints: const BoxConstraints(maxWidth: 440),
+          borderRadius: BorderRadius.circular(14),
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 34),
-          decoration: BoxDecoration(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppTheme.border),
-          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -369,10 +373,12 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
                     Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5),
               ),
               const SizedBox(height: 24),
-              FilledButton.icon(
-                onPressed: () => _showCreateProjectDialog(context),
-                icon: const Icon(Icons.add, size: 17),
-                label: const Text('Create First Project'),
+              TactileScale(
+                child: FilledButton.icon(
+                  onPressed: () => _showCreateProjectDialog(context),
+                  icon: const Icon(Icons.add, size: 17),
+                  label: const Text('Create First Project'),
+                ),
               ),
             ],
           ),
@@ -436,10 +442,9 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
   }
 
   Future<void> _openProject(String projectId) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => EditorScreen(projectId: projectId),
-      ),
+    await pushKosmoricRoute<void>(
+      context,
+      EditorScreen(projectId: projectId),
     );
     if (mounted) {
       await ref.read(projectListProvider.notifier).refresh();
@@ -447,7 +452,7 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
   }
 
   Future<void> _showCreateProjectDialog(BuildContext context) async {
-    final result = await showDialog<
+    final result = await showKosmoricDialog<
         ({
           String name,
           AspectRatioPreset aspectRatio,
@@ -474,17 +479,15 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
     ProjectSummary summary,
   ) async {
     final ctrl = TextEditingController(text: summary.name);
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showKosmoricDialog<bool>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
+      builder: (dialogCtx) => KosmoricGlassDialog(
+        maxWidth: 380,
         title: const Text('Rename Project'),
-        content: SizedBox(
-          width: 340,
-          child: TextField(
-            controller: ctrl,
-            autofocus: true,
-            onSubmitted: (_) => Navigator.of(dialogCtx).pop(true),
-          ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          onSubmitted: (_) => Navigator.of(dialogCtx).pop(true),
         ),
         actions: <Widget>[
           TextButton(
@@ -511,9 +514,10 @@ class _ProjectHubScreenState extends ConsumerState<ProjectHubScreen> {
     BuildContext context,
     ProjectSummary summary,
   ) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showKosmoricDialog<bool>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
+      builder: (dialogCtx) => KosmoricGlassDialog(
+        maxWidth: 390,
         title: const Text('Delete Project?'),
         content: Text(
           'Remove "${summary.name}" and its local thumbnails/waveforms? Your original media files will NOT be deleted.',
@@ -566,21 +570,42 @@ class _ProjectCardState extends State<_ProjectCard> {
     final dateStr =
         '${updated.year}-${updated.month.toString().padLeft(2, '0')}-${updated.day.toString().padLeft(2, '0')}';
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Material(
-        color: _hovered ? AppTheme.elevated : AppTheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(11),
-          side: BorderSide(
-            color: _hovered ? AppTheme.accent : AppTheme.border,
-            width: 1,
+    // Opaque matte card surface (no BackdropFilter inside scrolling grid items!)
+    // enhanced with smooth hover elevation + tactile press scale.
+    return TactileScale(
+      pressedScale: 0.97,
+      duration: const Duration(milliseconds: 150),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(0, _hovered ? -2.0 : 0.0, 0),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            boxShadow: _hovered
+                ? const <BoxShadow>[
+                    BoxShadow(
+                      color: Color(0x66000000),
+                      blurRadius: 20,
+                      offset: Offset(0, 8),
+                    ),
+                  ]
+                : null,
           ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: widget.onOpen,
+          child: Material(
+            color: _hovered ? AppTheme.elevated : AppTheme.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(11),
+              side: BorderSide(
+                color: _hovered ? AppTheme.accent : AppTheme.border,
+                width: 1,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onOpen,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -693,6 +718,8 @@ class _ProjectCardState extends State<_ProjectCard> {
           ),
         ),
       ),
+        ),
+      ),
     );
   }
 
@@ -756,18 +783,15 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
     final customValid = cw >= 1 && ch >= 1;
     final canCreate = _selectedRatio != AspectRatioPreset.custom || customValid;
 
-    return AlertDialog(
+    return KosmoricGlassDialog(
+      maxWidth: 430,
       insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
       title: const Text('New Project'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
-        child: SizedBox(
-          width: 390,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
                 Text(
                   'Project name',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -916,17 +940,18 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
                 ],
               ],
             ),
-          ),
-        ),
       ),
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(null),
           child: const Text('Cancel'),
         ),
-        FilledButton(
-          onPressed: canCreate ? _submit : null,
-          child: const Text('Create'),
+        TactileScale(
+          enabled: canCreate,
+          child: FilledButton(
+            onPressed: canCreate ? _submit : null,
+            child: const Text('Create'),
+          ),
         ),
       ],
     );
@@ -937,40 +962,44 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
     required bool selected,
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-        decoration: BoxDecoration(
-          color: selected ? AppTheme.accent : AppTheme.elevated,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? AppTheme.accent : AppTheme.border,
-          ),
-        ),
-        child: Column(
-          children: <Widget>[
-            Text(
-              preset.label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: selected ? AppTheme.onAccent : AppTheme.textPrimary,
-              ),
+    return TactileScale(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+          decoration: BoxDecoration(
+            color: selected ? AppTheme.accent : AppTheme.elevated,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected ? AppTheme.accent : AppTheme.border,
             ),
-            const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                preset.description,
+          ),
+          child: Column(
+            children: <Widget>[
+              Text(
+                preset.label,
                 style: TextStyle(
-                  fontSize: 10,
-                  color: selected ? AppTheme.onAccent : AppTheme.textMuted,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? AppTheme.onAccent : AppTheme.textPrimary,
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  preset.description,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: selected ? AppTheme.onAccent : AppTheme.textMuted,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

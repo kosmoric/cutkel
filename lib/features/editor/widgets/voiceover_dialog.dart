@@ -7,6 +7,7 @@ import 'package:record/record.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
+import '../../shared/glass_widgets.dart';
 
 /// Clean monochrome local Voiceover Recorder dialog with:
 /// - 3-2-1 countdown before capture
@@ -20,7 +21,7 @@ Future<({String path, int startMs})?> showVoiceoverRecorderDialog({
   required VoidCallback onStartPlayback,
   required VoidCallback onStopPlayback,
 }) {
-  return showDialog<({String path, int startMs})?>(
+  return showKosmoricDialog<({String path, int startMs})?>(
     context: context,
     barrierDismissible: false,
     builder: (_) => _VoiceoverRecorderDialog(
@@ -203,7 +204,8 @@ class _VoiceoverRecorderDialogState extends State<_VoiceoverRecorderDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return KosmoricGlassDialog(
+      maxWidth: 400,
       title: const Row(
         children: <Widget>[
           Icon(Icons.mic_none_outlined, size: 19, color: AppTheme.textPrimary),
@@ -211,12 +213,10 @@ class _VoiceoverRecorderDialogState extends State<_VoiceoverRecorderDialog> {
           Text('Voiceover Recorder'),
         ],
       ),
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
             Text(
               'Recording starts at ${TimecodeFormatter.formatTimecode(widget.startPlayheadMs)}',
               style: AppTheme.monoStyle.copyWith(
@@ -330,23 +330,26 @@ class _VoiceoverRecorderDialogState extends State<_VoiceoverRecorderDialog> {
             ],
           ],
         ),
-      ),
       actions: <Widget>[
         TextButton(
           onPressed: _cancel,
           child: const Text('Cancel'),
         ),
         if (_phase == _RecPhase.ready || _phase == _RecPhase.error)
-          FilledButton.icon(
-            onPressed: _beginCountdown,
-            icon: const Icon(Icons.mic_none_outlined, size: 16),
-            label: const Text('Start Recording'),
+          TactileScale(
+            child: FilledButton.icon(
+              onPressed: _beginCountdown,
+              icon: const Icon(Icons.mic_none_outlined, size: 16),
+              label: const Text('Start Recording'),
+            ),
           )
         else if (_phase == _RecPhase.recording)
-          FilledButton.icon(
-            onPressed: _stopAndSave,
-            icon: const Icon(Icons.stop, size: 16),
-            label: const Text('Stop & Add'),
+          TactileScale(
+            child: FilledButton.icon(
+              onPressed: _stopAndSave,
+              icon: const Icon(Icons.stop, size: 16),
+              label: const Text('Stop & Add'),
+            ),
           ),
       ],
     );

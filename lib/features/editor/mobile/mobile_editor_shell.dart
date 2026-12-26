@@ -9,6 +9,7 @@ import '../../../domain/models/project.dart';
 import '../../../domain/timeline/timeline_ops.dart';
 import '../../../services/media_import/media_picker_service.dart';
 import '../../../services/preview/preview_engine.dart';
+import '../../shared/glass_widgets.dart';
 import '../editor_controller.dart';
 import '../widgets/preview_stage.dart';
 import 'mobile_bottom_toolbar.dart';
@@ -192,13 +193,22 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                   Positioned(
                     right: 12,
                     bottom: 12,
-                    child: IconButton.filled(
-                      style: IconButton.styleFrom(
-                        backgroundColor: AppTheme.surface.withValues(alpha: 0.85),
-                        foregroundColor: AppTheme.textPrimary,
+                    child: TactileScale(
+                      child: KosmoricGlass(
+                        borderRadius: BorderRadius.circular(20),
+                        sigma: 14,
+                        tint: AppTheme.glassSurface,
+                        child: IconButton(
+                          tooltip: 'Exit fullscreen',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() => _fullscreen = false),
+                          icon: const Icon(
+                            Icons.fullscreen_exit,
+                            size: 20,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
                       ),
-                      onPressed: () => setState(() => _fullscreen = false),
-                      icon: const Icon(Icons.fullscreen_exit, size: 20),
                     ),
                   ),
               ],
@@ -217,41 +227,86 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                 child: Column(
                   children: <Widget>[
                     Expanded(
-                      child: _activeTool != null
-                          ? ValueListenableBuilder<int>(
-                              valueListenable: widget.previewEngine.playheadMs,
-                              builder: (_, ms, _) => MobileToolPanel(
-                                kind: _activeTool!,
-                                controller: widget.controller,
-                                editorState: state,
-                                playheadMs: ms,
-                                transitionClipId: _transitionClipId,
-                                onSeek: (targetMs) => unawaited(
-                                  widget.previewEngine
-                                      .seekTo(targetMs, exact: true),
-                                ),
-                                onDone: _closeTool,
-                              ),
-                            )
-                          : MobileTimeline(
-                              controller: widget.controller,
-                              editorState: state,
-                              playheadMs: widget.previewEngine.playheadMs,
-                              onSeek: (ms, {exact = true}) => unawaited(
-                                widget.previewEngine.seekTo(ms, exact: exact),
-                              ),
-                              onAddMedia: () => widget.controller.importMedia(
-                                filter: MediaImportFilter.all,
-                                autoAddToTimeline: true,
-                                playheadMs:
-                                    widget.previewEngine.playheadMs.value,
-                              ),
-                              onAddAudio: () => widget.onOpenMediaSheet(2),
-                              onOpenTransition: (clipId) => _openTool(
-                                MobileToolKind.transition,
-                                transitionClipId: clipId,
-                              ),
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        reverseDuration: const Duration(milliseconds: 180),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        layoutBuilder: (currentChild, previousChildren) {
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              ...previousChildren,
+                              ?currentChild,
+                            ],
+                          );
+                        },
+                        transitionBuilder: (child, animation) {
+                          final keyVal = child.key is ValueKey<String>
+                              ? (child.key! as ValueKey<String>).value
+                              : '';
+                          final isPanel = keyVal.startsWith('tool_');
+                          final slide = Tween<Offset>(
+                            begin: isPanel
+                                ? const Offset(0, 0.12)
+                                : const Offset(0, 0.03),
+                            end: Offset.zero,
+                          ).animate(animation);
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: slide,
+                              child: child,
                             ),
+                          );
+                        },
+                        child: _activeTool != null
+                            ? KeyedSubtree(
+                                key: ValueKey<String>(
+                                  'tool_${_activeTool!.name}',
+                                ),
+                                child: ValueListenableBuilder<int>(
+                                  valueListenable:
+                                      widget.previewEngine.playheadMs,
+                                  builder: (_, ms, _) => MobileToolPanel(
+                                    kind: _activeTool!,
+                                    controller: widget.controller,
+                                    editorState: state,
+                                    playheadMs: ms,
+                                    transitionClipId: _transitionClipId,
+                                    onSeek: (targetMs) => unawaited(
+                                      widget.previewEngine
+                                          .seekTo(targetMs, exact: true),
+                                    ),
+                                    onDone: _closeTool,
+                                  ),
+                                ),
+                              )
+                            : KeyedSubtree(
+                                key: const ValueKey<String>('mobile_timeline'),
+                                child: MobileTimeline(
+                                  controller: widget.controller,
+                                  editorState: state,
+                                  playheadMs: widget.previewEngine.playheadMs,
+                                  onSeek: (ms, {exact = true}) => unawaited(
+                                    widget.previewEngine
+                                        .seekTo(ms, exact: exact),
+                                  ),
+                                  onAddMedia: () =>
+                                      widget.controller.importMedia(
+                                    filter: MediaImportFilter.all,
+                                    autoAddToTimeline: true,
+                                    playheadMs:
+                                        widget.previewEngine.playheadMs.value,
+                                  ),
+                                  onAddAudio: () => widget.onOpenMediaSheet(2),
+                                  onOpenTransition: (clipId) => _openTool(
+                                    MobileToolKind.transition,
+                                    transitionClipId: clipId,
+                                  ),
+                                ),
+                              ),
+                      ),
                     ),
 
                     // E) Context-aware bottom toolbar
@@ -295,41 +350,47 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
               ),
             ),
             const Spacer(),
-            InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: widget.onExport,
-              child: Container(
+            TactileScale(
+              child: KosmoricGlass(
                 height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: AppTheme.surface,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  _resPill,
-                  style: AppTheme.monoStyle.copyWith(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: AppTheme.textPrimary,
+                borderRadius: BorderRadius.circular(7),
+                sigma: 12,
+                showShadow: false,
+                tint: AppTheme.glassSurface,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(7),
+                  onTap: widget.onExport,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Center(
+                      child: Text(
+                        _resPill,
+                        style: AppTheme.monoStyle.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 32),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(7),
+            TactileScale(
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(7),
+                  ),
                 ),
-              ),
-              onPressed: widget.onExport,
-              child: const Text(
-                'Export',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                onPressed: widget.onExport,
+                child: const Text(
+                  'Export',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
               ),
             ),
           ],

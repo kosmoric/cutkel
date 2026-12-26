@@ -12,6 +12,7 @@ import '../../../domain/models/text_clip.dart';
 import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/timeline/timeline_ops.dart';
 import '../../shared/custom_ratio_dialog.dart';
+import '../../shared/glass_widgets.dart';
 import '../editor_controller.dart';
 
 enum MobileToolKind {
@@ -93,16 +94,23 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-        border: Border(top: BorderSide(color: AppTheme.border)),
-      ),
+    return KosmoricGlass(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+      sigma: 16,
+      tint: AppTheme.glassSurfaceDialog,
       child: Column(
         children: <Widget>[
+          const SizedBox(height: 6),
+          Container(
+            width: 32,
+            height: 3.2,
+            decoration: BoxDecoration(
+              color: AppTheme.glassBorderTop,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
           SizedBox(
-            height: 44,
+            height: 40,
             child: Padding(
               padding: const EdgeInsets.only(left: 16, right: 8),
               child: Row(
@@ -116,20 +124,22 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
                     ),
                   ),
                   const Spacer(),
-                  IconButton(
-                    tooltip: 'Done',
-                    onPressed: widget.onDone,
-                    icon: const Icon(
-                      Icons.check,
-                      size: 20,
-                      color: AppTheme.accent,
+                  TactileScale(
+                    child: IconButton(
+                      tooltip: 'Done',
+                      onPressed: widget.onDone,
+                      icon: const Icon(
+                        Icons.check,
+                        size: 20,
+                        color: AppTheme.accent,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
           ),
-          const Divider(height: 1, color: AppTheme.border),
+          const Divider(height: 1, color: AppTheme.glassBorderBottom),
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -222,21 +232,21 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
   }
 
   Widget _buildCanvas(CutkelProject project) {
-    return Row(
-      children: CanvasBackgroundMode.values.map((mode) {
-        return Expanded(
-          child: Padding(
-            padding: EdgeInsets.only(
-              right: mode == CanvasBackgroundMode.values.last ? 0 : 8,
+    return GlidingGlassSegmentedControl<CanvasBackgroundMode>(
+      enableBlur: false,
+      borderRadius: 9,
+      segmentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      fontSize: 12,
+      selectedValue: project.canvasBackground,
+      onSelected: widget.controller.setCanvasBackground,
+      segments: CanvasBackgroundMode.values
+          .map(
+            (mode) => GlidingSegment<CanvasBackgroundMode>(
+              value: mode,
+              label: mode.label,
             ),
-            child: _chip(
-              mode.label,
-              project.canvasBackground == mode,
-              () => widget.controller.setCanvasBackground(mode),
-            ),
-          ),
-        );
-      }).toList(),
+          )
+          .toList(),
     );
   }
 
@@ -634,25 +644,25 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           ),
         ] else ...<Widget>[
           const SizedBox(height: 10),
-          Row(
-            children: KeyframeEasing.values.map((mode) {
-              final activeEasing = (near ?? sorted.first).easing;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: mode == KeyframeEasing.values.last ? 0 : 8,
+          GlidingGlassSegmentedControl<KeyframeEasing>(
+            enableBlur: false,
+            borderRadius: 8,
+            segmentPadding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            fontSize: 12,
+            selectedValue: (near ?? sorted.first).easing,
+            onSelected: (mode) => mutateActive(
+              (k) => k.copyWith(easing: mode),
+              recordUndo: true,
+            ),
+            segments: KeyframeEasing.values
+                .map(
+                  (mode) => GlidingSegment<KeyframeEasing>(
+                    value: mode,
+                    label: mode.label,
                   ),
-                  child: _chip(
-                    mode.label,
-                    activeEasing == mode,
-                    () => mutateActive(
-                      (k) => k.copyWith(easing: mode),
-                      recordUndo: true,
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
+                )
+                .toList(),
           ),
           const SizedBox(height: 10),
           _slider(
@@ -1282,29 +1292,31 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
         ),
         const SizedBox(height: 6),
-        Row(
-          children: OverlayTextAlign.values.map((align) {
-            final label = switch (align) {
-              OverlayTextAlign.left => 'Left',
-              OverlayTextAlign.center => 'Center',
-              OverlayTextAlign.right => 'Right',
-            };
-            return Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  right: align == OverlayTextAlign.values.last ? 0 : 8,
-                ),
-                child: _chip(
-                  label,
-                  c.alignment == align,
-                  () => widget.controller.updateTextClip(
-                    c.id,
-                    alignment: align,
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
+        GlidingGlassSegmentedControl<OverlayTextAlign>(
+          enableBlur: false,
+          borderRadius: 8,
+          segmentPadding:
+              const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          fontSize: 12,
+          selectedValue: c.alignment,
+          onSelected: (align) => widget.controller.updateTextClip(
+            c.id,
+            alignment: align,
+          ),
+          segments: const <GlidingSegment<OverlayTextAlign>>[
+            GlidingSegment<OverlayTextAlign>(
+              value: OverlayTextAlign.left,
+              label: 'Left',
+            ),
+            GlidingSegment<OverlayTextAlign>(
+              value: OverlayTextAlign.center,
+              label: 'Center',
+            ),
+            GlidingSegment<OverlayTextAlign>(
+              value: OverlayTextAlign.right,
+              label: 'Right',
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         const Text(
@@ -1442,25 +1454,27 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           ],
         ),
         const SizedBox(height: 12),
-        Row(
-          children: <Widget>[
-            _chip(
-              'Auto RTL',
-              c.isRtl == null,
-              () => widget.controller.updateTextClip(c.id, clearIsRtl: true),
-            ),
-            const SizedBox(width: 6),
-            _chip(
-              'RTL',
-              c.isRtl == true,
-              () => widget.controller.updateTextClip(c.id, isRtl: true),
-            ),
-            const SizedBox(width: 6),
-            _chip(
-              'LTR',
-              c.isRtl == false,
-              () => widget.controller.updateTextClip(c.id, isRtl: false),
-            ),
+        GlidingGlassSegmentedControl<String>(
+          enableBlur: false,
+          borderRadius: 8,
+          segmentPadding:
+              const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          fontSize: 12,
+          selectedValue:
+              c.isRtl == null ? 'auto' : (c.isRtl == true ? 'rtl' : 'ltr'),
+          onSelected: (mode) {
+            if (mode == 'auto') {
+              widget.controller.updateTextClip(c.id, clearIsRtl: true);
+            } else if (mode == 'rtl') {
+              widget.controller.updateTextClip(c.id, isRtl: true);
+            } else {
+              widget.controller.updateTextClip(c.id, isRtl: false);
+            }
+          },
+          segments: const <GlidingSegment<String>>[
+            GlidingSegment<String>(value: 'auto', label: 'Auto RTL'),
+            GlidingSegment<String>(value: 'rtl', label: 'RTL'),
+            GlidingSegment<String>(value: 'ltr', label: 'LTR'),
           ],
         ),
       ],
@@ -1556,25 +1570,29 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
   }
 
   Widget _chip(String label, bool active, VoidCallback onTap) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(7),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: active ? AppTheme.accent : AppTheme.elevated,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: active ? AppTheme.accent : AppTheme.border,
+    return TactileScale(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(7),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? AppTheme.accent : AppTheme.elevated,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: active ? AppTheme.accent : AppTheme.border,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            color: active ? AppTheme.onAccent : AppTheme.textPrimary,
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              color: active ? AppTheme.onAccent : AppTheme.textPrimary,
+            ),
           ),
         ),
       ),

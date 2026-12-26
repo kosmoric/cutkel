@@ -15,6 +15,7 @@ import '../../../domain/models/project.dart';
 import '../../../domain/models/text_clip.dart';
 import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/timeline/timeline_ops.dart';
+import '../../shared/glass_widgets.dart';
 import '../../timeline/timeline_painters.dart';
 import '../editor_controller.dart';
 
@@ -1385,21 +1386,21 @@ class _MobileTimelineState extends State<MobileTimeline> {
       child: Stack(
         clipBehavior: Clip.none,
         children: <Widget>[
-          // Subtle mode badge above the compact strip
+          // Subtle smoked-glass mode badge above the compact strip
           Positioned(
             left: 0,
             right: 0,
-            top: -24,
+            top: -25,
             child: IgnorePointer(
               child: Center(
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surface,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppTheme.borderStrong),
+                child: KosmoricGlass(
+                  borderRadius: BorderRadius.circular(11),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 3.5,
                   ),
+                  sigma: 12,
+                  tint: AppTheme.glassSurface,
                   child: Text(
                     'Drag to reorder · ${dstIdx + 1} / ${slots.length}',
                     style: AppTheme.monoStyle.copyWith(
@@ -2286,26 +2287,33 @@ class _MobileClipFrame extends StatelessWidget {
           ),
         ),
 
-        // Compact floating duration pill at top-left when selected/trimming.
+        // Compact smoked-glass floating duration pill at top-left when selected/trimming.
         if (durationLabel != null)
           Positioned(
             left: outwardPad + 2,
-            top: -17,
+            top: -18,
             child: IgnorePointer(
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                decoration: BoxDecoration(
-                  color: AppTheme.background.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: AppTheme.borderStrong, width: 0.8),
-                ),
-                child: Text(
-                  durationLabel!,
-                  style: AppTheme.monoStyle.copyWith(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.0, end: 1.0),
+                duration: const Duration(milliseconds: 140),
+                curve: Curves.easeOutCubic,
+                builder: (context, t, child) => Opacity(opacity: t, child: child),
+                child: KosmoricGlass(
+                  borderRadius: BorderRadius.circular(5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5.5,
+                    vertical: 1.5,
+                  ),
+                  sigma: 10,
+                  tint: AppTheme.glassSurface,
+                  showShadow: false,
+                  child: Text(
+                    durationLabel!,
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
                   ),
                 ),
               ),

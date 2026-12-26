@@ -15,13 +15,14 @@ import '../../domain/models/video_clip.dart';
 import '../../services/ffmpeg/ffmpeg_executor.dart';
 import '../../services/providers.dart';
 import '../../services/storage/settings_models.dart';
+import '../shared/glass_widgets.dart';
 
 Future<void> showExportDialog({
   required BuildContext context,
   required CutkelProject project,
   required String projectDir,
 }) {
-  return showDialog<void>(
+  return showKosmoricDialog<void>(
     context: context,
     barrierDismissible: false,
     builder: (_) => _ExportDialog(project: project, projectDir: projectDir),
@@ -122,7 +123,8 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
         ? (hasVideo || hasAudio)
         : hasVideo;
 
-    return AlertDialog(
+    return KosmoricGlassDialog(
+      maxWidth: 540,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       title: Row(
         children: <Widget>[
@@ -138,16 +140,13 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
         ],
       ),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 540),
-        child: SizedBox(
-          width: 500,
-          child: SingleChildScrollView(
-            child: _result != null
-                ? _buildDoneView(_result!)
-                : (_isExporting
-                    ? _buildProgressView()
-                    : _buildConfigView(dims, canExport)),
-          ),
+        constraints: const BoxConstraints(maxHeight: 540),
+        child: SingleChildScrollView(
+          child: _result != null
+              ? _buildDoneView(_result!)
+              : (_isExporting
+                  ? _buildProgressView()
+                  : _buildConfigView(dims, canExport)),
         ),
       ),
       actions: _buildActions(canExport),
@@ -200,29 +199,29 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
             ),
           ),
 
-        // Format Selector
+        // Format Selector (Gliding Glass Pill)
         _label('Format'),
         const SizedBox(height: 7),
-        Row(
-          children: ExportFormat.values.map((option) {
-            final selected = fmt == option;
-            return Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  right: option == ExportFormat.values.last ? 0 : 6,
-                ),
-                child: _choiceButton(
-                  title: option.label,
+        GlidingGlassSegmentedControl<ExportFormat>(
+          enableBlur: false,
+          borderRadius: 9,
+          segmentPadding:
+              const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          fontSize: 12.5,
+          subtitleFontSize: 9.5,
+          selectedValue: fmt,
+          onSelected: (option) => setState(
+            () => _settings = _settings.copyWith(format: option),
+          ),
+          segments: ExportFormat.values
+              .map(
+                (option) => GlidingSegment<ExportFormat>(
+                  value: option,
+                  label: option.label,
                   subtitle: option.subtitle,
-                  selected: selected,
-                  compact: true,
-                  onTap: () => setState(
-                    () => _settings = _settings.copyWith(format: option),
-                  ),
                 ),
-              ),
-            );
-          }).toList(),
+              )
+              .toList(),
         ),
 
         // Resolution Selector (MP4 & GIF)
@@ -234,26 +233,26 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
                 : 'Resolution',
           ),
           const SizedBox(height: 7),
-          Row(
-            children: ExportResolution.values.map((res) {
-              final selected = _settings.resolution == res;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: res == ExportResolution.values.last ? 0 : 6,
-                  ),
-                  child: _choiceButton(
-                    title: res.label,
+          GlidingGlassSegmentedControl<ExportResolution>(
+            enableBlur: false,
+            borderRadius: 9,
+            segmentPadding:
+                const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            fontSize: 12.5,
+            subtitleFontSize: 9.5,
+            selectedValue: _settings.resolution,
+            onSelected: (res) => setState(
+              () => _settings = _settings.copyWith(resolution: res),
+            ),
+            segments: ExportResolution.values
+                .map(
+                  (res) => GlidingSegment<ExportResolution>(
+                    value: res,
+                    label: res.label,
                     subtitle: res.subtitle,
-                    selected: selected,
-                    compact: true,
-                    onTap: () => setState(
-                      () => _settings = _settings.copyWith(resolution: res),
-                    ),
                   ),
-                ),
-              );
-            }).toList(),
+                )
+                .toList(),
           ),
         ],
 
@@ -262,51 +261,67 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
           const SizedBox(height: 16),
           _label('Frame Rate'),
           const SizedBox(height: 7),
-          Row(
-            children: <int>[24, 30, 60].map((fps) {
-              final selected = _settings.fps == fps;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(right: fps == 60 ? 0 : 6),
-                  child: _choiceButton(
-                    title: '$fps FPS',
-                    subtitle: fps == 24
-                        ? 'Cinema'
-                        : (fps == 30 ? 'Standard' : 'Smooth'),
-                    selected: selected,
-                    compact: true,
-                    onTap: () => setState(
-                      () => _settings = _settings.copyWith(fps: fps),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
+          GlidingGlassSegmentedControl<int>(
+            enableBlur: false,
+            borderRadius: 9,
+            segmentPadding:
+                const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            fontSize: 12.5,
+            subtitleFontSize: 9.5,
+            selectedValue: _settings.fps,
+            onSelected: (fps) => setState(
+              () => _settings = _settings.copyWith(fps: fps),
+            ),
+            segments: const <GlidingSegment<int>>[
+              GlidingSegment<int>(
+                value: 24,
+                label: '24 FPS',
+                subtitle: 'Cinema',
+              ),
+              GlidingSegment<int>(
+                value: 30,
+                label: '30 FPS',
+                subtitle: 'Standard',
+              ),
+              GlidingSegment<int>(
+                value: 60,
+                label: '60 FPS',
+                subtitle: 'Smooth',
+              ),
+            ],
           ),
         ] else if (fmt == ExportFormat.gif) ...<Widget>[
           const SizedBox(height: 16),
           _label('GIF Frame Rate'),
           const SizedBox(height: 7),
-          Row(
-            children: <int>[10, 15, 24].map((fps) {
-              final selected = _settings.gifFps == fps;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(right: fps == 24 ? 0 : 6),
-                  child: _choiceButton(
-                    title: '$fps FPS',
-                    subtitle: fps == 10
-                        ? 'Smallest'
-                        : (fps == 15 ? 'Balanced' : 'Fluid'),
-                    selected: selected,
-                    compact: true,
-                    onTap: () => setState(
-                      () => _settings = _settings.copyWith(gifFps: fps),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
+          GlidingGlassSegmentedControl<int>(
+            enableBlur: false,
+            borderRadius: 9,
+            segmentPadding:
+                const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            fontSize: 12.5,
+            subtitleFontSize: 9.5,
+            selectedValue: _settings.gifFps,
+            onSelected: (fps) => setState(
+              () => _settings = _settings.copyWith(gifFps: fps),
+            ),
+            segments: const <GlidingSegment<int>>[
+              GlidingSegment<int>(
+                value: 10,
+                label: '10 FPS',
+                subtitle: 'Smallest',
+              ),
+              GlidingSegment<int>(
+                value: 15,
+                label: '15 FPS',
+                subtitle: 'Balanced',
+              ),
+              GlidingSegment<int>(
+                value: 24,
+                label: '24 FPS',
+                subtitle: 'Fluid',
+              ),
+            ],
           ),
         ],
 
@@ -332,50 +347,30 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
             ],
           ),
           const SizedBox(height: 7),
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: AppTheme.background,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.border),
+          GlidingGlassSegmentedControl<ExportQuality>(
+            enableBlur: false,
+            borderRadius: 8,
+            segmentPadding:
+                const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            fontSize: 11.5,
+            selectedValue: fmt != ExportFormat.mp4 &&
+                    _settings.quality == ExportQuality.custom
+                ? ExportQuality.balanced
+                : _settings.quality,
+            onSelected: (q) => setState(
+              () => _settings = _settings.copyWith(quality: q),
             ),
-            child: Row(
-              children: ExportQuality.values
-                  .where((q) => fmt == ExportFormat.mp4 || q != ExportQuality.custom)
-                  .map((q) {
-                final active = _settings.quality == q;
-                return Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: () => setState(
-                      () => _settings = _settings.copyWith(quality: q),
-                    ),
-                    child: Container(
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(vertical: 7),
-                      decoration: BoxDecoration(
-                        color: active ? AppTheme.accent : Colors.transparent,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          q.label,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight:
-                                active ? FontWeight.w600 : FontWeight.w500,
-                            color: active
-                                ? AppTheme.onAccent
-                                : AppTheme.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ),
+            segments: ExportQuality.values
+                .where(
+                  (q) => fmt == ExportFormat.mp4 || q != ExportQuality.custom,
+                )
+                .map(
+                  (q) => GlidingSegment<ExportQuality>(
+                    value: q,
+                    label: q.label,
                   ),
-                );
-              }).toList(),
-            ),
+                )
+                .toList(),
           ),
           if (fmt == ExportFormat.mp4 &&
               _settings.quality == ExportQuality.custom) ...<Widget>[
@@ -698,10 +693,13 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
         onPressed: () => Navigator.of(context).pop(),
         child: const Text('Cancel'),
       ),
-      FilledButton.icon(
-        onPressed: canExport && _outputDir != null ? _startExport : null,
-        icon: const Icon(Icons.ios_share, size: 16),
-        label: Text('Export ${_settings.format.label}'),
+      TactileScale(
+        enabled: canExport && _outputDir != null,
+        child: FilledButton.icon(
+          onPressed: canExport && _outputDir != null ? _startExport : null,
+          icon: const Icon(Icons.ios_share, size: 16),
+          label: Text('Export ${_settings.format.label}'),
+        ),
       ),
     ];
   }
@@ -714,60 +712,6 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
           color: AppTheme.textSecondary,
         ),
       );
-
-  Widget _choiceButton({
-    required String title,
-    required String subtitle,
-    required bool selected,
-    required VoidCallback onTap,
-    bool compact = false,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: onTap,
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          vertical: compact ? 9 : 11,
-          horizontal: compact ? 6 : 12,
-        ),
-        decoration: BoxDecoration(
-          color: selected ? AppTheme.accent : AppTheme.elevated,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? AppTheme.accent : AppTheme.border,
-          ),
-        ),
-        child: Column(
-          children: <Widget>[
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                title,
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: compact ? 12.5 : 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: selected ? AppTheme.onAccent : AppTheme.textPrimary,
-                ),
-              ),
-            ),
-            const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                subtitle,
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: compact ? 9.5 : 10.5,
-                  color: selected ? AppTheme.onAccent : AppTheme.textMuted,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   Future<void> _pickFolder() async {
     final dir = await ref

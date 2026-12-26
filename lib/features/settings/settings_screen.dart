@@ -9,13 +9,13 @@ import '../../core/theme/app_theme.dart';
 import '../../services/providers.dart';
 import '../../services/storage/settings_models.dart';
 import '../shared/cutkel_logo.dart';
+import '../shared/glass_widgets.dart';
 
 /// Opens Cutkel's full minimalist monochrome Settings & About screen.
 Future<void> openCutkelSettingsScreen(BuildContext context) {
-  return Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => const SettingsScreen(),
-    ),
+  return pushKosmoricRoute<void>(
+    context,
+    const SettingsScreen(),
   );
 }
 
@@ -135,7 +135,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: Column(
         children: <Widget>[
           _buildTopBar(context),
-          const Divider(height: 1, color: AppTheme.border),
           Expanded(
             child: SafeArea(
               top: false,
@@ -218,8 +217,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
-    return ColoredBox(
-      color: AppTheme.surface,
+    return KosmoricGlass(
+      borderRadius: BorderRadius.zero,
+      bottomEdgeOnly: true,
+      showShadow: false,
+      sigma: 14,
+      tint: AppTheme.glassSurface,
       child: SafeArea(
         bottom: false,
         child: Container(

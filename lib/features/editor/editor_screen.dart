@@ -15,6 +15,7 @@ import '../export/export_dialog.dart';
 import '../settings/settings_screen.dart';
 import '../shared/custom_ratio_dialog.dart';
 import '../shared/cutkel_logo.dart';
+import '../shared/glass_widgets.dart';
 import '../timeline/timeline_panel.dart';
 import 'editor_controller.dart';
 import 'mobile/mobile_editor_shell.dart';
@@ -43,6 +44,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   final FocusNode _shortcutFocus = FocusNode();
 
   int _activeDrawerTab = 0; // 0 = Media, 1 = Text, 2 = Audio
+  bool _isMediaBinCollapsed = false;
   double _timelineHeight = 334;
   String? _lastShownError;
   String? _lastShownStatus;
@@ -294,14 +296,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             final isCompact = constraints.maxWidth < 940;
             return Column(
               children: <Widget>[
-                ColoredBox(
-                  color: AppTheme.surface,
+                KosmoricGlass(
+                  borderRadius: BorderRadius.zero,
+                  bottomEdgeOnly: true,
+                  showShadow: false,
+                  sigma: 14,
+                  tint: AppTheme.glassSurface,
                   child: SafeArea(
                     bottom: false,
                     child: _buildTopBar(state, compact: isCompact),
                   ),
                 ),
-                const Divider(height: 1, color: AppTheme.border),
                 if (isCompact)
                   Expanded(
                     child: ColoredBox(
@@ -337,15 +342,29 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             children: <Widget>[
               _buildLeftRail(),
               const VerticalDivider(width: 1, color: AppTheme.border),
-              MediaBinPanel(
-                controller: _controller,
-                editorState: state,
-                activeTab: _activeDrawerTab,
-                onAddText: _addTextAtPlayhead,
-                onOpenVoiceover: _openVoiceoverRecorder,
-                currentPlayheadMs: () => _previewEngine.playheadMs.value,
+              ClipRect(
+                child: AnimatedAlign(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.centerLeft,
+                  widthFactor: _isMediaBinCollapsed ? 0.0 : 1.0,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      MediaBinPanel(
+                        controller: _controller,
+                        editorState: state,
+                        activeTab: _activeDrawerTab,
+                        onAddText: _addTextAtPlayhead,
+                        onOpenVoiceover: _openVoiceoverRecorder,
+                        currentPlayheadMs: () => _previewEngine.playheadMs.value,
+                      ),
+                      const VerticalDivider(width: 1, color: AppTheme.border),
+                    ],
+                  ),
+                ),
               ),
-              const VerticalDivider(width: 1, color: AppTheme.border),
               Expanded(
                 child: PreviewStage(
                   previewEngine: _previewEngine,
@@ -505,35 +524,36 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Future<void> _openMobileDrawerSheet(int tab) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppTheme.surface,
+      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-        side: BorderSide(color: AppTheme.border),
-      ),
       builder: (_) => FractionallySizedBox(
         heightFactor: 0.72,
-        child: ListenableBuilder(
-          listenable: _controller,
-          builder: (ctx, _) {
-            final s = _controller.state;
-            if (s == null) return const SizedBox.shrink();
-            return MediaBinPanel(
-              controller: _controller,
-              editorState: s,
-              activeTab: tab,
-              fullWidth: true,
-              onAddText: () {
-                _addTextAtPlayhead();
-                Navigator.of(ctx).pop();
-              },
-              onOpenVoiceover: () {
-                Navigator.of(ctx).pop();
-                unawaited(_openVoiceoverRecorder());
-              },
-              currentPlayheadMs: () => _previewEngine.playheadMs.value,
-            );
-          },
+        child: KosmoricGlass(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+          sigma: 16,
+          tint: AppTheme.glassSurfaceDialog,
+          child: ListenableBuilder(
+            listenable: _controller,
+            builder: (ctx, _) {
+              final s = _controller.state;
+              if (s == null) return const SizedBox.shrink();
+              return MediaBinPanel(
+                controller: _controller,
+                editorState: s,
+                activeTab: tab,
+                fullWidth: true,
+                onAddText: () {
+                  _addTextAtPlayhead();
+                  Navigator.of(ctx).pop();
+                },
+                onOpenVoiceover: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_openVoiceoverRecorder());
+                },
+                currentPlayheadMs: () => _previewEngine.playheadMs.value,
+              );
+            },
+          ),
         ),
       ),
     );
@@ -542,31 +562,32 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Future<void> _openMobileInspectorSheet() async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppTheme.surface,
+      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-        side: BorderSide(color: AppTheme.border),
-      ),
       builder: (_) => FractionallySizedBox(
         heightFactor: 0.78,
-        child: ListenableBuilder(
-          listenable: _controller,
-          builder: (ctx, _) {
-            final s = _controller.state;
-            if (s == null) return const SizedBox.shrink();
-            return ValueListenableBuilder<int>(
-              valueListenable: _previewEngine.playheadMs,
-              builder: (_, ms, _) => ClipInspectorPanel(
-                controller: _controller,
-                editorState: s,
-                playheadMs: ms,
-                fullWidth: true,
-                onSeek: (target) =>
-                    unawaited(_previewEngine.seekTo(target, exact: true)),
-              ),
-            );
-          },
+        child: KosmoricGlass(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+          sigma: 16,
+          tint: AppTheme.glassSurfaceDialog,
+          child: ListenableBuilder(
+            listenable: _controller,
+            builder: (ctx, _) {
+              final s = _controller.state;
+              if (s == null) return const SizedBox.shrink();
+              return ValueListenableBuilder<int>(
+                valueListenable: _previewEngine.playheadMs,
+                builder: (_, ms, _) => ClipInspectorPanel(
+                  controller: _controller,
+                  editorState: s,
+                  playheadMs: ms,
+                  fullWidth: true,
+                  onSeek: (target) =>
+                      unawaited(_previewEngine.seekTo(target, exact: true)),
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -574,12 +595,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
 
   Widget _buildTopBar(EditorState state, {required bool compact}) {
     final project = state.project;
-    return Container(
+    final isOverflowRatio = const <AspectRatioPreset>{
+      AspectRatioPreset.portrait4x5,
+      AspectRatioPreset.classic4x3,
+      AspectRatioPreset.cinema21x9,
+      AspectRatioPreset.custom,
+    }.contains(project.aspectRatio);
+    final selectedRatioKey = switch (project.aspectRatio) {
+      AspectRatioPreset.landscape16x9 => '16:9',
+      AspectRatioPreset.portrait9x16 => '9:16',
+      AspectRatioPreset.square1x1 => '1:1',
+      _ => 'more',
+    };
+
+    return SizedBox(
       height: 50,
-      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12),
-      color: AppTheme.surface,
-      child: Row(
-        children: <Widget>[
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12),
+        child: Row(
+          children: <Widget>[
           IconButton(
             tooltip: 'Back to Projects',
             visualDensity: VisualDensity.compact,
@@ -640,138 +674,71 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             ),
           ],
           const Spacer(),
-          // Aspect ratio segmented switcher + overflow ratios (desktop)
+          // Gliding liquid-glass aspect ratio switcher + overflow ratios (desktop)
           if (!compact) ...<Widget>[
-            Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: AppTheme.background,
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: AppTheme.border),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  for (final preset in const <AspectRatioPreset>[
-                    AspectRatioPreset.landscape16x9,
-                    AspectRatioPreset.portrait9x16,
-                    AspectRatioPreset.square1x1,
-                  ])
-                    InkWell(
-                      borderRadius: BorderRadius.circular(5),
-                      onTap: () => _controller.setAspectRatio(preset),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
+            GlidingGlassSegmentedControl<String>(
+              expanded: false,
+              segmentWidth: 56,
+              borderRadius: 8,
+              padding: const EdgeInsets.all(2.5),
+              segmentPadding:
+                  const EdgeInsets.symmetric(horizontal: 4, vertical: 4.5),
+              fontSize: 11,
+              selectedValue: selectedRatioKey,
+              onSelected: (key) {
+                switch (key) {
+                  case '16:9':
+                    _controller.setAspectRatio(AspectRatioPreset.landscape16x9);
+                  case '9:16':
+                    _controller.setAspectRatio(AspectRatioPreset.portrait9x16);
+                  case '1:1':
+                    _controller.setAspectRatio(AspectRatioPreset.square1x1);
+                }
+              },
+              segments: <GlidingSegment<String>>[
+                const GlidingSegment<String>(value: '16:9', label: '16:9'),
+                const GlidingSegment<String>(value: '9:16', label: '9:16'),
+                const GlidingSegment<String>(value: '1:1', label: '1:1'),
+                GlidingSegment<String>(
+                  value: 'more',
+                  label: isOverflowRatio ? project.aspectRatioLabel : 'More',
+                  trailingIcon: Icons.arrow_drop_down,
+                  customWrapper: (ctx, selected, child) {
+                    return PopupMenuButton<AspectRatioPreset>(
+                      tooltip: 'More aspect ratios (4:5, 4:3, 21:9, Custom)',
+                      initialValue: project.aspectRatio,
+                      onSelected: (p) {
+                        if (p == AspectRatioPreset.custom) {
+                          _promptCustomAspectRatio(project);
+                        } else {
+                          _controller.setAspectRatio(p);
+                        }
+                      },
+                      itemBuilder: (_) =>
+                          const <PopupMenuEntry<AspectRatioPreset>>[
+                        PopupMenuItem(
+                          value: AspectRatioPreset.portrait4x5,
+                          child: Text('4:5 · Social'),
                         ),
-                        decoration: BoxDecoration(
-                          color: project.aspectRatio == preset
-                              ? AppTheme.accent
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(5),
+                        PopupMenuItem(
+                          value: AspectRatioPreset.classic4x3,
+                          child: Text('4:3 · Classic'),
                         ),
-                        child: Text(
-                          preset.label,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: project.aspectRatio == preset
-                                ? AppTheme.onAccent
-                                : AppTheme.textMuted,
-                          ),
+                        PopupMenuItem(
+                          value: AspectRatioPreset.cinema21x9,
+                          child: Text('21:9 · Cinema'),
                         ),
-                      ),
-                    ),
-                  PopupMenuButton<AspectRatioPreset>(
-                    tooltip: 'More aspect ratios (4:5, 4:3, 21:9, Custom)',
-                    initialValue: project.aspectRatio,
-                    onSelected: (p) {
-                      if (p == AspectRatioPreset.custom) {
-                        _promptCustomAspectRatio(project);
-                      } else {
-                        _controller.setAspectRatio(p);
-                      }
-                    },
-                    itemBuilder: (_) => const <PopupMenuEntry<AspectRatioPreset>>[
-                      PopupMenuItem(
-                        value: AspectRatioPreset.portrait4x5,
-                        child: Text('4:5 · Social'),
-                      ),
-                      PopupMenuItem(
-                        value: AspectRatioPreset.classic4x3,
-                        child: Text('4:3 · Classic'),
-                      ),
-                      PopupMenuItem(
-                        value: AspectRatioPreset.cinema21x9,
-                        child: Text('21:9 · Cinema'),
-                      ),
-                      PopupMenuDivider(height: 1),
-                      PopupMenuItem(
-                        value: AspectRatioPreset.custom,
-                        child: Text('Custom W:H...'),
-                      ),
-                    ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const <AspectRatioPreset>{
-                          AspectRatioPreset.portrait4x5,
-                          AspectRatioPreset.classic4x3,
-                          AspectRatioPreset.cinema21x9,
-                          AspectRatioPreset.custom,
-                        }.contains(project.aspectRatio)
-                            ? AppTheme.accent
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            const <AspectRatioPreset>{
-                              AspectRatioPreset.portrait4x5,
-                              AspectRatioPreset.classic4x3,
-                              AspectRatioPreset.cinema21x9,
-                              AspectRatioPreset.custom,
-                            }.contains(project.aspectRatio)
-                                ? project.aspectRatioLabel
-                                : 'More',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: const <AspectRatioPreset>{
-                                AspectRatioPreset.portrait4x5,
-                                AspectRatioPreset.classic4x3,
-                                AspectRatioPreset.cinema21x9,
-                                AspectRatioPreset.custom,
-                              }.contains(project.aspectRatio)
-                                  ? AppTheme.onAccent
-                                  : AppTheme.textMuted,
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.arrow_drop_down,
-                            size: 14,
-                            color: const <AspectRatioPreset>{
-                              AspectRatioPreset.portrait4x5,
-                              AspectRatioPreset.classic4x3,
-                              AspectRatioPreset.cinema21x9,
-                              AspectRatioPreset.custom,
-                            }.contains(project.aspectRatio)
-                                ? AppTheme.onAccent
-                                : AppTheme.textMuted,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+                        PopupMenuDivider(height: 1),
+                        PopupMenuItem(
+                          value: AspectRatioPreset.custom,
+                          child: Text('Custom W:H...'),
+                        ),
+                      ],
+                      child: Center(child: child),
+                    );
+                  },
+                ),
+              ],
             ),
             const SizedBox(width: 8),
           ],
@@ -802,83 +769,212 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             ),
           ],
           const SizedBox(width: 6),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? 10 : 14,
-                vertical: 8,
+          TactileScale(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 10 : 14,
+                  vertical: 8,
+                ),
+                minimumSize: const Size(0, 34),
               ),
-              minimumSize: const Size(0, 34),
+              onPressed: () async {
+                await _previewEngine.pause();
+                await _controller.saveNow();
+                if (!mounted) return;
+                await showExportDialog(
+                  context: context,
+                  project: _controller.state!.project,
+                  projectDir: _controller.state!.projectDir,
+                );
+              },
+              icon: const Icon(Icons.ios_share, size: 15),
+              label: const Text('Export'),
             ),
-            onPressed: () async {
-              await _previewEngine.pause();
-              await _controller.saveNow();
-              if (!mounted) return;
-              await showExportDialog(
-                context: context,
-                project: _controller.state!.project,
-                projectDir: _controller.state!.projectDir,
-              );
-            },
-            icon: const Icon(Icons.ios_share, size: 15),
-            label: const Text('Export'),
           ),
         ],
+      ),
       ),
     );
   }
 
   Widget _buildLeftRail() {
+    const double itemH = 52.0;
+    const double gap = 6.0;
+
     return Container(
-      width: 58,
+      width: 62,
       color: AppTheme.background,
-      padding: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
       child: Column(
         children: <Widget>[
-          _railItem(0, Icons.perm_media_outlined, 'Media'),
-          const SizedBox(height: 8),
-          _railItem(1, Icons.text_fields, 'Text'),
-          const SizedBox(height: 8),
-          _railItem(2, Icons.graphic_eq, 'Audio'),
+          KosmoricGlass(
+            borderRadius: BorderRadius.circular(14),
+            padding: const EdgeInsets.all(4),
+            sigma: 14,
+            tint: AppTheme.glassSurface,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                SizedBox(
+                  width: 42,
+                  height: (itemH * 3) + (gap * 2),
+                  child: Stack(
+                    children: <Widget>[
+                      // Gliding vertical liquid active indicator
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 250),
+                        curve: const Cubic(0.22, 1.08, 0.36, 1.0),
+                        top: _activeDrawerTab * (itemH + gap),
+                        left: 0,
+                        right: 0,
+                        height: itemH,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOutCubic,
+                          decoration: BoxDecoration(
+                            color: _isMediaBinCollapsed
+                                ? AppTheme.elevated
+                                : AppTheme.accent,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _isMediaBinCollapsed
+                                  ? AppTheme.borderStrong
+                                  : AppTheme.accent,
+                            ),
+                            boxShadow: _isMediaBinCollapsed
+                                ? null
+                                : const <BoxShadow>[
+                                    BoxShadow(
+                                      color: Color(0x40000000),
+                                      blurRadius: 10,
+                                      offset: Offset(0, 3),
+                                    ),
+                                  ],
+                          ),
+                        ),
+                      ),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          _railItem(
+                            0,
+                            Icons.perm_media_outlined,
+                            'Media',
+                            height: itemH,
+                          ),
+                          const SizedBox(height: gap),
+                          _railItem(
+                            1,
+                            Icons.text_fields,
+                            'Text',
+                            height: itemH,
+                          ),
+                          const SizedBox(height: gap),
+                          _railItem(
+                            2,
+                            Icons.graphic_eq,
+                            'Audio',
+                            height: itemH,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  height: 1,
+                  width: 30,
+                  color: AppTheme.glassBorderTop,
+                ),
+                const SizedBox(height: 5),
+                _GlassRailTooltip(
+                  label: _isMediaBinCollapsed
+                      ? 'Expand media panel'
+                      : 'Collapse media panel',
+                  child: TactileScale(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => setState(
+                        () => _isMediaBinCollapsed = !_isMediaBinCollapsed,
+                      ),
+                      child: SizedBox(
+                        width: 42,
+                        height: 30,
+                        child: Center(
+                          child: AnimatedRotation(
+                            turns: _isMediaBinCollapsed ? 0.5 : 0.0,
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            child: const Icon(
+                              Icons.chevron_left,
+                              size: 17,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _railItem(int index, IconData icon, String label) {
+  Widget _railItem(
+    int index,
+    IconData icon,
+    String label, {
+    required double height,
+  }) {
     final active = _activeDrawerTab == index;
-    return Tooltip(
-      message: label,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => setState(() => _activeDrawerTab = index),
-        child: Container(
-          width: 44,
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          decoration: BoxDecoration(
-            color: active ? AppTheme.elevated : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            border: active
-                ? Border.all(color: AppTheme.accent, width: 1)
-                : Border.all(color: Colors.transparent),
-          ),
-          child: Column(
-            children: <Widget>[
-              Icon(
-                icon,
-                size: 18,
-                color: active ? AppTheme.textPrimary : AppTheme.textMuted,
-              ),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w500,
-                  color: active ? AppTheme.textPrimary : AppTheme.textMuted,
+    final darkOnWhite = active && !_isMediaBinCollapsed;
+    final fg = darkOnWhite
+        ? AppTheme.onAccent
+        : (active ? AppTheme.textPrimary : AppTheme.textSecondary);
+
+    return _GlassRailTooltip(
+      label: active && !_isMediaBinCollapsed ? '$label (click to hide)' : label,
+      child: TactileScale(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() {
+              if (_activeDrawerTab == index) {
+                _isMediaBinCollapsed = !_isMediaBinCollapsed;
+              } else {
+                _activeDrawerTab = index;
+                _isMediaBinCollapsed = false;
+              }
+            });
+          },
+          child: SizedBox(
+            width: 42,
+            height: height,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(icon, size: 18, color: fg),
+                const SizedBox(height: 3),
+                AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 9.5,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    color: fg,
+                  ),
+                  child: Text(label),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -936,26 +1032,26 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
 
   Future<void> _promptRename(String currentName) async {
     final ctrl = TextEditingController(text: currentName);
-    final ok = await showDialog<bool>(
+    final ok = await showKosmoricDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => KosmoricGlassDialog(
+        maxWidth: 360,
         title: const Text('Rename Project'),
-        content: SizedBox(
-          width: 320,
-          child: TextField(
-            controller: ctrl,
-            autofocus: true,
-            onSubmitted: (_) => Navigator.of(ctx).pop(true),
-          ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          onSubmitted: (_) => Navigator.of(ctx).pop(true),
         ),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Save'),
+          TactileScale(
+            child: FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Save'),
+            ),
           ),
         ],
       ),
@@ -964,5 +1060,118 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       _controller.renameProject(ctrl.text.trim());
     }
     ctrl.dispose();
+  }
+}
+
+/// Crisp frosted-glass floating tooltip for desktop left rail items with a
+/// subtle fade + horizontal slide entrance.
+class _GlassRailTooltip extends StatefulWidget {
+  const _GlassRailTooltip({
+    required this.label,
+    required this.child,
+  });
+
+  final String label;
+  final Widget child;
+
+  @override
+  State<_GlassRailTooltip> createState() => _GlassRailTooltipState();
+}
+
+class _GlassRailTooltipState extends State<_GlassRailTooltip> {
+  final LayerLink _link = LayerLink();
+  final OverlayPortalController _portal = OverlayPortalController();
+  Timer? _hoverTimer;
+  bool _visible = false;
+
+  void _onEnter() {
+    _hoverTimer?.cancel();
+    _hoverTimer = Timer(const Duration(milliseconds: 260), () {
+      if (!mounted) return;
+      if (!_portal.isShowing) _portal.show();
+      setState(() => _visible = true);
+    });
+  }
+
+  void _onExit() {
+    _hoverTimer?.cancel();
+    if (_visible && mounted) {
+      setState(() => _visible = false);
+    }
+    if (_portal.isShowing) {
+      _portal.hide();
+    }
+  }
+
+  @override
+  void dispose() {
+    _hoverTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _portal,
+        overlayChildBuilder: (context) {
+          return Positioned(
+            left: 0,
+            top: 0,
+            child: CompositedTransformFollower(
+              link: _link,
+              showWhenUnlinked: false,
+              targetAnchor: Alignment.centerRight,
+              followerAnchor: Alignment.centerLeft,
+              offset: const Offset(10, 0),
+              child: IgnorePointer(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0.0, end: _visible ? 1.0 : 0.0),
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, t, child) {
+                    return Opacity(
+                      opacity: t,
+                      child: Transform.translate(
+                        offset: Offset((1.0 - t) * -5.0, 0),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: KosmoricGlass(
+                    borderRadius: BorderRadius.circular(7),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    sigma: 12,
+                    tint: AppTheme.glassSurfaceDialog,
+                    child: Text(
+                      widget.label,
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+        child: MouseRegion(
+          onEnter: (_) => _onEnter(),
+          onExit: (_) => _onExit(),
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => _onExit(),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
   }
 }

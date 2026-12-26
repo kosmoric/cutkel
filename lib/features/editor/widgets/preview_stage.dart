@@ -16,6 +16,7 @@ import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/timeline/timeline_ops.dart';
 import '../../../services/ffmpeg/text_overlay_rasterizer.dart';
 import '../../../services/preview/preview_engine.dart';
+import '../../shared/glass_widgets.dart';
 import '../editor_controller.dart';
 
 class PreviewStage extends StatefulWidget {
@@ -1053,41 +1054,47 @@ class _PreviewStageState extends State<PreviewStage> {
                     ),
                   ),
 
-                  // Floating monochrome angle pill while rotating (`0°`, `30°`)
-                  if (_activeAngleDeg != null)
-                    Positioned(
-                      top: 10,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: Center(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppTheme.surface.withValues(alpha: 0.94),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: _angleSnapped
-                                    ? AppTheme.accent
-                                    : AppTheme.borderStrong,
-                                width: 1,
-                              ),
-                            ),
-                            child: Text(
-                              '${_activeAngleDeg!.round()}°',
-                              style: AppTheme.monoStyle.copyWith(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textPrimary,
-                              ),
-                            ),
-                          ),
+                  // Floating smoked-glass angle pill while rotating (`0°`, `30°`)
+                  Positioned(
+                    top: 10,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 160),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          child: _activeAngleDeg != null
+                              ? KosmoricGlass(
+                                  key: const ValueKey<String>('angle_pill'),
+                                  borderRadius: BorderRadius.circular(14),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 4.5,
+                                  ),
+                                  sigma: 12,
+                                  tint: AppTheme.glassSurface,
+                                  topBorderColor: _angleSnapped
+                                      ? AppTheme.accent
+                                      : AppTheme.glassBorderTop,
+                                  bottomBorderColor: _angleSnapped
+                                      ? AppTheme.accent
+                                      : AppTheme.glassBorderBottom,
+                                  child: Text(
+                                    '${_activeAngleDeg!.round()}°',
+                                    style: AppTheme.monoStyle.copyWith(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
                         ),
                       ),
                     ),
+                  ),
                 ],
               ),
             ),
