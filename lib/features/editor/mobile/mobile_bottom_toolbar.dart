@@ -87,16 +87,22 @@ class MobileBottomToolbar extends StatelessWidget {
             icon: Icons.speed_outlined,
             label: 'Speed',
           ),
-          const MobileToolItem(
-            id: 'volume',
-            icon: Icons.volume_up_outlined,
-            label: 'Volume',
-          ),
-          if (sel.track == TrackKind.video)
+          if (sel.track == TrackKind.video) ...<MobileToolItem>[
+            const MobileToolItem(
+              id: 'volume',
+              icon: Icons.volume_up_outlined,
+              label: 'Volume',
+            ),
             const MobileToolItem(
               id: 'fade',
               icon: Icons.graphic_eq,
               label: 'Fade',
+            ),
+          ] else
+            const MobileToolItem(
+              id: 'opacity',
+              icon: Icons.opacity_outlined,
+              label: 'Opacity',
             ),
           const MobileToolItem(
             id: 'crop',
@@ -176,33 +182,40 @@ class MobileBottomToolbar extends StatelessWidget {
             label: 'Delete',
           ),
         ],
-      TrackKind.text || TrackKind.subtitle => const <MobileToolItem>[
-          MobileToolItem(
+      TrackKind.text || TrackKind.subtitle => <MobileToolItem>[
+          const MobileToolItem(
             id: 'edit_text',
             icon: Icons.edit_outlined,
             label: 'Edit',
           ),
-          MobileToolItem(
+          const MobileToolItem(
             id: 'style',
             icon: Icons.format_color_text,
             label: 'Style',
           ),
-          MobileToolItem(
+          const MobileToolItem(
             id: 'font',
             icon: Icons.font_download_outlined,
             label: 'Font',
           ),
-          MobileToolItem(
-            id: 'animate',
-            icon: Icons.animation_outlined,
-            label: 'Animate',
-          ),
-          MobileToolItem(
+          if (sel.track == TrackKind.text) ...<MobileToolItem>[
+            const MobileToolItem(
+              id: 'animate',
+              icon: Icons.animation_outlined,
+              label: 'Animate',
+            ),
+            const MobileToolItem(
+              id: 'keyframe',
+              icon: Icons.diamond_outlined,
+              label: 'Keyframe',
+            ),
+          ],
+          const MobileToolItem(
             id: 'split',
             icon: Icons.content_cut,
             label: 'Split',
           ),
-          MobileToolItem(
+          const MobileToolItem(
             id: 'delete',
             icon: Icons.delete_outline,
             label: 'Delete',

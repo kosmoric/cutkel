@@ -473,6 +473,7 @@ class EditorSessionController extends ChangeNotifier {
   Future<void> importMedia({
     MediaImportFilter filter = MediaImportFilter.all,
     bool autoAddToTimeline = false,
+    bool addAsOverlay = false,
     int playheadMs = 0,
   }) async {
     final s = _state;
@@ -533,9 +534,33 @@ class EditorSessionController extends ChangeNotifier {
 
       if (autoAddToTimeline) {
         for (final asset in addedAssets) {
-          final added = _appendAsset(updatedProject, asset, atMs: playheadMs);
-          updatedProject = added.project;
-          newSelection = added.selection;
+          if (addAsOverlay && asset.isVisual) {
+            final clipId = _uuid.v4();
+            final duration = asset.type == MediaAssetType.image
+                ? EditorConstants.defaultImageDurationMs
+                : asset.durationMs;
+            final overlayClip = OverlayClip(
+              id: clipId,
+              assetId: asset.id,
+              timelineStartMs: playheadMs < 0 ? 0 : playheadMs,
+              sourceInMs: 0,
+              sourceOutMs: duration,
+            );
+            updatedProject = updatedProject.copyWith(
+              overlayClips: <OverlayClip>[
+                ...updatedProject.overlayClips,
+                overlayClip,
+              ],
+            );
+            newSelection = SelectedClipRef(
+              track: TrackKind.overlay,
+              clipId: clipId,
+            );
+          } else {
+            final added = _appendAsset(updatedProject, asset, atMs: playheadMs);
+            updatedProject = added.project;
+            newSelection = added.selection;
+          }
         }
       }
 

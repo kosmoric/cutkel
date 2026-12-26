@@ -4,11 +4,14 @@ import 'package:cutkel/domain/models/aspect_ratio_preset.dart';
 import 'package:cutkel/domain/models/media_asset.dart';
 import 'package:cutkel/domain/models/project.dart';
 import 'package:cutkel/domain/models/text_clip.dart';
+import 'package:cutkel/domain/models/transform_keyframe.dart';
 import 'package:cutkel/domain/models/video_clip.dart';
 import 'package:cutkel/domain/timeline/timeline_ops.dart';
 import 'package:cutkel/features/editor/editor_controller.dart';
 import 'package:cutkel/features/editor/mobile/mobile_bottom_toolbar.dart';
 import 'package:cutkel/features/editor/mobile/mobile_timeline.dart';
+import 'package:cutkel/features/editor/mobile/mobile_tool_panel.dart';
+import 'package:cutkel/features/editor/widgets/clip_inspector.dart';
 import 'package:cutkel/features/export/export_dialog.dart';
 import 'package:cutkel/features/projects/projects_controller.dart';
 import 'package:cutkel/services/ffmpeg/cli_ffmpeg_executor.dart';
@@ -108,10 +111,37 @@ class _TestTimelineController extends EditorSessionController {
       return c.copyWith(
         timelineStartMs: timelineStartMs ?? c.timelineStartMs,
         durationMs: durationMs ?? c.durationMs,
+        rotationDeg: rotationDeg ?? c.rotationDeg,
+        keyframes: keyframes is List<TransformKeyframe> ? keyframes : c.keyframes,
       );
     }).toList();
     _fakeState = _fakeState.copyWith(
       project: _fakeState.project.copyWith(textClips: updated),
+    );
+    notifyListeners();
+  }
+
+  @override
+  void updateVideoClip(
+    String clipId, {
+    double? speed,
+    double? volume,
+    bool? isMuted,
+    int? fadeInMs,
+    int? fadeOutMs,
+    int? imageDurationMs,
+    dynamic colorAdjustments,
+    dynamic transform,
+    List<TransformKeyframe>? keyframes,
+    dynamic transitionOut,
+    bool recordUndo = true,
+  }) {
+    final updated = _fakeState.project.videoClips.map((c) {
+      if (c.id != clipId) return c;
+      return c.copyWith(keyframes: keyframes ?? c.keyframes);
+    }).toList();
+    _fakeState = _fakeState.copyWith(
+      project: _fakeState.project.copyWith(videoClips: updated),
     );
     notifyListeners();
   }
@@ -233,7 +263,7 @@ void main() {
 
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.2.6 · MIT License'), findsOneWidget);
+    expect(find.text('v1.2.7 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -660,5 +690,187 @@ void main() {
       'v2',
       'v1',
     ]);
+  });
+
+  testWidgets(
+      'MobileBottomToolbar shows Opacity for overlays and hides Animate for subtitles',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MobileBottomToolbar(
+            selection: const SelectedClipRef(
+              track: TrackKind.overlay,
+              clipId: 'ov1',
+            ),
+            isReversed: false,
+            canDetachAudio: false,
+            onDeselect: () {},
+            onAction: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Opacity'), findsOneWidget);
+    expect(find.text('Volume'), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MobileBottomToolbar(
+            selection: const SelectedClipRef(
+              track: TrackKind.subtitle,
+              clipId: 'sub1',
+            ),
+            isReversed: false,
+            canDetachAudio: false,
+            onDeselect: () {},
+            onAction: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Edit'), findsOneWidget);
+    expect(find.text('Style'), findsOneWidget);
+    expect(find.text('Font'), findsOneWidget);
+    expect(find.text('Animate'), findsNothing);
+    expect(find.text('Keyframe'), findsNothing);
+  });
+
+  testWidgets('MobileToolPanel keyframe mode adds and edits video keyframes',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 420);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final project = CutkelProject(
+      id: 'p_kf',
+      name: 'KF Test',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      assets: const <MediaAsset>[
+        MediaAsset(
+          id: 'a1',
+          type: MediaAssetType.video,
+          path: 'C:/fake/a1.mp4',
+          displayName: 'a1.mp4',
+          durationMs: 4000,
+        ),
+      ],
+      videoClips: const <VideoClip>[
+        VideoClip(id: 'v1', assetId: 'a1', sourceInMs: 0, sourceOutMs: 4000),
+      ],
+    );
+
+    final ctrl = _TestTimelineController(
+      EditorState(
+        project: project,
+        projectDir: r'C:\Cutkel\build\test_tmp\p_kf',
+        selection: const SelectedClipRef(track: TrackKind.video, clipId: 'v1'),
+      ),
+    );
+    addTearDown(ctrl.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: ctrl,
+            builder: (_, _) => MobileToolPanel(
+              kind: MobileToolKind.keyframe,
+              controller: ctrl,
+              editorState: ctrl.state!,
+              playheadMs: 1000,
+              onSeek: (_) {},
+              onDone: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Keyframes'), findsOneWidget);
+    expect(find.text('Add ◆'), findsOneWidget);
+
+    await tester.tap(find.text('Add ◆'));
+    await tester.pumpAndSettle();
+
+    expect(ctrl.state!.project.videoClips.first.keyframes.length, 1);
+    expect(find.text('Update ◆'), findsOneWidget);
+    expect(find.text('Scale (Zoom)'), findsOneWidget);
+    expect(find.text('Rotation'), findsOneWidget);
+    expect(find.text('Opacity'), findsOneWidget);
+  });
+
+  testWidgets('ClipInspectorPanel displays and resets TextClip rotationDeg',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final project = CutkelProject(
+      id: 'p_rot_insp',
+      name: 'Inspector Rot',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      textClips: const <TextClip>[
+        TextClip(
+          id: 't1',
+          timelineStartMs: 0,
+          durationMs: 3000,
+          text: 'Rotated',
+          rotationDeg: 30.0,
+        ),
+      ],
+    );
+
+    final ctrl = _TestTimelineController(
+      EditorState(
+        project: project,
+        projectDir: r'C:\Cutkel\build\test_tmp\p_rot_insp',
+        selection: const SelectedClipRef(track: TrackKind.text, clipId: 't1'),
+      ),
+    );
+    addTearDown(ctrl.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: ctrl,
+            builder: (_, _) => ClipInspectorPanel(
+              controller: ctrl,
+              editorState: ctrl.state!,
+              playheadMs: 500,
+              fullWidth: true,
+              onSeek: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('ROTATION (30°)'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('ROTATION (30°)'), findsOneWidget);
+    expect(find.text('0° Reset'), findsOneWidget);
+
+    await tester.tap(find.text('0° Reset'));
+    await tester.pumpAndSettle();
+
+    expect(ctrl.state!.project.textClips.first.rotationDeg, 0.0);
+    expect(find.text('ROTATION (0°)'), findsOneWidget);
   });
 }

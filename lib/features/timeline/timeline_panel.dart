@@ -73,6 +73,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
   final ScrollController _hScrollCtrl = ScrollController();
   double _lastViewportWidth = 800;
   int? _activeSnapGuideMs;
+  int _dragOriginStartMs = 0;
+  double _dragAccumulatedDx = 0;
 
   @override
   void dispose() {
@@ -712,12 +714,16 @@ class _TimelinePanelState extends State<TimelinePanel> {
           widget.controller.selectClip(
             SelectedClipRef(track: TrackKind.text, clipId: clip.id),
           );
+          final current = widget.editorState.project.textClipById(clip.id);
+          _dragOriginStartMs = current?.timelineStartMs ?? clip.timelineStartMs;
+          _dragAccumulatedDx = 0;
           widget.controller.beginGesture();
         },
         onHorizontalDragUpdate: (d) {
           final current = widget.editorState.project.textClipById(clip.id);
           if (current == null) return;
-          final rawStart = current.timelineStartMs + _dxToMs(d.delta.dx);
+          _dragAccumulatedDx += d.delta.dx;
+          final rawStart = _dragOriginStartMs + _dxToMs(_dragAccumulatedDx);
           final snapped = _snapIfEnabled(
             rawStart,
             excludeClipId: clip.id,
@@ -857,12 +863,16 @@ class _TimelinePanelState extends State<TimelinePanel> {
           widget.controller.selectClip(
             SelectedClipRef(track: TrackKind.subtitle, clipId: sub.id),
           );
+          final current = widget.editorState.project.subtitleById(sub.id);
+          _dragOriginStartMs = current?.startMs ?? sub.startMs;
+          _dragAccumulatedDx = 0;
           widget.controller.beginGesture();
         },
         onHorizontalDragUpdate: (d) {
           final current = widget.editorState.project.subtitleById(sub.id);
           if (current == null) return;
-          final rawStart = current.startMs + _dxToMs(d.delta.dx);
+          _dragAccumulatedDx += d.delta.dx;
+          final rawStart = _dragOriginStartMs + _dxToMs(_dragAccumulatedDx);
           final snapped = _snapIfEnabled(
             rawStart,
             excludeClipId: sub.id,
@@ -995,12 +1005,16 @@ class _TimelinePanelState extends State<TimelinePanel> {
           widget.controller.selectClip(
             SelectedClipRef(track: TrackKind.overlay, clipId: clip.id),
           );
+          final current = widget.editorState.project.overlayClipById(clip.id);
+          _dragOriginStartMs = current?.timelineStartMs ?? clip.timelineStartMs;
+          _dragAccumulatedDx = 0;
           widget.controller.beginGesture();
         },
         onHorizontalDragUpdate: (d) {
           final current = widget.editorState.project.overlayClipById(clip.id);
           if (current == null) return;
-          final rawStart = current.timelineStartMs + _dxToMs(d.delta.dx);
+          _dragAccumulatedDx += d.delta.dx;
+          final rawStart = _dragOriginStartMs + _dxToMs(_dragAccumulatedDx);
           final snapped = _snapIfEnabled(
             rawStart,
             excludeClipId: clip.id,
@@ -1632,12 +1646,16 @@ class _TimelinePanelState extends State<TimelinePanel> {
           widget.controller.selectClip(
             SelectedClipRef(track: TrackKind.audio, clipId: clip.id),
           );
+          final current = widget.editorState.project.audioClipById(clip.id);
+          _dragOriginStartMs = current?.timelineStartMs ?? clip.timelineStartMs;
+          _dragAccumulatedDx = 0;
           widget.controller.beginGesture();
         },
         onHorizontalDragUpdate: (d) {
           final current = widget.editorState.project.audioClipById(clip.id);
           if (current == null) return;
-          final rawStart = current.timelineStartMs + _dxToMs(d.delta.dx);
+          _dragAccumulatedDx += d.delta.dx;
+          final rawStart = _dragOriginStartMs + _dxToMs(_dragAccumulatedDx);
           final snapped = _snapIfEnabled(
             rawStart,
             excludeClipId: clip.id,

@@ -3,12 +3,12 @@
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
-  <p><strong>v1.2.6 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
+  <p><strong>v1.2.7 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
   <p>Clean, fast, minimalist video editor for Windows, Android, and Linux.</p>
   <p>
     <a href="https://kosmoric.github.io/cutkel/"><strong>Website &amp; Download</strong></a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.2.6 Release</strong></a>
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.2.7 Release</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
@@ -25,7 +25,7 @@
 - **Pure editing** — no built-in music library, no stock media, no templates, no AI features or filters.
 - **Strict monochrome UI** — matte black-and-white Kosmoric design system (`#09090B` / `#111113` / `#27272A` / `#FFFFFF`).
 
-## Features (v1.2.6)
+## Features (v1.2.7)
 
 - **Project Manager** — Create, open, rename, search, sort, and delete local projects with atomic JSON persistence and 30-second auto-save.
 - **Local Media Import** — Import your own video, image, and audio files with FFprobe metadata inspection and filmstrip thumbnails.

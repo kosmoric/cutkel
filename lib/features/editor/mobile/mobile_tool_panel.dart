@@ -9,17 +9,21 @@ import '../../../domain/models/clip_transition.dart';
 import '../../../domain/models/color_adjustments.dart';
 import '../../../domain/models/project.dart';
 import '../../../domain/models/text_clip.dart';
+import '../../../domain/models/transform_keyframe.dart';
+import '../../../domain/timeline/timeline_ops.dart';
 import '../../shared/custom_ratio_dialog.dart';
 import '../editor_controller.dart';
 
 enum MobileToolKind {
   speed,
   volume,
+  opacity,
   fade,
   adjust,
   crop,
   rotate,
   reorder,
+  keyframe,
   transition,
   ratio,
   canvas,
@@ -41,6 +45,7 @@ class MobileToolPanel extends StatefulWidget {
     required this.editorState,
     required this.playheadMs,
     this.transitionClipId,
+    this.onSeek,
     required this.onDone,
   });
 
@@ -49,6 +54,7 @@ class MobileToolPanel extends StatefulWidget {
   final EditorState editorState;
   final int playheadMs;
   final String? transitionClipId;
+  final ValueChanged<int>? onSeek;
   final VoidCallback onDone;
 
   @override
@@ -68,11 +74,13 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
   String get _title => switch (widget.kind) {
         MobileToolKind.speed => 'Speed',
         MobileToolKind.volume => 'Volume',
+        MobileToolKind.opacity => 'Opacity',
         MobileToolKind.fade => 'Audio Fade',
         MobileToolKind.adjust => 'Adjust',
         MobileToolKind.crop => 'Crop',
         MobileToolKind.rotate => 'Rotate & Flip',
         MobileToolKind.reorder => 'Reorder Clip',
+        MobileToolKind.keyframe => 'Keyframes',
         MobileToolKind.transition => 'Transition',
         MobileToolKind.ratio => 'Aspect Ratio',
         MobileToolKind.canvas => 'Canvas Background',
@@ -153,6 +161,8 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
         return _buildSpeed(project, sel);
       case MobileToolKind.volume:
         return _buildVolume(project, sel);
+      case MobileToolKind.opacity:
+        return _buildOpacity(project, sel);
       case MobileToolKind.fade:
         return _buildFade(project, sel);
       case MobileToolKind.adjust:
@@ -163,6 +173,8 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
         return _buildRotate(project, sel);
       case MobileToolKind.reorder:
         return _buildReorder(project, sel);
+      case MobileToolKind.keyframe:
+        return _buildKeyframe(project, sel);
       case MobileToolKind.editText:
         return _buildEditText(project, sel);
       case MobileToolKind.textStyle:
@@ -429,6 +441,274 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
       );
     }
     return _hint('Select a video or audio clip.');
+  }
+
+  Widget _buildOpacity(CutkelProject project, SelectedClipRef? sel) {
+    if (sel?.track != TrackKind.overlay) {
+      return _hint('Select a PiP overlay clip to adjust opacity.');
+    }
+    final c = project.overlayClipById(sel!.clipId);
+    if (c == null) return _hint('Overlay clip not found.');
+    return _slider(
+      label: 'Opacity',
+      valueLabel: '${(c.opacity * 100).round()}%',
+      value: c.opacity,
+      min: 0.0,
+      max: 1.0,
+      onChanged: (v) => widget.controller.updateOverlayClip(
+        c.id,
+        opacity: v,
+        recordUndo: false,
+      ),
+    );
+  }
+
+  Widget _buildKeyframe(CutkelProject project, SelectedClipRef? sel) {
+    if (sel == null) return _hint('Select a video, overlay, or text clip.');
+
+    List<TransformKeyframe> keyframes;
+    int clipStartMs;
+    int clipDurationMs;
+    EvaluatedTransform fallback;
+    void Function(List<TransformKeyframe>, {required bool recordUndo}) onSave;
+
+    if (sel.track == TrackKind.video) {
+      final slots = TimelineOps.computeVideoSlots(project.videoClips);
+      final slotIdx = slots.indexWhere((s) => s.clip.id == sel.clipId);
+      if (slotIdx < 0) return _hint('Video clip not found.');
+      final slot = slots[slotIdx];
+      keyframes = slot.clip.keyframes;
+      clipStartMs = slot.timelineStartMs;
+      clipDurationMs = slot.timelineDurationMs;
+      fallback = const EvaluatedTransform();
+      onSave = (next, {required bool recordUndo}) =>
+          widget.controller.updateVideoClip(
+            slot.clip.id,
+            keyframes: next,
+            recordUndo: recordUndo,
+          );
+    } else if (sel.track == TrackKind.overlay) {
+      final clip = project.overlayClipById(sel.clipId);
+      if (clip == null) return _hint('Overlay clip not found.');
+      keyframes = clip.keyframes;
+      clipStartMs = clip.timelineStartMs;
+      clipDurationMs = clip.timelineDurationMs;
+      fallback = EvaluatedTransform(
+        scale: 1.0,
+        positionX: clip.positionX,
+        positionY: clip.positionY,
+        rotationDeg: 0.0,
+        opacity: clip.opacity,
+      );
+      onSave = (next, {required bool recordUndo}) =>
+          widget.controller.updateOverlayClip(
+            clip.id,
+            keyframes: next,
+            recordUndo: recordUndo,
+          );
+    } else if (sel.track == TrackKind.text) {
+      final clip = project.textClipById(sel.clipId);
+      if (clip == null) return _hint('Text clip not found.');
+      keyframes = clip.keyframes;
+      clipStartMs = clip.timelineStartMs;
+      clipDurationMs = clip.durationMs;
+      fallback = EvaluatedTransform(
+        scale: 1.0,
+        positionX: clip.positionX,
+        positionY: clip.positionY,
+        rotationDeg: clip.rotationDeg,
+        opacity: 1.0,
+      );
+      onSave = (next, {required bool recordUndo}) =>
+          widget.controller.updateTextClip(
+            clip.id,
+            keyframes: next,
+            recordUndo: recordUndo,
+          );
+    } else {
+      return _hint('Keyframes apply to Video, Overlay, and Text clips.');
+    }
+
+    final sorted = List<TransformKeyframe>.from(keyframes)
+      ..sort((a, b) => a.timeOffsetMs.compareTo(b.timeOffsetMs));
+    final localMs = (widget.playheadMs - clipStartMs).clamp(0, clipDurationMs);
+    final ev = KeyframeEvaluator.evaluate(sorted, localMs, fallback: fallback);
+
+    TransformKeyframe? near;
+    for (final k in sorted) {
+      if ((k.timeOffsetMs - localMs).abs() <= 60) {
+        near = k;
+        break;
+      }
+    }
+
+    TransformKeyframe? prevKf;
+    TransformKeyframe? nextKf;
+    for (final k in sorted) {
+      if (k.timeOffsetMs < localMs - 60) prevKf = k;
+      if (nextKf == null && k.timeOffsetMs > localMs + 60) nextKf = k;
+    }
+
+    void mutateActive(
+      TransformKeyframe Function(TransformKeyframe base) updater, {
+      required bool recordUndo,
+    }) {
+      final base = near ??
+          TransformKeyframe(
+            id: 'mkf_${localMs}_${sorted.length}',
+            timeOffsetMs: localMs,
+            scale: ev.scale,
+            positionX: ev.positionX,
+            positionY: ev.positionY,
+            rotationDeg: ev.rotationDeg,
+            opacity: ev.opacity,
+          );
+      final updated = KeyframeEvaluator.upsert(sorted, updater(base));
+      onSave(updated, recordUndo: recordUndo);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor:
+                      near != null ? AppTheme.accent : AppTheme.elevated,
+                  foregroundColor:
+                      near != null ? AppTheme.onAccent : AppTheme.textPrimary,
+                  side: BorderSide(
+                    color: near != null ? AppTheme.accent : AppTheme.border,
+                  ),
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: () => mutateActive((k) => k, recordUndo: true),
+                icon: const Icon(Icons.diamond_outlined, size: 15),
+                label: Text(
+                  near != null ? 'Update ◆' : 'Add ◆',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 34),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              onPressed: near == null
+                  ? null
+                  : () => onSave(
+                        sorted.where((k) => k.id != near!.id).toList(),
+                        recordUndo: true,
+                      ),
+              child: const Text('Remove', style: TextStyle(fontSize: 12)),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: 'Previous keyframe',
+              visualDensity: VisualDensity.compact,
+              onPressed: prevKf == null || widget.onSeek == null
+                  ? null
+                  : () => widget.onSeek!(clipStartMs + prevKf!.timeOffsetMs),
+              icon: const Icon(Icons.chevron_left, size: 20),
+            ),
+            IconButton(
+              tooltip: 'Next keyframe',
+              visualDensity: VisualDensity.compact,
+              onPressed: nextKf == null || widget.onSeek == null
+                  ? null
+                  : () => widget.onSeek!(clipStartMs + nextKf!.timeOffsetMs),
+              icon: const Icon(Icons.chevron_right, size: 20),
+            ),
+          ],
+        ),
+        if (sorted.isEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          const Text(
+            'Tap Add ◆ at two or more timestamps to animate Zoom, Position, Rotation, and Opacity.',
+            style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+          ),
+        ] else ...<Widget>[
+          const SizedBox(height: 10),
+          Row(
+            children: KeyframeEasing.values.map((mode) {
+              final activeEasing = (near ?? sorted.first).easing;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: mode == KeyframeEasing.values.last ? 0 : 8,
+                  ),
+                  child: _chip(
+                    mode.label,
+                    activeEasing == mode,
+                    () => mutateActive(
+                      (k) => k.copyWith(easing: mode),
+                      recordUndo: true,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          _slider(
+            label: 'Scale (Zoom)',
+            valueLabel: '${(ev.scale * 100).round()}%',
+            value: ev.scale,
+            min: 0.2,
+            max: 3.0,
+            onChanged: (v) =>
+                mutateActive((k) => k.copyWith(scale: v), recordUndo: false),
+          ),
+          _slider(
+            label: 'Position X',
+            valueLabel: '${(ev.positionX * 100).round()}%',
+            value: ev.positionX,
+            min: 0.0,
+            max: 1.0,
+            onChanged: (v) => mutateActive(
+              (k) => k.copyWith(positionX: v),
+              recordUndo: false,
+            ),
+          ),
+          _slider(
+            label: 'Position Y',
+            valueLabel: '${(ev.positionY * 100).round()}%',
+            value: ev.positionY,
+            min: 0.0,
+            max: 1.0,
+            onChanged: (v) => mutateActive(
+              (k) => k.copyWith(positionY: v),
+              recordUndo: false,
+            ),
+          ),
+          _slider(
+            label: 'Rotation',
+            valueLabel: '${ev.rotationDeg.round()}°',
+            value: ev.rotationDeg,
+            min: -180.0,
+            max: 180.0,
+            onChanged: (v) => mutateActive(
+              (k) => k.copyWith(rotationDeg: v),
+              recordUndo: false,
+            ),
+          ),
+          _slider(
+            label: 'Opacity',
+            valueLabel: '${(ev.opacity * 100).round()}%',
+            value: ev.opacity,
+            min: 0.0,
+            max: 1.0,
+            onChanged: (v) =>
+                mutateActive((k) => k.copyWith(opacity: v), recordUndo: false),
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _buildFade(CutkelProject project, SelectedClipRef? sel) {
@@ -850,6 +1130,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
     if (sel?.track == TrackKind.subtitle) {
       final st = project.subtitleStyle;
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           _slider(
             label: 'Size',
@@ -892,6 +1173,46 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          const Text(
+            'Text Color',
+            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 6),
+          _swatches(
+            EditorConstants.textColorSwatches,
+            st.textColorArgb,
+            (argb) => widget.controller.updateSubtitleStyle(
+              st.copyWith(textColorArgb: argb),
+            ),
+          ),
+          if (st.hasBackgroundBox) ...<Widget>[
+            const SizedBox(height: 12),
+            const Text(
+              'Box Color',
+              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+            ),
+            const SizedBox(height: 6),
+            _swatches(
+              EditorConstants.boxColorSwatches,
+              st.boxColorArgb,
+              (argb) => widget.controller.updateSubtitleStyle(
+                st.copyWith(boxColorArgb: argb),
+              ),
+            ),
+            const SizedBox(height: 8),
+            _slider(
+              label: 'Box Opacity',
+              valueLabel: '${(st.boxOpacity * 100).round()}%',
+              value: st.boxOpacity,
+              min: 0.05,
+              max: 1.0,
+              onChanged: (v) => widget.controller.updateSubtitleStyle(
+                st.copyWith(boxOpacity: v),
+                recordUndo: false,
+              ),
+            ),
+          ],
         ],
       );
     }
@@ -928,14 +1249,15 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
             recordUndo: false,
           ),
         ),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: <Widget>[
             _chip(
               'Bold',
               c.bold,
               () => widget.controller.updateTextClip(c.id, bold: !c.bold),
             ),
-            const SizedBox(width: 8),
             _chip(
               'Box',
               c.hasBackgroundBox,
@@ -944,7 +1266,6 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
                 hasBackgroundBox: !c.hasBackgroundBox,
               ),
             ),
-            const SizedBox(width: 8),
             _chip(
               'Shadow',
               c.hasShadow,
@@ -955,7 +1276,110 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        const Text(
+          'Alignment',
+          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: OverlayTextAlign.values.map((align) {
+            final label = switch (align) {
+              OverlayTextAlign.left => 'Left',
+              OverlayTextAlign.center => 'Center',
+              OverlayTextAlign.right => 'Right',
+            };
+            return Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  right: align == OverlayTextAlign.values.last ? 0 : 8,
+                ),
+                child: _chip(
+                  label,
+                  c.alignment == align,
+                  () => widget.controller.updateTextClip(
+                    c.id,
+                    alignment: align,
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'Text Color',
+          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+        ),
+        const SizedBox(height: 6),
+        _swatches(
+          EditorConstants.textColorSwatches,
+          c.textColorArgb,
+          (argb) => widget.controller.updateTextClip(
+            c.id,
+            textColorArgb: argb,
+          ),
+        ),
+        if (c.hasBackgroundBox) ...<Widget>[
+          const SizedBox(height: 12),
+          const Text(
+            'Box Color',
+            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 6),
+          _swatches(
+            EditorConstants.boxColorSwatches,
+            c.boxColorArgb,
+            (argb) => widget.controller.updateTextClip(
+              c.id,
+              boxColorArgb: argb,
+            ),
+          ),
+          const SizedBox(height: 8),
+          _slider(
+            label: 'Box Opacity',
+            valueLabel: '${(c.boxOpacity * 100).round()}%',
+            value: c.boxOpacity,
+            min: 0.05,
+            max: 1.0,
+            onChanged: (v) => widget.controller.updateTextClip(
+              c.id,
+              boxOpacity: v,
+              recordUndo: false,
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  Widget _swatches(
+    List<int> colors,
+    int selectedArgb,
+    ValueChanged<int> onPick,
+  ) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: colors.map((argb) {
+        final active = argb == selectedArgb;
+        return InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => onPick(argb),
+          child: Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: Color(argb),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: active ? AppTheme.accent : AppTheme.borderStrong,
+                width: active ? 2.4 : 1.0,
+              ),
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 

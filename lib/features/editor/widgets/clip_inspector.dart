@@ -1678,6 +1678,38 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           ),
         ],
         const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            _sectionLabel('ROTATION (${clip.rotationDeg.round()}°)'),
+            const Spacer(),
+            if (clip.rotationDeg.abs() >= 0.1)
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: const Size(0, 24),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => widget.controller.updateTextClip(
+                  clip.id,
+                  rotationDeg: 0.0,
+                ),
+                child: const Text('0° Reset', style: TextStyle(fontSize: 11)),
+              ),
+          ],
+        ),
+        Slider(
+          value: clip.rotationDeg.clamp(-180.0, 180.0),
+          min: -180.0,
+          max: 180.0,
+          onChangeStart: (_) => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateTextClip(
+            clip.id,
+            rotationDeg: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: (_) => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 12),
         _sectionLabel('POSITION PRESETS (OR DRAG ON PREVIEW)'),
         const SizedBox(height: 7),
         Row(
@@ -1791,6 +1823,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             scale: 1.0,
             positionX: clip.positionX,
             positionY: clip.positionY,
+            rotationDeg: clip.rotationDeg,
             opacity: 1.0,
           ),
           onChanged: (next, {required bool recordUndo}) =>

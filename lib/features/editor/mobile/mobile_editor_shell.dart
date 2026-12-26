@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
 import '../../../domain/models/media_asset.dart';
 import '../../../domain/models/project.dart';
+import '../../../domain/timeline/timeline_ops.dart';
 import '../../../services/media_import/media_picker_service.dart';
 import '../../../services/preview/preview_engine.dart';
 import '../editor_controller.dart';
@@ -69,14 +70,31 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
     final sel = widget.editorState.selection;
     switch (id) {
       case 'media':
-        widget.onOpenMediaSheet(0);
+        final project = widget.editorState.project;
+        if (project.videoClips.isEmpty) {
+          widget.onOpenMediaSheet(0);
+        } else {
+          final frame = TimelineOps.resolveAt(project, playhead);
+          final targetId =
+              frame.videoSlot?.clip.id ?? project.videoClips.first.id;
+          widget.controller.selectClip(
+            SelectedClipRef(track: TrackKind.video, clipId: targetId),
+          );
+        }
       case 'audio':
         widget.onOpenMediaSheet(2);
       case 'text':
         widget.controller.addTextOverlay(atMs: playhead, text: 'New Text');
         _openTool(MobileToolKind.editText);
       case 'overlay':
-        widget.onOpenMediaSheet(0);
+        unawaited(
+          widget.controller.importMedia(
+            filter: MediaImportFilter.all,
+            autoAddToTimeline: true,
+            addAsOverlay: true,
+            playheadMs: playhead,
+          ),
+        );
       case 'subtitles':
         _openTool(MobileToolKind.subtitles);
       case 'ratio':
@@ -91,6 +109,8 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
         _openTool(MobileToolKind.speed);
       case 'volume':
         _openTool(MobileToolKind.volume);
+      case 'opacity':
+        _openTool(MobileToolKind.opacity);
       case 'fade':
         _openTool(MobileToolKind.fade);
       case 'crop':
@@ -100,7 +120,7 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
       case 'reorder':
         _openTool(MobileToolKind.reorder);
       case 'keyframe':
-        widget.controller.upsertKeyframeAtPlayhead(playhead);
+        _openTool(MobileToolKind.keyframe);
       case 'freeze':
         unawaited(widget.controller.freezeFrameAtPlayhead(playhead));
       case 'reverse':
@@ -206,6 +226,10 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                                 editorState: state,
                                 playheadMs: ms,
                                 transitionClipId: _transitionClipId,
+                                onSeek: (targetMs) => unawaited(
+                                  widget.previewEngine
+                                      .seekTo(targetMs, exact: true),
+                                ),
                                 onDone: _closeTool,
                               ),
                             )
@@ -379,9 +403,8 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                   _tinyIcon(
                     icon: Icons.diamond_outlined,
                     tooltip: 'Keyframe',
-                    onTap: () => widget.controller.upsertKeyframeAtPlayhead(
-                      widget.previewEngine.playheadMs.value,
-                    ),
+                    active: _activeTool == MobileToolKind.keyframe,
+                    onTap: () => _openTool(MobileToolKind.keyframe),
                   ),
                 _tinyIcon(
                   icon: Icons.align_horizontal_left,

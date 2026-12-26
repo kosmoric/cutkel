@@ -69,6 +69,7 @@ class _PreviewStageState extends State<PreviewStage> {
   double _rawPosY = 0.5;
   double _baseFontSizeRatio = EditorConstants.defaultFontSizeRatio;
   double _basePipScale = 0.45;
+  double _baseKfScale = 1.0;
   double _baseRotDeg = 0.0;
   bool _didMultiTouch = false;
 
@@ -185,6 +186,170 @@ class _PreviewStageState extends State<PreviewStage> {
     }
   }
 
+  void _upsertTextKeyframe(
+    TextClip clip, {
+    double? positionX,
+    double? positionY,
+    double? scale,
+    double? rotationDeg,
+  }) {
+    final playhead = widget.previewEngine.playheadMs.value;
+    final localMs = (playhead - clip.timelineStartMs).clamp(0, clip.durationMs);
+    final ev = KeyframeEvaluator.evaluate(
+      clip.keyframes,
+      localMs,
+      fallback: EvaluatedTransform(
+        scale: 1.0,
+        positionX: clip.positionX,
+        positionY: clip.positionY,
+        rotationDeg: clip.rotationDeg,
+        opacity: 1.0,
+      ),
+    );
+    TransformKeyframe? near;
+    for (final k in clip.keyframes) {
+      if ((k.timeOffsetMs - localMs).abs() <= 60) {
+        near = k;
+        break;
+      }
+    }
+    final nextKf = TransformKeyframe(
+      id: near?.id ?? 'tkf_${localMs}_${clip.keyframes.length}',
+      timeOffsetMs: near?.timeOffsetMs ?? localMs,
+      scale: (scale ?? ev.scale).clamp(0.1, 4.0),
+      positionX: (positionX ?? ev.positionX).clamp(0.05, 0.95),
+      positionY: (positionY ?? ev.positionY).clamp(0.05, 0.95),
+      rotationDeg: rotationDeg ?? ev.rotationDeg,
+      opacity: ev.opacity,
+      easing: near?.easing ?? KeyframeEasing.linear,
+    );
+    final nextKfs = KeyframeEvaluator.upsert(clip.keyframes, nextKf);
+    widget.controller.updateTextClip(
+      clip.id,
+      keyframes: nextKfs,
+      recordUndo: false,
+    );
+  }
+
+  void _upsertOverlayKeyframe(
+    OverlayClip clip, {
+    double? positionX,
+    double? positionY,
+    double? scale,
+    double? totalRotationDeg,
+  }) {
+    final playhead = widget.previewEngine.playheadMs.value;
+    final localMs =
+        (playhead - clip.timelineStartMs).clamp(0, clip.timelineDurationMs);
+    final ev = KeyframeEvaluator.evaluate(
+      clip.keyframes,
+      localMs,
+      fallback: EvaluatedTransform(
+        scale: 1.0,
+        positionX: clip.positionX,
+        positionY: clip.positionY,
+        rotationDeg: 0.0,
+        opacity: clip.opacity,
+      ),
+    );
+    TransformKeyframe? near;
+    for (final k in clip.keyframes) {
+      if ((k.timeOffsetMs - localMs).abs() <= 60) {
+        near = k;
+        break;
+      }
+    }
+    final nextRot = totalRotationDeg != null
+        ? _normalizeDeg(totalRotationDeg - clip.transform.totalRotationDeg)
+        : ev.rotationDeg;
+    final nextKf = TransformKeyframe(
+      id: near?.id ?? 'okf_${localMs}_${clip.keyframes.length}',
+      timeOffsetMs: near?.timeOffsetMs ?? localMs,
+      scale: (scale ?? ev.scale).clamp(0.1, 4.0),
+      positionX: (positionX ?? ev.positionX).clamp(0.0, 1.0),
+      positionY: (positionY ?? ev.positionY).clamp(0.0, 1.0),
+      rotationDeg: nextRot,
+      opacity: ev.opacity,
+      easing: near?.easing ?? KeyframeEasing.linear,
+    );
+    final nextKfs = KeyframeEvaluator.upsert(clip.keyframes, nextKf);
+    widget.controller.updateOverlayClip(
+      clip.id,
+      keyframes: nextKfs,
+      recordUndo: false,
+    );
+  }
+
+  void _snapshotScaleBaseline(SelectedClipRef target) {
+    final project = widget.editorState.project;
+    final playhead = widget.previewEngine.playheadMs.value;
+    if (target.track == TrackKind.text) {
+      final clip = project.textClipById(target.clipId);
+      if (clip == null) {
+        _scaleTarget = null;
+        return;
+      }
+      if (clip.keyframes.isNotEmpty) {
+        final localMs =
+            (playhead - clip.timelineStartMs).clamp(0, clip.durationMs);
+        final ev = KeyframeEvaluator.evaluate(
+          clip.keyframes,
+          localMs,
+          fallback: EvaluatedTransform(
+            scale: 1.0,
+            positionX: clip.positionX,
+            positionY: clip.positionY,
+            rotationDeg: clip.rotationDeg,
+            opacity: 1.0,
+          ),
+        );
+        _rawPosX = ev.positionX;
+        _rawPosY = ev.positionY;
+        _baseKfScale = ev.scale;
+        _baseRotDeg = _normalizeDeg(ev.rotationDeg);
+      } else {
+        _rawPosX = clip.positionX;
+        _rawPosY = clip.positionY;
+        _baseFontSizeRatio = clip.fontSizeRatio;
+        _baseKfScale = 1.0;
+        _baseRotDeg = clip.rotationDeg;
+      }
+    } else if (target.track == TrackKind.overlay) {
+      final clip = project.overlayClipById(target.clipId);
+      if (clip == null) {
+        _scaleTarget = null;
+        return;
+      }
+      if (clip.keyframes.isNotEmpty) {
+        final localMs = (playhead - clip.timelineStartMs)
+            .clamp(0, clip.timelineDurationMs);
+        final ev = KeyframeEvaluator.evaluate(
+          clip.keyframes,
+          localMs,
+          fallback: EvaluatedTransform(
+            scale: 1.0,
+            positionX: clip.positionX,
+            positionY: clip.positionY,
+            rotationDeg: 0.0,
+            opacity: clip.opacity,
+          ),
+        );
+        _rawPosX = ev.positionX;
+        _rawPosY = ev.positionY;
+        _baseKfScale = ev.scale;
+        _baseRotDeg = _normalizeDeg(
+          clip.transform.totalRotationDeg + ev.rotationDeg,
+        );
+      } else {
+        _rawPosX = clip.positionX;
+        _rawPosY = clip.positionY;
+        _basePipScale = clip.scale;
+        _baseKfScale = 1.0;
+        _baseRotDeg = _normalizeDeg(clip.transform.totalRotationDeg);
+      }
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Full-Canvas Multi-Touch Pinch + Rotate + 1-Finger Selected Clip Move
   // ---------------------------------------------------------------------------
@@ -196,29 +361,8 @@ class _PreviewStageState extends State<PreviewStage> {
     _didMultiTouch = details.pointerCount >= 2;
 
     if (target == null) return;
-    final project = widget.editorState.project;
-
-    if (target.track == TrackKind.text) {
-      final clip = project.textClipById(target.clipId);
-      if (clip == null) {
-        _scaleTarget = null;
-        return;
-      }
-      _rawPosX = clip.positionX;
-      _rawPosY = clip.positionY;
-      _baseFontSizeRatio = clip.fontSizeRatio;
-      _baseRotDeg = clip.rotationDeg;
-    } else if (target.track == TrackKind.overlay) {
-      final clip = project.overlayClipById(target.clipId);
-      if (clip == null) {
-        _scaleTarget = null;
-        return;
-      }
-      _rawPosX = clip.positionX;
-      _rawPosY = clip.positionY;
-      _basePipScale = clip.scale;
-      _baseRotDeg = _normalizeDeg(clip.transform.totalRotationDeg);
-    }
+    _snapshotScaleBaseline(target);
+    if (_scaleTarget == null) return;
 
     if (_didMultiTouch || _pointerStartedOnSelectedClip) {
       widget.controller.beginGesture();
@@ -238,24 +382,7 @@ class _PreviewStageState extends State<PreviewStage> {
         _scaleGestureCommitted = true;
       }
       // Snapshot latest baseline at the moment the 2nd finger lands.
-      final project = widget.editorState.project;
-      if (target.track == TrackKind.text) {
-        final c = project.textClipById(target.clipId);
-        if (c != null) {
-          _baseFontSizeRatio = c.fontSizeRatio;
-          _baseRotDeg = c.rotationDeg;
-          _rawPosX = c.positionX;
-          _rawPosY = c.positionY;
-        }
-      } else if (target.track == TrackKind.overlay) {
-        final c = project.overlayClipById(target.clipId);
-        if (c != null) {
-          _basePipScale = c.scale;
-          _baseRotDeg = _normalizeDeg(c.transform.totalRotationDeg);
-          _rawPosX = c.positionX;
-          _rawPosY = c.positionY;
-        }
-      }
+      _snapshotScaleBaseline(target);
     }
 
     if (!isMulti && !_pointerStartedOnSelectedClip) return;
@@ -271,19 +398,16 @@ class _PreviewStageState extends State<PreviewStage> {
     _rawPosY += dyNorm;
 
     if (target.track == TrackKind.text) {
+      final cur = widget.editorState.project.textClipById(target.clipId);
+      if (cur == null) return;
       final pos = _applyPositionWithCenterSnap(
         _rawPosX,
         _rawPosY,
         minBound: 0.05,
         maxBound: 0.95,
       );
-      double? nextFontSize;
       double? nextRotDeg;
       if (isMulti) {
-        nextFontSize = (_baseFontSizeRatio * details.scale).clamp(
-          EditorConstants.minFontSizeRatio,
-          EditorConstants.maxFontSizeRatio,
-        );
         final rotDeltaDeg = details.rotation * 180.0 / math.pi;
         if (rotDeltaDeg.abs() > 1.2 || _activeAngleDeg != null) {
           final snapped = _snapAngle(_baseRotDeg + rotDeltaDeg);
@@ -291,14 +415,30 @@ class _PreviewStageState extends State<PreviewStage> {
           _updateAnglePill(snapped.angle, snapped: snapped.snapped);
         }
       }
-      widget.controller.updateTextClip(
-        target.clipId,
-        positionX: pos.x,
-        positionY: pos.y,
-        fontSizeRatio: nextFontSize,
-        rotationDeg: nextRotDeg,
-        recordUndo: false,
-      );
+      if (cur.keyframes.isNotEmpty) {
+        _upsertTextKeyframe(
+          cur,
+          positionX: pos.x,
+          positionY: pos.y,
+          scale: isMulti ? (_baseKfScale * details.scale).clamp(0.1, 4.0) : null,
+          rotationDeg: nextRotDeg,
+        );
+      } else {
+        final nextFontSize = isMulti
+            ? (_baseFontSizeRatio * details.scale).clamp(
+                EditorConstants.minFontSizeRatio,
+                EditorConstants.maxFontSizeRatio,
+              )
+            : null;
+        widget.controller.updateTextClip(
+          target.clipId,
+          positionX: pos.x,
+          positionY: pos.y,
+          fontSizeRatio: nextFontSize,
+          rotationDeg: nextRotDeg,
+          recordUndo: false,
+        );
+      }
     } else if (target.track == TrackKind.overlay) {
       final cur = widget.editorState.project.overlayClipById(target.clipId);
       if (cur == null) return;
@@ -308,29 +448,43 @@ class _PreviewStageState extends State<PreviewStage> {
         minBound: 0.0,
         maxBound: 1.0,
       );
-      double? nextScale;
-      ClipTransform? nextTransform;
+      double? snappedAngle;
       if (isMulti) {
-        nextScale = (_basePipScale * details.scale).clamp(0.12, 1.8);
         final rotDeltaDeg = details.rotation * 180.0 / math.pi;
         if (rotDeltaDeg.abs() > 1.2 || _activeAngleDeg != null) {
           final snapped = _snapAngle(_baseRotDeg + rotDeltaDeg);
-          final decomp = _decomposeClipAngle(snapped.angle);
+          snappedAngle = snapped.angle;
+          _updateAnglePill(snapped.angle, snapped: snapped.snapped);
+        }
+      }
+      if (cur.keyframes.isNotEmpty) {
+        _upsertOverlayKeyframe(
+          cur,
+          positionX: pos.x,
+          positionY: pos.y,
+          scale: isMulti ? (_baseKfScale * details.scale).clamp(0.1, 4.0) : null,
+          totalRotationDeg: snappedAngle,
+        );
+      } else {
+        final nextScale =
+            isMulti ? (_basePipScale * details.scale).clamp(0.12, 1.8) : null;
+        ClipTransform? nextTransform;
+        if (snappedAngle != null) {
+          final decomp = _decomposeClipAngle(snappedAngle);
           nextTransform = cur.transform.copyWith(
             rotationSteps90: decomp.steps90,
             fineRotationDeg: decomp.fineDeg,
           );
-          _updateAnglePill(snapped.angle, snapped: snapped.snapped);
         }
+        widget.controller.updateOverlayClip(
+          target.clipId,
+          positionX: pos.x,
+          positionY: pos.y,
+          scale: nextScale,
+          transform: nextTransform,
+          recordUndo: false,
+        );
       }
-      widget.controller.updateOverlayClip(
-        target.clipId,
-        positionX: pos.x,
-        positionY: pos.y,
-        scale: nextScale,
-        transform: nextTransform,
-        recordUndo: false,
-      );
     }
   }
 
@@ -356,6 +510,7 @@ class _PreviewStageState extends State<PreviewStage> {
     required double posY,
     required double baseScaleOrFont,
     required double baseRotDeg,
+    required bool hasKeyframes,
   }) {
     final box = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
@@ -367,7 +522,9 @@ class _PreviewStageState extends State<PreviewStage> {
     _handleCenterLocal = center;
     _handleStartRadius = math.max(16.0, vec.distance);
     _handleStartAngleRad = math.atan2(vec.dy, vec.dx);
-    if (ref.track == TrackKind.text) {
+    if (hasKeyframes) {
+      _baseKfScale = baseScaleOrFont;
+    } else if (ref.track == TrackKind.text) {
       _baseFontSizeRatio = baseScaleOrFont;
     } else {
       _basePipScale = baseScaleOrFont;
@@ -394,29 +551,47 @@ class _PreviewStageState extends State<PreviewStage> {
     _updateAnglePill(snapped.angle, snapped: snapped.snapped);
 
     if (ref.track == TrackKind.text) {
-      final nextFont = (_baseFontSizeRatio * scaleFactor).clamp(
-        EditorConstants.minFontSizeRatio,
-        EditorConstants.maxFontSizeRatio,
-      );
-      widget.controller.updateTextClip(
-        ref.clipId,
-        fontSizeRatio: nextFont,
-        rotationDeg: snapped.angle,
-        recordUndo: false,
-      );
+      final cur = widget.editorState.project.textClipById(ref.clipId);
+      if (cur == null) return;
+      if (cur.keyframes.isNotEmpty) {
+        _upsertTextKeyframe(
+          cur,
+          scale: (_baseKfScale * scaleFactor).clamp(0.1, 4.0),
+          rotationDeg: snapped.angle,
+        );
+      } else {
+        final nextFont = (_baseFontSizeRatio * scaleFactor).clamp(
+          EditorConstants.minFontSizeRatio,
+          EditorConstants.maxFontSizeRatio,
+        );
+        widget.controller.updateTextClip(
+          ref.clipId,
+          fontSizeRatio: nextFont,
+          rotationDeg: snapped.angle,
+          recordUndo: false,
+        );
+      }
     } else if (ref.track == TrackKind.overlay) {
       final cur = widget.editorState.project.overlayClipById(ref.clipId);
       if (cur == null) return;
-      final decomp = _decomposeClipAngle(snapped.angle);
-      widget.controller.updateOverlayClip(
-        ref.clipId,
-        scale: (_basePipScale * scaleFactor).clamp(0.12, 1.8),
-        transform: cur.transform.copyWith(
-          rotationSteps90: decomp.steps90,
-          fineRotationDeg: decomp.fineDeg,
-        ),
-        recordUndo: false,
-      );
+      if (cur.keyframes.isNotEmpty) {
+        _upsertOverlayKeyframe(
+          cur,
+          scale: (_baseKfScale * scaleFactor).clamp(0.1, 4.0),
+          totalRotationDeg: snapped.angle,
+        );
+      } else {
+        final decomp = _decomposeClipAngle(snapped.angle);
+        widget.controller.updateOverlayClip(
+          ref.clipId,
+          scale: (_basePipScale * scaleFactor).clamp(0.12, 1.8),
+          transform: cur.transform.copyWith(
+            rotationSteps90: decomp.steps90,
+            fineRotationDeg: decomp.fineDeg,
+          ),
+          recordUndo: false,
+        );
+      }
     }
   }
 
@@ -444,31 +619,43 @@ class _PreviewStageState extends State<PreviewStage> {
     _rawPosX += dx / math.max(1.0, canvasW);
     _rawPosY += dy / math.max(1.0, canvasH);
     if (ref.track == TrackKind.text) {
+      final cur = widget.editorState.project.textClipById(ref.clipId);
+      if (cur == null) return;
       final pos = _applyPositionWithCenterSnap(
         _rawPosX,
         _rawPosY,
         minBound: 0.05,
         maxBound: 0.95,
       );
-      widget.controller.updateTextClip(
-        ref.clipId,
-        positionX: pos.x,
-        positionY: pos.y,
-        recordUndo: false,
-      );
+      if (cur.keyframes.isNotEmpty) {
+        _upsertTextKeyframe(cur, positionX: pos.x, positionY: pos.y);
+      } else {
+        widget.controller.updateTextClip(
+          ref.clipId,
+          positionX: pos.x,
+          positionY: pos.y,
+          recordUndo: false,
+        );
+      }
     } else if (ref.track == TrackKind.overlay) {
+      final cur = widget.editorState.project.overlayClipById(ref.clipId);
+      if (cur == null) return;
       final pos = _applyPositionWithCenterSnap(
         _rawPosX,
         _rawPosY,
         minBound: 0.0,
         maxBound: 1.0,
       );
-      widget.controller.updateOverlayClip(
-        ref.clipId,
-        positionX: pos.x,
-        positionY: pos.y,
-        recordUndo: false,
-      );
+      if (cur.keyframes.isNotEmpty) {
+        _upsertOverlayKeyframe(cur, positionX: pos.x, positionY: pos.y);
+      } else {
+        widget.controller.updateOverlayClip(
+          ref.clipId,
+          positionX: pos.x,
+          positionY: pos.y,
+          recordUndo: false,
+        );
+      }
     }
   }
 
@@ -617,6 +804,22 @@ class _PreviewStageState extends State<PreviewStage> {
                                         );
                                         final selected =
                                             widget.editorState.selection == ref;
+                                        final localOvMs =
+                                            (ms - clip.timelineStartMs)
+                                                .clamp(0, clip.timelineDurationMs);
+                                        final ovEv = clip.keyframes.isNotEmpty
+                                            ? KeyframeEvaluator.evaluate(
+                                                clip.keyframes,
+                                                localOvMs,
+                                                fallback: EvaluatedTransform(
+                                                  scale: 1.0,
+                                                  positionX: clip.positionX,
+                                                  positionY: clip.positionY,
+                                                  rotationDeg: 0.0,
+                                                  opacity: clip.opacity,
+                                                ),
+                                              )
+                                            : null;
                                         return _InteractivePipOverlay(
                                           clip: clip,
                                           asset: asset,
@@ -634,8 +837,8 @@ class _PreviewStageState extends State<PreviewStage> {
                                           onQuickMoveStart: () =>
                                               _onQuickMoveStart(
                                             ref,
-                                            clip.positionX,
-                                            clip.positionY,
+                                            ovEv?.positionX ?? clip.positionX,
+                                            ovEv?.positionY ?? clip.positionY,
                                           ),
                                           onQuickMoveDelta: (dx, dy) =>
                                               _onQuickMoveDelta(
@@ -654,11 +857,18 @@ class _PreviewStageState extends State<PreviewStage> {
                                               _beginCornerScaleRotate(
                                             ref,
                                             d,
-                                            posX: clip.positionX,
-                                            posY: clip.positionY,
-                                            baseScaleOrFont: clip.scale,
+                                            posX: ovEv?.positionX ??
+                                                clip.positionX,
+                                            posY: ovEv?.positionY ??
+                                                clip.positionY,
+                                            baseScaleOrFont:
+                                                ovEv?.scale ?? clip.scale,
                                             baseRotDeg: clip
-                                                .transform.totalRotationDeg,
+                                                    .transform
+                                                    .totalRotationDeg +
+                                                (ovEv?.rotationDeg ?? 0.0),
+                                            hasKeyframes:
+                                                clip.keyframes.isNotEmpty,
                                           ),
                                           onCornerHandleUpdate: (d) =>
                                               _updateCornerScaleRotate(ref, d),
@@ -722,6 +932,27 @@ class _PreviewStageState extends State<PreviewStage> {
                                           final selected =
                                               widget.editorState.selection ==
                                                   ref;
+                                          final localTxtMs =
+                                              (ms - clip.timelineStartMs)
+                                                  .clamp(0, clip.durationMs);
+                                          final txtEv =
+                                              clip.keyframes.isNotEmpty
+                                                  ? KeyframeEvaluator.evaluate(
+                                                      clip.keyframes,
+                                                      localTxtMs,
+                                                      fallback:
+                                                          EvaluatedTransform(
+                                                        scale: 1.0,
+                                                        positionX:
+                                                            clip.positionX,
+                                                        positionY:
+                                                            clip.positionY,
+                                                        rotationDeg:
+                                                            clip.rotationDeg,
+                                                        opacity: 1.0,
+                                                      ),
+                                                    )
+                                                  : null;
                                           return _InteractiveTextOverlay(
                                             clip: clip,
                                             playheadMs: ms,
@@ -738,8 +969,10 @@ class _PreviewStageState extends State<PreviewStage> {
                                             onQuickMoveStart: () =>
                                                 _onQuickMoveStart(
                                               ref,
-                                              clip.positionX,
-                                              clip.positionY,
+                                              txtEv?.positionX ??
+                                                  clip.positionX,
+                                              txtEv?.positionY ??
+                                                  clip.positionY,
                                             ),
                                             onQuickMoveDelta: (dx, dy) =>
                                                 _onQuickMoveDelta(
@@ -760,11 +993,16 @@ class _PreviewStageState extends State<PreviewStage> {
                                                 _beginCornerScaleRotate(
                                               ref,
                                               d,
-                                              posX: clip.positionX,
-                                              posY: clip.positionY,
-                                              baseScaleOrFont:
+                                              posX: txtEv?.positionX ??
+                                                  clip.positionX,
+                                              posY: txtEv?.positionY ??
+                                                  clip.positionY,
+                                              baseScaleOrFont: txtEv?.scale ??
                                                   clip.fontSizeRatio,
-                                              baseRotDeg: clip.rotationDeg,
+                                              baseRotDeg: txtEv?.rotationDeg ??
+                                                  clip.rotationDeg,
+                                              hasKeyframes:
+                                                  clip.keyframes.isNotEmpty,
                                             ),
                                             onCornerHandleUpdate: (d) =>
                                                 _updateCornerScaleRotate(
@@ -1500,8 +1738,13 @@ class _InteractiveTextOverlay extends StatelessWidget {
           )
         : body;
 
-    return Align(
-      alignment: Alignment((posX * 2) - 1, (posY * 2) - 1),
+    return CustomSingleChildLayout(
+      delegate: _CenterAnchoredTextLayoutDelegate(
+        posX: posX,
+        posY: posY,
+        handlePad: selected ? _handlePad : 0.0,
+        clampToCanvas: !clip.needsAnimatedExport,
+      ),
       child: Opacity(
         opacity: opacity,
         child: Transform.rotate(
@@ -1514,4 +1757,45 @@ class _InteractiveTextOverlay extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Positions a text overlay box by its exact visual center `(posX * W, posY * H)`,
+/// matching [TextOverlayRasterizer] and FFmpeg `overlay=x='W*px-w/2':y='H*py-h/2'`
+/// pixel-for-pixel while compensating for [handlePad] so selection causes zero jump.
+class _CenterAnchoredTextLayoutDelegate extends SingleChildLayoutDelegate {
+  const _CenterAnchoredTextLayoutDelegate({
+    required this.posX,
+    required this.posY,
+    required this.handlePad,
+    required this.clampToCanvas,
+  });
+
+  final double posX;
+  final double posY;
+  final double handlePad;
+  final bool clampToCanvas;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      const BoxConstraints();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final boxW = math.max(0.0, childSize.width - handlePad * 2);
+    final boxH = math.max(0.0, childSize.height - handlePad * 2);
+    var left = (posX * size.width) - (boxW / 2);
+    var top = (posY * size.height) - (boxH / 2);
+    if (clampToCanvas) {
+      left = left.clamp(0.0, math.max(0.0, size.width - boxW));
+      top = top.clamp(0.0, math.max(0.0, size.height - boxH));
+    }
+    return Offset(left - handlePad, top - handlePad);
+  }
+
+  @override
+  bool shouldRelayout(covariant _CenterAnchoredTextLayoutDelegate old) =>
+      old.posX != posX ||
+      old.posY != posY ||
+      old.handlePad != handlePad ||
+      old.clampToCanvas != clampToCanvas;
 }
