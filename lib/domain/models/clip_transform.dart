@@ -146,7 +146,7 @@ class ClipTransform {
     if (fineRotationDeg.abs() >= 0.05) {
       final rad = fineRotationDeg * 3.141592653589793 / 180.0;
       filters.add(
-        'rotate=${_fmt(rad)}:ow=rotw(${_fmt(rad)}):oh=roth(${_fmt(rad)}):fillcolor=none',
+        'format=rgba,rotate=${_fmt(rad)}:ow=rotw(${_fmt(rad)}):oh=roth(${_fmt(rad)}):fillcolor=none',
       );
     }
 

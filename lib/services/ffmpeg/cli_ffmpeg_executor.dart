@@ -31,6 +31,38 @@ class CliFfmpegExecutor implements FfmpegExecutor {
   final FfmpegLocator _locator;
   final CutkelSettings Function() _settingsReader;
   final LocalLogger _logger;
+  final Map<String, int> _majorVersionCache = <String, int>{};
+
+  /// Parses the FFmpeg major version integer from `ffmpeg -version` stdout.
+  /// Returns `null` for git-hash/unrecognized builds.
+  static int? parseFfmpegMajorVersion(String versionOutput) {
+    final firstLine = versionOutput.split(RegExp(r'\r?\n')).first;
+    final match = RegExp(
+      r'ffmpeg\s+version\s+[nN]?(\d+)\.',
+      caseSensitive: false,
+    ).firstMatch(firstLine);
+    if (match == null) return null;
+    return int.tryParse(match.group(1)!);
+  }
+
+  Future<int?> _detectFfmpegMajorVersion(String ffmpegPath) async {
+    final cached = _majorVersionCache[ffmpegPath];
+    if (cached != null) return cached;
+    try {
+      final res = await Process.run(
+        ffmpegPath,
+        const <String>['-version'],
+        runInShell: false,
+      );
+      final parsed = parseFfmpegMajorVersion(res.stdout.toString());
+      if (parsed != null) {
+        _majorVersionCache[ffmpegPath] = parsed;
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<ResolvedFfmpegPaths> _requirePaths() async {
     final resolved = await _locator.locate(settings: _settingsReader());
@@ -526,9 +558,13 @@ class CliFfmpegExecutor implements FfmpegExecutor {
       await partFile.delete();
     }
 
+    final majorVersion = await _detectFfmpegMajorVersion(paths.ffmpegPath);
+    final useLegacyFilterScript = majorVersion != null && majorVersion < 7;
+
     final cliArgs = plan.buildCliArgs(
       filterScriptPath: filterScriptPath,
       tempOutputPath: partPath,
+      useLegacyFilterScript: useLegacyFilterScript,
     );
 
     _logger.info(

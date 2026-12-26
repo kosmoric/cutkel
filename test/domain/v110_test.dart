@@ -14,6 +14,7 @@ import 'package:cutkel/domain/models/transform_keyframe.dart';
 import 'package:cutkel/domain/models/video_clip.dart';
 import 'package:cutkel/services/ffmpeg/cli_ffmpeg_executor.dart';
 import 'package:cutkel/services/ffmpeg/ffmpeg_locator.dart';
+import 'package:cutkel/services/storage/cache_manager.dart';
 import 'package:cutkel/services/storage/settings_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -83,7 +84,7 @@ void main() {
     expect(filter, contains('hflip'));
     expect(filter, contains('vflip'));
     expect(filter, contains('transpose=1'));
-    expect(filter, contains('rotate='));
+    expect(filter, contains('format=rgba,rotate='));
     expect(ClipTransform.fromJson(full.toJson()), full);
   });
 
@@ -272,4 +273,171 @@ void main() {
       }
     }
   }, timeout: const Timeout(Duration(seconds: 90)));
+
+  test('CliFfmpegExecutor parses major versions and selects legacy vs modern filter script flag', () {
+    expect(
+      CliFfmpegExecutor.parseFfmpegMajorVersion('ffmpeg version 4.4.2-0ubuntu0.22.04.1'),
+      4,
+    );
+    expect(
+      CliFfmpegExecutor.parseFfmpegMajorVersion('ffmpeg version 6.1.1-3ubuntu5'),
+      6,
+    );
+    expect(
+      CliFfmpegExecutor.parseFfmpegMajorVersion('ffmpeg version n7.1-1-gabc123'),
+      7,
+    );
+    expect(
+      CliFfmpegExecutor.parseFfmpegMajorVersion('ffmpeg version 9.1-essentials'),
+      9,
+    );
+    expect(
+      CliFfmpegExecutor.parseFfmpegMajorVersion('ffmpeg version N-118000-gdeadbeef'),
+      isNull,
+    );
+
+    const plan = FfmpegExportPlan(
+      inputArgs: <String>['-i', 'in.mp4'],
+      filterComplexScript: '[0:v]null[vout]',
+      outputArgs: <String>[],
+      totalDurationMs: 1000,
+      outputWidth: 1280,
+      outputHeight: 720,
+      fps: 30,
+    );
+    final modern = plan.buildCliArgs(
+      filterScriptPath: 'f.txt',
+      tempOutputPath: 'o.mp4',
+      useLegacyFilterScript: false,
+    );
+    final legacy = plan.buildCliArgs(
+      filterScriptPath: 'f.txt',
+      tempOutputPath: 'o.mp4',
+      useLegacyFilterScript: true,
+    );
+    expect(modern, contains('-/filter_complex'));
+    expect(modern, isNot(contains('-filter_complex_script')));
+    expect(legacy, contains('-filter_complex_script'));
+    expect(legacy, isNot(contains('-/filter_complex')));
+  });
+
+  test('Fine-rotated main clip uses overlay on solid bg, PiP preserves constant opacity, and text fade avoids geq', () {
+    const asset = MediaAsset(
+      id: 'a1',
+      type: MediaAssetType.video,
+      path: 'C:/fake/v.mp4',
+      displayName: 'v.mp4',
+      durationMs: 4000,
+      hasAudio: true,
+    );
+    const fadedText = TextClip(
+      id: 'txt_fade',
+      timelineStartMs: 500,
+      durationMs: 2500,
+      text: 'Hello',
+      enterAnimation: TextAnimationType.fade,
+      exitAnimation: TextAnimationType.slideDown,
+      animationDurationMs: 400,
+    );
+    final project = CutkelProject(
+      id: 'p_v126',
+      name: 'v1.2.6 Filtergraph',
+      createdAtMs: 1,
+      updatedAtMs: 1,
+      canvasBackground: CanvasBackgroundMode.solidWhite,
+      assets: const <MediaAsset>[asset],
+      videoClips: const <VideoClip>[
+        VideoClip(
+          id: 'vc1',
+          assetId: 'a1',
+          sourceInMs: 0,
+          sourceOutMs: 4000,
+          transform: ClipTransform(fineRotationDeg: 12.0),
+        ),
+      ],
+      overlayClips: const <OverlayClip>[
+        OverlayClip(
+          id: 'ov_const_op',
+          assetId: 'a1',
+          timelineStartMs: 0,
+          sourceInMs: 0,
+          sourceOutMs: 3000,
+          opacity: 0.5,
+          keyframes: <TransformKeyframe>[
+            TransformKeyframe(
+              id: 'k1',
+              timeOffsetMs: 0,
+              positionX: 0.2,
+              positionY: 0.5,
+              opacity: 0.5,
+            ),
+            TransformKeyframe(
+              id: 'k2',
+              timeOffsetMs: 2000,
+              positionX: 0.8,
+              positionY: 0.5,
+              opacity: 0.5,
+            ),
+          ],
+        ),
+      ],
+      textClips: const <TextClip>[fadedText],
+    );
+
+    final plan = FfmpegFiltergraphBuilder.build(
+      project: project,
+      settings: const ExportSettings(resolution: ExportResolution.hd720, fps: 30),
+      textOverlays: const <RasterizedTextOverlay>[
+        RasterizedTextOverlay(
+          clip: fadedText,
+          pngPath: 'C:/fake/t.png',
+          isTightBox: true,
+        ),
+      ],
+    );
+    final fg = plan.filterComplexScript;
+
+    // Item 3: alpha-safe rotation + overlay onto solidWhite instead of pad
+    expect(fg, contains('format=rgba,rotate='));
+    expect(fg, contains('color=c=white:'));
+    expect(fg, contains('overlay=(W-w)/2:(H-h)/2:shortest=1'));
+    expect(fg, isNot(contains('pad=1280:720')));
+
+    // Item 7: constant 0.5 keyframed PiP opacity emits colorchannelmixer
+    expect(fg, contains('colorchannelmixer=aa=0.5'));
+
+    // Item 8: animated text uses C-native alpha fade instead of slow geq
+    expect(fg, contains('fade=t=in:st=0.5:d=0.4:alpha=1'));
+    expect(fg, contains('fade=t=out:st=2.6:d=0.4:alpha=1'));
+    expect(fg, isNot(contains('geq=')));
+  });
+
+  test('CacheManager.clearAllCaches deletes temp/reversed/exports caches while preserving cover.jpg', () async {
+    final root = await Directory.systemTemp.createTemp('cutkel_cache_test_');
+    try {
+      const cache = CacheManager();
+      final projDir = p.join(root.path, 'proj1');
+      final cover = File(cache.coverPath(projDir));
+      final thumb = File(p.join(cache.thumbnailsDir(projDir, 'a1'), 'thumb_001.jpg'));
+      final wave = File(cache.waveformPath(projDir, 'a1'));
+      final rev = File(cache.reversedClipPath(projDir, 'a1', 0, 1000));
+      final staged = File(p.join(cache.stagedExportsDir(projDir), 'out.mp4'));
+      for (final f in <File>[cover, thumb, wave, rev, staged]) {
+        await f.parent.create(recursive: true);
+        await f.writeAsBytes(const <int>[1, 2, 3]);
+      }
+
+      await cache.clearAllCaches(root.path);
+
+      expect(await cover.exists(), isTrue);
+      expect(await thumb.exists(), isFalse);
+      expect(await wave.exists(), isFalse);
+      expect(await rev.exists(), isFalse);
+      expect(await staged.exists(), isFalse);
+    } finally {
+      if (await root.exists()) {
+        await root.delete(recursive: true);
+      }
+    }
+  });
 }

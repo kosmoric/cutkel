@@ -46,6 +46,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   double _timelineHeight = 334;
   String? _lastShownError;
   String? _lastShownStatus;
+  bool _isPopping = false;
+
+  Future<void> _handleExitEditor() async {
+    if (_isPopping) return;
+    setState(() => _isPopping = true);
+    try {
+      await _previewEngine.pause();
+      await _controller.saveNow();
+    } finally {
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -241,25 +255,27 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
 
     final state = _controller.state!;
-    return Focus(
-      focusNode: _shortcutFocus,
-      autofocus: true,
-      onKeyEvent: _handleKeyEvent,
-      child: Scaffold(
-        backgroundColor: AppTheme.background,
-        body: LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth < 720) {
-              return MobileEditorShell(
-                controller: _controller,
-                editorState: state,
-                previewEngine: _previewEngine,
-                onBack: () async {
-                  await _previewEngine.pause();
-                  await _controller.saveNow();
-                  if (!context.mounted) return;
-                  Navigator.of(context).pop();
-                },
+    return PopScope(
+      canPop: _isPopping,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          unawaited(_handleExitEditor());
+        }
+      },
+      child: Focus(
+        focusNode: _shortcutFocus,
+        autofocus: true,
+        onKeyEvent: _handleKeyEvent,
+        child: Scaffold(
+          backgroundColor: AppTheme.background,
+          body: LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 720) {
+                return MobileEditorShell(
+                  controller: _controller,
+                  editorState: state,
+                  previewEngine: _previewEngine,
+                  onBack: _handleExitEditor,
                 onExport: () async {
                   await _previewEngine.pause();
                   await _controller.saveNow();
@@ -307,6 +323,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             );
           },
         ),
+      ),
       ),
     );
   }
@@ -566,11 +583,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           IconButton(
             tooltip: 'Back to Projects',
             visualDensity: VisualDensity.compact,
-            onPressed: () async {
-              await _previewEngine.pause();
-              await _controller.saveNow();
-              if (mounted) Navigator.of(context).pop();
-            },
+            onPressed: _handleExitEditor,
             icon: const Icon(
               Icons.arrow_back,
               size: 18,

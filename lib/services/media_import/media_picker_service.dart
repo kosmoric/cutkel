@@ -106,6 +106,36 @@ class MediaPickerService {
     return uri.path;
   }
 
+  /// Saves a local file at [sourcePath] via the system Save dialog.
+  /// Uses streamed chunked writes (`FilePicker.saveFileFromStream`) whenever
+  /// supported (including Android) so large 1080p/4K MP4s never load into RAM.
+  Future<Uri?> saveFileToDevice({
+    required String sourcePath,
+    required String fileName,
+    required String mimeType,
+    String? dialogTitle,
+  }) async {
+    final file = File(sourcePath);
+    if (FilePicker.supportsSaveFileFromStream) {
+      final stream = file.openRead().map(
+            (chunk) => chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
+          );
+      return FilePicker.saveFileFromStream(
+        fileName: fileName,
+        data: stream,
+        mimeType: mimeType,
+        dialogTitle: dialogTitle,
+      );
+    }
+    final bytes = await file.readAsBytes();
+    return saveBytesToDevice(
+      fileName: fileName,
+      bytes: bytes,
+      mimeType: mimeType,
+      dialogTitle: dialogTitle,
+    );
+  }
+
   /// Saves raw [bytes] via the system Save dialog (zero extra Android storage
   /// permissions required on Android 10+).
   Future<Uri?> saveBytesToDevice({

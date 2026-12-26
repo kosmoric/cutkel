@@ -190,16 +190,21 @@ class EditorSessionController extends ChangeNotifier {
       _startPeriodicAutoSave();
       notifyListeners();
 
+      final missingCover = !File(_cache.coverPath(dir)).existsSync();
+      var coverScheduled = !missingCover;
       for (final asset in project.assets) {
         if (asset.isMissing) continue;
         final needsThumbs = asset.type == MediaAssetType.video &&
             (thumbs[asset.id]?.isEmpty ?? true);
         final needsWave = (asset.hasAudio || asset.type == MediaAssetType.audio) &&
             (waves[asset.id]?.isEmpty ?? true);
-        if (needsThumbs || needsWave) {
-          unawaited(_extractAssetCache(asset, generateCover: false));
+        final shouldMakeCover = !coverScheduled && asset.isVisual;
+        if (shouldMakeCover) coverScheduled = true;
+        if (needsThumbs || needsWave || shouldMakeCover) {
+          unawaited(_extractAssetCache(asset, generateCover: shouldMakeCover));
         }
       }
+      unawaited(_ensureReversedCachesForProject());
     } catch (e) {
       _loadError = e.toString();
       _loading = false;
@@ -262,6 +267,7 @@ class EditorSessionController extends ChangeNotifier {
     );
     notifyListeners();
     _scheduleSave();
+    unawaited(_ensureReversedCachesForProject());
   }
 
   void _scheduleSave() {
@@ -762,6 +768,7 @@ class EditorSessionController extends ChangeNotifier {
       return false;
     }
     _commitProject(res.project, selection: res.newSelection);
+    unawaited(_ensureReversedCachesForProject());
     return true;
   }
 
@@ -803,6 +810,9 @@ class EditorSessionController extends ChangeNotifier {
       newSourceOutMs: newSourceOutMs,
     );
     _commitProject(updated, recordUndo: recordUndo);
+    if (recordUndo) {
+      unawaited(_ensureReversedCachesForProject());
+    }
   }
 
   void trimOverlayClip(
@@ -820,6 +830,9 @@ class EditorSessionController extends ChangeNotifier {
       deltaEndTimelineMs: deltaEndTimelineMs,
     );
     _commitProject(updated, recordUndo: recordUndo);
+    if (recordUndo) {
+      unawaited(_ensureReversedCachesForProject());
+    }
   }
 
   void trimAudioClip(
@@ -837,6 +850,9 @@ class EditorSessionController extends ChangeNotifier {
       deltaEndTimelineMs: deltaEndTimelineMs,
     );
     _commitProject(updated, recordUndo: recordUndo);
+    if (recordUndo) {
+      unawaited(_ensureReversedCachesForProject());
+    }
   }
 
   void trimTextClip(
@@ -854,6 +870,9 @@ class EditorSessionController extends ChangeNotifier {
       newEndMs: newEndMs,
     );
     _commitProject(updated, recordUndo: recordUndo);
+    if (recordUndo) {
+      unawaited(_ensureReversedCachesForProject());
+    }
   }
 
   void updateVideoClip(
@@ -1179,7 +1198,7 @@ class EditorSessionController extends ChangeNotifier {
           '${safeName.isEmpty ? 'cutkel' : safeName}_frame_${playheadMs}ms.png';
       String outPath;
       if (Platform.isAndroid) {
-        final exportDir = Directory(p.join(s.projectDir, 'exports'));
+        final exportDir = Directory(_cache.stagedExportsDir(s.projectDir));
         await exportDir.create(recursive: true);
         outPath = p.join(exportDir.path, fileName);
       } else {
@@ -1212,10 +1231,9 @@ class EditorSessionController extends ChangeNotifier {
       );
 
       if (Platform.isAndroid) {
-        final bytes = await File(outPath).readAsBytes();
-        final savedUri = await _picker.saveBytesToDevice(
+        final savedUri = await _picker.saveFileToDevice(
+          sourcePath: outPath,
           fileName: fileName,
-          bytes: bytes,
           mimeType: 'image/png',
           dialogTitle: 'Save Snapshot',
         );
@@ -1317,6 +1335,109 @@ class EditorSessionController extends ChangeNotifier {
         errorMessage: 'Reverse failed: $e',
       );
       notifyListeners();
+    }
+  }
+
+  /// Ensures every reversed video clip in the active project has an up-to-date
+  /// reversed cache file matching its current `[sourceInMs, sourceOutMs]` range.
+  Future<void> _ensureReversedCachesForProject() async {
+    final s = _state;
+    if (s == null || _disposed) return;
+
+    final staleClips = s.project.videoClips.where((clip) {
+      if (!clip.isReversed) return false;
+      if (s.reversingClipIds.contains(clip.id)) return false;
+      final asset = s.project.assetById(clip.assetId);
+      if (asset == null ||
+          asset.type != MediaAssetType.video ||
+          asset.isMissing) {
+        return false;
+      }
+      return !clip.hasValidReversedCache ||
+          !File(clip.reversedCachePath!).existsSync();
+    }).toList();
+
+    for (final clip in staleClips) {
+      if (_disposed) return;
+      final curState = _state;
+      if (curState == null) return;
+      final latestClip = curState.project.videoClipById(clip.id);
+      if (latestClip == null || !latestClip.isReversed) continue;
+      final asset = curState.project.assetById(latestClip.assetId);
+      if (asset == null || asset.isMissing) continue;
+
+      final targetIn = latestClip.sourceInMs;
+      final targetOut = latestClip.sourceOutMs;
+      final cachePath = _cache.reversedClipPath(
+        curState.projectDir,
+        asset.id,
+        targetIn,
+        targetOut,
+      );
+
+      if (File(cachePath).existsSync()) {
+        final patched = curState.project.videoClips.map((c) {
+          if (c.id != latestClip.id ||
+              c.sourceInMs != targetIn ||
+              c.sourceOutMs != targetOut) {
+            return c;
+          }
+          return c.copyWith(
+            reversedCachePath: cachePath,
+            reversedInMs: targetIn,
+            reversedOutMs: targetOut,
+          );
+        }).toList();
+        _commitProject(
+          curState.project.copyWith(videoClips: patched),
+          recordUndo: false,
+        );
+        continue;
+      }
+
+      final busy = Set<String>.from(curState.reversingClipIds)
+        ..add(latestClip.id);
+      _state = curState.copyWith(reversingClipIds: busy);
+      notifyListeners();
+
+      try {
+        final savedPath = await _ffmpeg.renderReversedClip(
+          sourcePath: asset.path,
+          outputPath: cachePath,
+          sourceInMs: targetIn,
+          sourceOutMs: targetOut,
+          hasAudio: asset.hasAudio,
+        );
+        final after = _state;
+        if (after == null || _disposed) return;
+        final doneBusy = Set<String>.from(after.reversingClipIds)
+          ..remove(latestClip.id);
+        final patched = after.project.videoClips.map((c) {
+          if (c.id != latestClip.id ||
+              c.sourceInMs != targetIn ||
+              c.sourceOutMs != targetOut) {
+            return c;
+          }
+          return c.copyWith(
+            reversedCachePath: savedPath,
+            reversedInMs: targetIn,
+            reversedOutMs: targetOut,
+          );
+        }).toList();
+        _state = after.copyWith(reversingClipIds: doneBusy);
+        _commitProject(
+          after.project.copyWith(videoClips: patched),
+          recordUndo: false,
+        );
+      } catch (e) {
+        final after = _state;
+        if (after == null || _disposed) return;
+        final doneBusy = Set<String>.from(after.reversingClipIds)
+          ..remove(latestClip.id);
+        _state = after.copyWith(reversingClipIds: doneBusy);
+        notifyListeners();
+        _logger.warn('ReverseCache', 'Background reverse regen failed: $e');
+      }
     }
   }
 
@@ -1430,6 +1551,9 @@ class EditorSessionController extends ChangeNotifier {
       newEndMs: newEndMs,
     );
     _commitProject(updated, recordUndo: recordUndo);
+    if (recordUndo) {
+      unawaited(_ensureReversedCachesForProject());
+    }
   }
 
   void updateSubtitleStyle(
@@ -1490,14 +1614,13 @@ class EditorSessionController extends ChangeNotifier {
       final content = SrtCodec.serialize(s.project.subtitles);
 
       if (Platform.isAndroid) {
-        final exportDir = Directory(p.join(s.projectDir, 'exports'));
+        final exportDir = Directory(_cache.stagedExportsDir(s.projectDir));
         await exportDir.create(recursive: true);
         final outPath = p.join(exportDir.path, fileName);
         await File(outPath).writeAsString(content, flush: true);
-        final bytes = await File(outPath).readAsBytes();
-        final savedUri = await _picker.saveBytesToDevice(
+        final savedUri = await _picker.saveFileToDevice(
+          sourcePath: outPath,
           fileName: fileName,
-          bytes: bytes,
           mimeType: 'application/x-subrip',
           dialogTitle: 'Save Subtitles (.srt)',
         );
@@ -1640,6 +1763,7 @@ class EditorSessionController extends ChangeNotifier {
     );
     notifyListeners();
     _scheduleSave();
+    unawaited(_ensureReversedCachesForProject());
   }
 
   void redo() {
@@ -1656,6 +1780,7 @@ class EditorSessionController extends ChangeNotifier {
     );
     notifyListeners();
     _scheduleSave();
+    unawaited(_ensureReversedCachesForProject());
   }
 
   @override

@@ -9,7 +9,9 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/timecode_formatter.dart';
 import '../../domain/ffmpeg/ffmpeg_filtergraph_builder.dart';
 import '../../domain/models/export_settings.dart';
+import '../../domain/models/media_asset.dart';
 import '../../domain/models/project.dart';
+import '../../domain/models/video_clip.dart';
 import '../../services/ffmpeg/ffmpeg_executor.dart';
 import '../../services/providers.dart';
 import '../../services/storage/settings_models.dart';
@@ -73,7 +75,8 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
 
   Future<void> _initDefaultDir() async {
     if (Platform.isAndroid) {
-      final exports = p.join(widget.projectDir, 'exports');
+      final exports =
+          ref.read(cacheManagerProvider).stagedExportsDir(widget.projectDir);
       if (mounted) setState(() => _outputDir = exports);
       return;
     }
@@ -806,27 +809,92 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
 
     final cache = ref.read(cacheManagerProvider);
     final tempDir = cache.tempExportDir(widget.projectDir);
+    if (Platform.isAndroid) {
+      await cache.cleanupDirectory(dir);
+    }
+    await Directory(dir).create(recursive: true);
 
     try {
+      final executor = ref.read(ffmpegExecutorProvider);
+
+      // Pre-generate any stale/missing reversed video caches so export never
+      // falls back to RAM-heavy inline `reverse` on long clips.
+      var exportProject = widget.project;
+      final staleRevClips = exportProject.videoClips.where((clip) {
+        if (!clip.isReversed) return false;
+        final asset = exportProject.assetById(clip.assetId);
+        if (asset == null || asset.type != MediaAssetType.video) return false;
+        return !clip.hasValidReversedCache ||
+            !File(clip.reversedCachePath!).existsSync();
+      }).toList();
+
+      if (staleRevClips.isNotEmpty) {
+        final updatedClips = List<VideoClip>.from(exportProject.videoClips);
+        for (var i = 0; i < staleRevClips.length; i++) {
+          if (cancelToken.isCancelled) {
+            throw const CutkelException(
+              CutkelErrorCode.ffmpegCancelled,
+              'Export cancelled.',
+            );
+          }
+          final clip = staleRevClips[i];
+          final asset = exportProject.assetById(clip.assetId)!;
+          if (mounted) {
+            setState(() {
+              _progress = ExportProgress(
+                fraction: 0.0,
+                processedMs: 0,
+                totalMs: _effectiveDurationMs,
+                stage:
+                    'Preparing reversed clip ${i + 1} of ${staleRevClips.length}...',
+              );
+            });
+          }
+          final cachePath = cache.reversedClipPath(
+            widget.projectDir,
+            asset.id,
+            clip.sourceInMs,
+            clip.sourceOutMs,
+          );
+          final savedPath = File(cachePath).existsSync()
+              ? cachePath
+              : await executor.renderReversedClip(
+                  sourcePath: asset.path,
+                  outputPath: cachePath,
+                  sourceInMs: clip.sourceInMs,
+                  sourceOutMs: clip.sourceOutMs,
+                  hasAudio: asset.hasAudio,
+                );
+          final idx = updatedClips.indexWhere((c) => c.id == clip.id);
+          if (idx >= 0) {
+            updatedClips[idx] = updatedClips[idx].copyWith(
+              reversedCachePath: savedPath,
+              reversedInMs: clip.sourceInMs,
+              reversedOutMs: clip.sourceOutMs,
+            );
+          }
+        }
+        exportProject = exportProject.copyWith(videoClips: updatedClips);
+      }
+
       final dims = _settings.dimensionsFor(
-      widget.project.aspectRatio,
-      customWidth: widget.project.customAspectWidth,
-      customHeight: widget.project.customAspectHeight,
-    );
+        exportProject.aspectRatio,
+        customWidth: exportProject.customAspectWidth,
+        customHeight: exportProject.customAspectHeight,
+      );
       final overlays = _settings.format.isAudioOnly
           ? const <RasterizedTextOverlay>[]
           : await ref.read(textOverlayRasterizerProvider).rasterizeAll(
-                clips: widget.project.textClips,
-                subtitles: widget.project.subtitles,
-                subtitleStyle: widget.project.subtitleStyle,
+                clips: exportProject.textClips,
+                subtitles: exportProject.subtitles,
+                subtitleStyle: exportProject.subtitleStyle,
                 canvasWidth: dims.width,
                 canvasHeight: dims.height,
                 outputDir: p.join(tempDir, 'text'),
               );
 
-      final executor = ref.read(ffmpegExecutorProvider);
       final result = await executor.exportProject(
-        project: widget.project,
+        project: exportProject,
         settings: _settings,
         outputPath: outputPath,
         tempWorkDir: tempDir,
@@ -880,11 +948,10 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
       _savedStatus = null;
     });
     try {
-      final bytes = await File(res.outputPath).readAsBytes();
       final name = p.basename(res.outputPath);
-      final savedUri = await ref.read(mediaPickerProvider).saveBytesToDevice(
+      final savedUri = await ref.read(mediaPickerProvider).saveFileToDevice(
+            sourcePath: res.outputPath,
             fileName: name,
-            bytes: bytes,
             mimeType: _mimeTypeFor(_settings.format),
             dialogTitle: 'Save ${_settings.format.label}',
           );

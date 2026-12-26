@@ -202,6 +202,9 @@ class MediaKitPreviewEngine implements PreviewEngine {
   bool _previewMuted = false;
   bool _disposed = false;
   bool _isSyncing = false;
+  int? _queuedSyncMs;
+  bool _queuedForceSeek = false;
+  bool _queuedAllowPlay = false;
   int _activeSlotIdx = 0;
   String? _preloadedNextClipId;
 
@@ -558,7 +561,13 @@ class MediaKitPreviewEngine implements PreviewEngine {
     required bool forceSeek,
     required bool allowPlay,
   }) async {
-    if (_disposed || _isSyncing) return;
+    if (_disposed) return;
+    if (_isSyncing) {
+      _queuedSyncMs = timelineMs;
+      _queuedForceSeek = _queuedForceSeek || forceSeek;
+      _queuedAllowPlay = allowPlay;
+      return;
+    }
     final project = _project;
     if (project == null || project.videoClips.isEmpty) {
       visualState.value = PreviewVisualState(
@@ -790,6 +799,21 @@ class MediaKitPreviewEngine implements PreviewEngine {
       _logger.warn('Preview', 'Sync frame error: $e');
     } finally {
       _isSyncing = false;
+      final nextMs = _queuedSyncMs;
+      if (!_disposed && nextMs != null) {
+        final nextForce = _queuedForceSeek;
+        final nextPlay = _queuedAllowPlay;
+        _queuedSyncMs = null;
+        _queuedForceSeek = false;
+        _queuedAllowPlay = false;
+        unawaited(
+          _syncFrameAt(
+            nextMs,
+            forceSeek: nextForce,
+            allowPlay: nextPlay,
+          ),
+        );
+      }
     }
   }
 

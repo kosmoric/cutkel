@@ -53,6 +53,7 @@ class FfmpegExportPlan {
   List<String> buildCliArgs({
     required String filterScriptPath,
     required String tempOutputPath,
+    bool useLegacyFilterScript = false,
   }) {
     return <String>[
       '-y',
@@ -61,7 +62,7 @@ class FfmpegExportPlan {
       '-progress',
       'pipe:1',
       ...inputArgs,
-      '-/filter_complex',
+      useLegacyFilterScript ? '-filter_complex_script' : '-/filter_complex',
       filterScriptPath,
       if (!format.isAudioOnly) ...<String>['-map', '[vout]'],
       if (format != ExportFormat.gif) ...<String>['-map', '[aout]'],
@@ -287,6 +288,7 @@ abstract final class FfmpegFiltergraphBuilder {
             durationSec: clipTimelineSec,
             bgMode: project.canvasBackground,
             keyframes: clip.keyframes,
+            hasFineRotation: clip.transform.fineRotationDeg.abs() >= 0.05,
           );
         }
       }
@@ -622,12 +624,28 @@ abstract final class FfmpegFiltergraphBuilder {
           '-i',
           overlay.pngPath,
         ]);
+        final useNativeTextFade = clip.keyframes.isEmpty && clip.hasAnimation;
+        final animDurMs = useNativeTextFade
+            ? math.min(
+                clip.animationDurationMs.clamp(200, 1500),
+                clip.durationMs ~/ 2,
+              )
+            : 0;
         final animFilters = _buildKeyframeOverlayModifiers(
           keyframes: exportKfs,
           clipStartSec: startSecNum,
           fallbackOpacity: 1.0,
           fallbackScale: 1.0,
           timeVar: 't',
+          nativeFadeInMs: useNativeTextFade &&
+                  clip.enterAnimation != TextAnimationType.none
+              ? animDurMs
+              : null,
+          nativeFadeOutMs: useNativeTextFade &&
+                  clip.exitAnimation != TextAnimationType.none
+              ? animDurMs
+              : null,
+          nativeClipDurationMs: useNativeTextFade ? clip.durationMs : null,
         );
         final tLabel = 'tx$overlayCount';
         final modChain = animFilters.isEmpty ? '' : ',$animFilters';
@@ -739,27 +757,62 @@ abstract final class FfmpegFiltergraphBuilder {
     required String durationSec,
     required CanvasBackgroundMode bgMode,
     required List<TransformKeyframe> keyframes,
+    bool hasFineRotation = false,
   }) {
     final hasKeyframes = keyframes.isNotEmpty;
 
     if (!hasKeyframes) {
       switch (bgMode) {
         case CanvasBackgroundMode.solidBlack:
-          filters.add(
-            '[$inputLabel]'
-            'scale=$width:$height:force_original_aspect_ratio=decrease,'
-            'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=black,'
-            'format=yuv420p,settb=AVTB'
-            '[$outputLabel]',
-          );
+          if (hasFineRotation) {
+            filters.add(
+              'color=c=black:s=${width}x$height:r=$fps:d=$durationSec,'
+              'format=yuv420p[vbg$index]',
+            );
+            filters.add(
+              '[$inputLabel]'
+              'scale=$width:$height:force_original_aspect_ratio=decrease'
+              '[vfg$index]',
+            );
+            filters.add(
+              '[vbg$index][vfg$index]overlay=(W-w)/2:(H-h)/2:shortest=1,'
+              'format=yuv420p,settb=AVTB'
+              '[$outputLabel]',
+            );
+          } else {
+            filters.add(
+              '[$inputLabel]'
+              'scale=$width:$height:force_original_aspect_ratio=decrease,'
+              'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=black,'
+              'format=yuv420p,settb=AVTB'
+              '[$outputLabel]',
+            );
+          }
         case CanvasBackgroundMode.solidWhite:
-          filters.add(
-            '[$inputLabel]'
-            'scale=$width:$height:force_original_aspect_ratio=decrease,'
-            'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=white,'
-            'format=yuv420p,settb=AVTB'
-            '[$outputLabel]',
-          );
+          if (hasFineRotation) {
+            filters.add(
+              'color=c=white:s=${width}x$height:r=$fps:d=$durationSec,'
+              'format=yuv420p[vbg$index]',
+            );
+            filters.add(
+              '[$inputLabel]'
+              'scale=$width:$height:force_original_aspect_ratio=decrease'
+              '[vfg$index]',
+            );
+            filters.add(
+              '[vbg$index][vfg$index]overlay=(W-w)/2:(H-h)/2:shortest=1,'
+              'format=yuv420p,settb=AVTB'
+              '[$outputLabel]',
+            );
+          } else {
+            filters.add(
+              '[$inputLabel]'
+              'scale=$width:$height:force_original_aspect_ratio=decrease,'
+              'pad=$width:$height:(ow-iw)/2:(oh-ih)/2:color=white,'
+              'format=yuv420p,settb=AVTB'
+              '[$outputLabel]',
+            );
+          }
         case CanvasBackgroundMode.blurredVideo:
           filters.add(
             '[$inputLabel]split[vbgsrc$index][vfgsrc$index]',
@@ -846,30 +899,45 @@ abstract final class FfmpegFiltergraphBuilder {
     );
   }
 
-  /// Generates dynamic `scale`, `rotate`, and alpha `geq` filter stages for a
-  /// keyframed clip stream. Only emits expensive filters when properties vary.
+  /// Generates dynamic `scale`, `rotate`, and alpha opacity filter stages for a
+  /// keyframed clip stream. Uses fast C-native `colorchannelmixer` for constant
+  /// opacity and `fade=...:alpha=1` for text entrance/exit fades, falling back
+  /// to per-pixel `geq` strictly for custom multi-point opacity curves.
   static String _buildKeyframeOverlayModifiers({
     required List<TransformKeyframe> keyframes,
     required double clipStartSec,
     required double fallbackOpacity,
     required double fallbackScale,
     required String timeVar,
+    int? nativeFadeInMs,
+    int? nativeFadeOutMs,
+    int? nativeClipDurationMs,
   }) {
     final stages = <String>[];
     final hasScale =
         KeyframeEvaluator.hasVariation(keyframes, (k) => k.scale, fallbackScale);
     final hasRot =
         KeyframeEvaluator.hasVariation(keyframes, (k) => k.rotationDeg, 0.0);
-    final hasOpacity = KeyframeEvaluator.hasVariation(
-      keyframes,
-      (k) => k.opacity,
-      fallbackOpacity,
-    );
 
-    // IMPORTANT: `rotate` and `geq` require fixed frame dimensions, so they
-    // MUST execute BEFORE `scale=eval=frame` (which changes w/h per frame).
-    if (hasRot || hasOpacity) {
-      stages.add('format=yuva420p');
+    // Always evaluate opacity against 1.0 (an opaque stream's true baseline)
+    // so constant sub-100% keyframed PiP opacity is never dropped.
+    final hasOpacity =
+        KeyframeEvaluator.hasVariation(keyframes, (k) => k.opacity, 1.0) ||
+            (keyframes.isEmpty && fallbackOpacity < 0.999);
+    final firstOp = keyframes.isEmpty ? fallbackOpacity : keyframes.first.opacity;
+    final isConstantOpacity = keyframes.every(
+      (k) => (k.opacity - firstOp).abs() <= 0.001,
+    );
+    final hasNativeFade = !isConstantOpacity &&
+        nativeClipDurationMs != null &&
+        nativeClipDurationMs > 0 &&
+        ((nativeFadeInMs ?? 0) > 0 || (nativeFadeOutMs ?? 0) > 0);
+    final needsGeq = hasOpacity && !isConstantOpacity && !hasNativeFade;
+
+    // IMPORTANT: `rotate`, `colorchannelmixer`, `fade`, and `geq` require fixed
+    // frame dimensions, so they MUST execute BEFORE `scale=eval=frame`.
+    if (hasRot || (hasOpacity && !needsGeq)) {
+      stages.add('format=rgba');
     }
 
     if (hasRot) {
@@ -886,16 +954,38 @@ abstract final class FfmpegFiltergraphBuilder {
     }
 
     if (hasOpacity) {
-      final opExpr = KeyframeEvaluator.buildFfmpegExpr(
-        keyframes: keyframes,
-        pick: (k) => k.opacity,
-        fallbackValue: fallbackOpacity,
-        clipStartSec: clipStartSec,
-        timeVar: 'T',
-      );
-      stages.add(
-        "geq=lum='p(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*($opExpr)'",
-      );
+      if (isConstantOpacity) {
+        if (firstOp < 0.999) {
+          stages.add('colorchannelmixer=aa=${_formatNumber(firstOp.clamp(0.0, 1.0))}');
+        }
+      } else if (hasNativeFade) {
+        final fadeInSec = (nativeFadeInMs ?? 0) / 1000.0;
+        final fadeOutSec = (nativeFadeOutMs ?? 0) / 1000.0;
+        final clipDurSec = nativeClipDurationMs / 1000.0;
+        if (fadeInSec > 0.001) {
+          stages.add(
+            'fade=t=in:st=${_formatNumber(clipStartSec)}:d=${_formatNumber(fadeInSec)}:alpha=1',
+          );
+        }
+        if (fadeOutSec > 0.001) {
+          final outStart = math.max(clipStartSec, clipStartSec + clipDurSec - fadeOutSec);
+          stages.add(
+            'fade=t=out:st=${_formatNumber(outStart)}:d=${_formatNumber(fadeOutSec)}:alpha=1',
+          );
+        }
+      } else {
+        stages.add('format=yuva420p');
+        final opExpr = KeyframeEvaluator.buildFfmpegExpr(
+          keyframes: keyframes,
+          pick: (k) => k.opacity,
+          fallbackValue: fallbackOpacity,
+          clipStartSec: clipStartSec,
+          timeVar: 'T',
+        );
+        stages.add(
+          "geq=lum='p(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*($opExpr)'",
+        );
+      }
     }
 
     if (hasScale) {

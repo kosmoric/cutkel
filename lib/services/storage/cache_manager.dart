@@ -34,6 +34,10 @@ class CacheManager {
   String tempExportDir(String projectDir) =>
       p.join(projectDir, 'cache', 'export_tmp');
 
+  /// Staged Android exports, snapshots, and `.srt` files awaiting Save/Share.
+  String stagedExportsDir(String projectDir) =>
+      p.join(projectDir, 'cache', 'exports');
+
   Future<List<String>> listCachedThumbnails(
     String projectDir,
     String assetId,
@@ -102,15 +106,27 @@ class CacheManager {
     return bytes;
   }
 
-  /// Deletes all thumbnail, waveform, and temp export caches across projects.
+  /// Deletes all thumbnail, waveform, reversed, temp, and staged export caches
+  /// across projects while preserving `cache/cover.jpg` thumbnails.
   Future<void> clearAllCaches(String projectsRoot) async {
     final rootDir = Directory(projectsRoot);
     if (!await rootDir.exists()) return;
+    const clearableSubdirs = <String>[
+      'thumbnails',
+      'waveforms',
+      'reversed',
+      'export_tmp',
+      'exports',
+    ];
     await for (final entry in rootDir.list(followLinks: false)) {
       if (entry is! Directory) continue;
       final cacheDir = Directory(p.join(entry.path, 'cache'));
-      if (await cacheDir.exists()) {
-        await cacheDir.delete(recursive: true);
+      if (!await cacheDir.exists()) continue;
+      for (final sub in clearableSubdirs) {
+        final subDir = Directory(p.join(cacheDir.path, sub));
+        if (await subDir.exists()) {
+          await subDir.delete(recursive: true);
+        }
       }
     }
   }
