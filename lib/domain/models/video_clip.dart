@@ -20,6 +20,8 @@ class VideoClip {
     this.reversedOutMs,
     this.fadeInMs = 0,
     this.fadeOutMs = 0,
+    this.denoiseEnabled = false,
+    this.normalizeAudio = false,
     this.colorAdjustments = ColorAdjustments.neutral,
     this.transform = ClipTransform.none,
     this.keyframes = const <TransformKeyframe>[],
@@ -44,6 +46,12 @@ class VideoClip {
   /// Audio fade-in / fade-out durations (`0..5000 ms`).
   final int fadeInMs;
   final int fadeOutMs;
+
+  /// Classic offline FFmpeg audio DSP filters (zero AI):
+  /// - [denoiseEnabled]: `highpass=f=80,afftdn=nf=-25`
+  /// - [normalizeAudio]: `dynaudnorm=f=150:g=15`
+  final bool denoiseEnabled;
+  final bool normalizeAudio;
 
   final ColorAdjustments colorAdjustments;
   final ClipTransform transform;
@@ -103,6 +111,8 @@ class VideoClip {
     bool clearReversedCache = false,
     int? fadeInMs,
     int? fadeOutMs,
+    bool? denoiseEnabled,
+    bool? normalizeAudio,
     ColorAdjustments? colorAdjustments,
     ClipTransform? transform,
     List<TransformKeyframe>? keyframes,
@@ -126,6 +136,8 @@ class VideoClip {
           clearReversedCache ? null : (reversedOutMs ?? this.reversedOutMs),
       fadeInMs: (fadeInMs ?? this.fadeInMs).clamp(0, 5000),
       fadeOutMs: (fadeOutMs ?? this.fadeOutMs).clamp(0, 5000),
+      denoiseEnabled: denoiseEnabled ?? this.denoiseEnabled,
+      normalizeAudio: normalizeAudio ?? this.normalizeAudio,
       colorAdjustments: colorAdjustments ?? this.colorAdjustments,
       transform: transform ?? this.transform,
       keyframes: keyframes ?? this.keyframes,
@@ -147,6 +159,8 @@ class VideoClip {
         if (reversedOutMs != null) 'reversedOutMs': reversedOutMs,
         'fadeInMs': fadeInMs,
         'fadeOutMs': fadeOutMs,
+        'denoiseEnabled': denoiseEnabled,
+        'normalizeAudio': normalizeAudio,
         'colorAdjustments': colorAdjustments.toJson(),
         'transform': transform.toJson(),
         'keyframes': keyframes.map((k) => k.toJson()).toList(),
@@ -170,6 +184,8 @@ class VideoClip {
         reversedOutMs: (json['reversedOutMs'] as num?)?.round(),
         fadeInMs: ((json['fadeInMs'] as num?)?.round() ?? 0).clamp(0, 5000),
         fadeOutMs: ((json['fadeOutMs'] as num?)?.round() ?? 0).clamp(0, 5000),
+        denoiseEnabled: json['denoiseEnabled'] as bool? ?? false,
+        normalizeAudio: json['normalizeAudio'] as bool? ?? false,
         colorAdjustments: ColorAdjustments.fromJson(
           json['colorAdjustments'] as Map<String, dynamic>?,
         ),

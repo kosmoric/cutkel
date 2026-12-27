@@ -142,6 +142,8 @@ class _TestTimelineController extends EditorSessionController {
     bool? isMuted,
     int? fadeInMs,
     int? fadeOutMs,
+    bool? denoiseEnabled,
+    bool? normalizeAudio,
     int? imageDurationMs,
     dynamic colorAdjustments,
     dynamic transform,
@@ -151,7 +153,11 @@ class _TestTimelineController extends EditorSessionController {
   }) {
     final updated = _fakeState.project.videoClips.map((c) {
       if (c.id != clipId) return c;
-      return c.copyWith(keyframes: keyframes ?? c.keyframes);
+      return c.copyWith(
+        denoiseEnabled: denoiseEnabled ?? c.denoiseEnabled,
+        normalizeAudio: normalizeAudio ?? c.normalizeAudio,
+        keyframes: keyframes ?? c.keyframes,
+      );
     }).toList();
     _fakeState = _fakeState.copyWith(
       project: _fakeState.project.copyWith(videoClips: updated),
@@ -286,7 +292,7 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.4.4 · MIT License'), findsOneWidget);
+    expect(find.text('v1.5.0 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,

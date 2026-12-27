@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/models/project.dart';
 import '../../shared/glass_widgets.dart';
@@ -77,208 +78,219 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
     super.dispose();
   }
 
-  List<MobileToolItem> _items() {
+  List<MobileToolItem> _items(CutkelLocalizations l10n) {
     final sel = widget.selection;
     final isReversed = widget.isReversed;
     final canDetachAudio = widget.canDetachAudio;
     final canReorderVideo = widget.canReorderVideo;
     if (sel == null) {
-      return const <MobileToolItem>[
-        MobileToolItem(id: 'media', icon: Icons.cut_outlined, label: 'Edit'),
-        MobileToolItem(id: 'audio', icon: Icons.graphic_eq, label: 'Audio'),
-        MobileToolItem(id: 'text', icon: Icons.text_fields, label: 'Text'),
+      return <MobileToolItem>[
+        MobileToolItem(id: 'media', icon: Icons.cut_outlined, label: l10n.edEdit),
+        MobileToolItem(id: 'audio', icon: Icons.graphic_eq, label: l10n.edAudio),
+        MobileToolItem(id: 'text', icon: Icons.text_fields, label: l10n.edText),
         MobileToolItem(
           id: 'overlay',
           icon: Icons.layers_outlined,
-          label: 'Overlay',
+          label: l10n.edOverlay,
         ),
         MobileToolItem(
           id: 'subtitles',
           icon: Icons.subtitles_outlined,
-          label: 'Subtitles',
+          label: l10n.edSubtitles,
         ),
         MobileToolItem(
           id: 'ratio',
           icon: Icons.aspect_ratio,
-          label: 'Ratio',
+          label: l10n.edRatio,
         ),
         MobileToolItem(
           id: 'canvas',
           icon: Icons.blur_on_outlined,
-          label: 'Canvas',
+          label: l10n.edCanvas,
         ),
         MobileToolItem(
           id: 'adjust',
           icon: Icons.tune_outlined,
-          label: 'Adjust',
+          label: l10n.edAdjust,
         ),
       ];
     }
 
     return switch (sel.track) {
       TrackKind.video || TrackKind.overlay => <MobileToolItem>[
-          const MobileToolItem(
+          MobileToolItem(
             id: 'split',
             icon: Icons.content_cut,
-            label: 'Split',
+            label: l10n.edSplit,
           ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'speed',
             icon: Icons.speed_outlined,
-            label: 'Speed',
+            label: l10n.edSpeed,
           ),
           if (sel.track == TrackKind.video) ...<MobileToolItem>[
-            const MobileToolItem(
+            MobileToolItem(
               id: 'volume',
               icon: Icons.volume_up_outlined,
-              label: 'Volume',
+              label: l10n.edVolume,
             ),
-            const MobileToolItem(
+            MobileToolItem(
               id: 'fade',
               icon: Icons.graphic_eq,
-              label: 'Fade',
+              label: l10n.edFade,
             ),
-          ] else
-            const MobileToolItem(
+          ] else ...<MobileToolItem>[
+            MobileToolItem(
               id: 'opacity',
               icon: Icons.opacity_outlined,
-              label: 'Opacity',
+              label: l10n.edOpacity,
             ),
-          const MobileToolItem(
+            MobileToolItem(
+              id: 'chroma_key',
+              icon: Icons.layers_clear_outlined,
+              label: l10n.edChromaKey,
+            ),
+            MobileToolItem(
+              id: 'mask',
+              icon: Icons.rounded_corner_outlined,
+              label: l10n.edMask,
+            ),
+          ],
+          MobileToolItem(
             id: 'crop',
             icon: Icons.crop_outlined,
-            label: 'Crop',
+            label: l10n.edCrop,
           ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'rotate',
             icon: Icons.rotate_right,
-            label: 'Rotate',
+            label: l10n.edRotate,
           ),
           if (sel.track == TrackKind.video && canReorderVideo)
-            const MobileToolItem(
+            MobileToolItem(
               id: 'reorder',
               icon: Icons.swap_horiz,
-              label: 'Reorder',
+              label: l10n.edReorder,
             ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'adjust',
             icon: Icons.tune_outlined,
-            label: 'Adjust',
+            label: l10n.edAdjust,
           ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'keyframe',
             icon: Icons.diamond_outlined,
-            label: 'Keyframe',
+            label: l10n.edKeyframe,
           ),
           if (sel.track == TrackKind.video) ...<MobileToolItem>[
-            const MobileToolItem(
+            MobileToolItem(
               id: 'freeze',
               icon: Icons.ac_unit,
-              label: 'Freeze',
+              label: l10n.edFreeze,
             ),
             MobileToolItem(
               id: 'reverse',
               icon: Icons.fast_rewind_outlined,
-              label: isReversed ? 'Reversed' : 'Reverse',
+              label: isReversed ? l10n.edReversed : l10n.edReverse,
               active: isReversed,
             ),
             MobileToolItem(
               id: 'detach',
               icon: Icons.call_split,
-              label: 'Detach',
+              label: l10n.edDetach,
               enabled: canDetachAudio,
             ),
           ],
-          const MobileToolItem(
+          MobileToolItem(
             id: 'duplicate',
             icon: Icons.copy_all_outlined,
-            label: 'Duplicate',
+            label: l10n.actionDuplicate,
           ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'delete',
             icon: Icons.delete_outline,
-            label: 'Delete',
+            label: l10n.actionDelete,
           ),
         ],
-      TrackKind.audio => const <MobileToolItem>[
+      TrackKind.audio => <MobileToolItem>[
           MobileToolItem(
             id: 'split',
             icon: Icons.content_cut,
-            label: 'Split',
+            label: l10n.edSplit,
           ),
           MobileToolItem(
             id: 'volume',
             icon: Icons.volume_up_outlined,
-            label: 'Volume',
+            label: l10n.edVolume,
           ),
           MobileToolItem(
             id: 'fade',
             icon: Icons.graphic_eq,
-            label: 'Fade',
+            label: l10n.edFade,
           ),
           MobileToolItem(
             id: 'speed',
             icon: Icons.speed_outlined,
-            label: 'Speed',
+            label: l10n.edSpeed,
           ),
           MobileToolItem(
             id: 'duplicate',
             icon: Icons.copy_all_outlined,
-            label: 'Duplicate',
+            label: l10n.actionDuplicate,
           ),
           MobileToolItem(
             id: 'delete',
             icon: Icons.delete_outline,
-            label: 'Delete',
+            label: l10n.actionDelete,
           ),
         ],
       TrackKind.text || TrackKind.subtitle => <MobileToolItem>[
-          const MobileToolItem(
+          MobileToolItem(
             id: 'edit_text',
             icon: Icons.edit_outlined,
-            label: 'Edit',
+            label: l10n.edEdit,
           ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'style',
             icon: Icons.format_color_text,
-            label: 'Style',
+            label: l10n.edStyle,
           ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'font',
             icon: Icons.font_download_outlined,
-            label: 'Font',
+            label: l10n.edFont,
           ),
           if (sel.track == TrackKind.text) ...<MobileToolItem>[
-            const MobileToolItem(
+            MobileToolItem(
               id: 'voice_tts',
               icon: Icons.record_voice_over_outlined,
-              label: 'Voice',
+              label: l10n.edVoice,
             ),
-            const MobileToolItem(
+            MobileToolItem(
               id: 'animate',
               icon: Icons.animation_outlined,
-              label: 'Animate',
+              label: l10n.edAnimate,
             ),
-            const MobileToolItem(
+            MobileToolItem(
               id: 'keyframe',
               icon: Icons.diamond_outlined,
-              label: 'Keyframe',
+              label: l10n.edKeyframe,
             ),
           ],
-          const MobileToolItem(
+          MobileToolItem(
             id: 'split',
             icon: Icons.content_cut,
-            label: 'Split',
+            label: l10n.edSplit,
           ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'duplicate',
             icon: Icons.copy_all_outlined,
-            label: 'Duplicate',
+            label: l10n.actionDuplicate,
           ),
-          const MobileToolItem(
+          MobileToolItem(
             id: 'delete',
             icon: Icons.delete_outline,
-            label: 'Delete',
+            label: l10n.actionDelete,
           ),
         ],
     };
@@ -286,7 +298,7 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
 
   @override
   Widget build(BuildContext context) {
-    final items = _items();
+    final items = _items(context.l10n);
     final hasSelection = widget.selection != null;
 
     return KosmoricGlass(

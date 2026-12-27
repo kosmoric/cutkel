@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/editor_constants.dart';
+import '../../core/l10n/app_language.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/providers.dart';
 import '../../services/storage/settings_models.dart';
@@ -84,7 +86,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final root = await repo.projectsRootPath();
       await cache.clearAllCaches(root);
       await _refreshStorage();
-      if (mounted) _showToast('Cache cleared');
+      if (mounted) _showToast(context.l10n.cacheCleared);
     } finally {
       if (mounted) setState(() => _clearingCache = false);
     }
@@ -146,6 +148,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final ffmpegAsync =
         showFfmpegEngine ? ref.watch(ffmpegStatusProvider) : null;
     final settings = settingsAsync.asData?.value ?? const CutkelSettings();
+    final activeLanguage = AppLanguage.fromCode(settings.languageCode);
+    final l10n = context.l10n;
     final safeBottom = widget.embedded ? MediaQuery.paddingOf(context).bottom : 0.0;
 
     final body = Column(
@@ -168,27 +172,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      // 1. LOCAL STORAGE USED
-                      _sectionHeader('LOCAL STORAGE USED'),
+                      // 1. LANGUAGE (Scankel-exact monochrome selector)
+                      _sectionHeader(l10n.sectionLanguage),
+                      const SizedBox(height: 10),
+                      _buildLanguageCard(settings, activeLanguage),
+                      const SizedBox(height: 28),
+
+                      // 2. LOCAL STORAGE USED
+                      _sectionHeader(l10n.sectionLocalStorage),
                       const SizedBox(height: 10),
                       _buildStorageCard(),
                       const SizedBox(height: 28),
 
-                      // 2. ABOUT
-                      _sectionHeader('ABOUT'),
+                      // 3. ABOUT
+                      _sectionHeader(l10n.sectionAbout),
                       const SizedBox(height: 10),
                       _buildAboutCard(),
                       const SizedBox(height: 28),
 
-                      // 3. MORE BY KOSMORIC
-                      _sectionHeader('MORE BY KOSMORIC'),
+                      // 4. MORE BY KOSMORIC
+                      _sectionHeader(l10n.sectionMoreByKosmoric),
                       const SizedBox(height: 10),
                       _buildMoreByKosmoricCard(),
 
-                      // 4. FFMPEG ENGINE (Desktop only — hidden on Android where FFmpegKit is embedded)
+                      // 5. FFMPEG ENGINE (Desktop only — hidden on Android where FFmpegKit is embedded)
                       if (showFfmpegEngine && ffmpegAsync != null) ...<Widget>[
                         const SizedBox(height: 28),
-                        _sectionHeader('FFMPEG ENGINE'),
+                        _sectionHeader(l10n.sectionFfmpegEngine),
                         const SizedBox(height: 10),
                         ffmpegAsync.when(
                           loading: () => _cardContainer(
@@ -203,11 +213,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   ),
                                 ),
                                 SizedBox(width: 12),
-                                Text(
-                                  'Checking local FFmpeg binaries...',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: AppTheme.textSecondary,
+                                Expanded(
+                                  child: Text(
+                                    'Checking local FFmpeg binaries...',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: AppTheme.textSecondary,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -245,17 +257,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
+    final l10n = context.l10n;
     if (widget.embedded) {
       final padX = MediaQuery.sizeOf(context).width < 520 ? 16.0 : 28.0;
       return SafeArea(
         bottom: false,
         child: Padding(
           padding: EdgeInsets.fromLTRB(padX, 16, padX, 6),
-          child: const Align(
-            alignment: Alignment.centerLeft,
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
             child: Text(
-              'Settings',
-              style: TextStyle(
+              l10n.navSettings,
+              style: const TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,
                 letterSpacing: -0.45,
@@ -281,7 +294,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           child: Row(
             children: <Widget>[
               IconButton(
-                tooltip: 'Back',
+                tooltip: l10n.actionBack,
                 visualDensity: VisualDensity.compact,
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(
@@ -291,9 +304,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               const SizedBox(width: 10),
-              const Text(
-                'Settings',
-                style: TextStyle(
+              Text(
+                l10n.navSettings,
+                style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.35,
@@ -302,6 +315,80 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLanguageCard(
+    CutkelSettings settings,
+    AppLanguage activeLanguage,
+  ) {
+    return _cardContainer(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          for (var i = 0; i < AppLanguage.values.length; i++) ...<Widget>[
+            if (i > 0) const Divider(height: 1, color: AppTheme.hubHairline),
+            _buildLanguageOptionRow(
+              language: AppLanguage.values[i],
+              selected: activeLanguage == AppLanguage.values[i],
+              onSelect: () {
+                if (activeLanguage == AppLanguage.values[i]) return;
+                HapticFeedback.selectionClick();
+                ref.read(settingsProvider.notifier).updateSettings(
+                      settings.copyWith(languageCode: AppLanguage.values[i].code),
+                    );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLanguageOptionRow({
+    required AppLanguage language,
+    required bool selected,
+    required VoidCallback onSelect,
+  }) {
+    return InkWell(
+      key: ValueKey<String>('lang_option_${language.code}'),
+      onTap: onSelect,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    language.nativeName,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    language.subtitle,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (selected)
+              const Icon(
+                Icons.check,
+                size: 19,
+                color: AppTheme.accent,
+              ),
+          ],
         ),
       ),
     );
@@ -330,7 +417,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        _calculatingStorage ? 'Calculating...' : totalLabel,
+                        _calculatingStorage ? context.l10n.calculating : totalLabel,
                         style: AppTheme.monoStyle.copyWith(
                           fontSize: 22,
                           fontWeight: FontWeight.w600,
@@ -394,7 +481,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(width: 12),
                 OutlinedButton(
                   onPressed: _clearingCache ? null : _clearCache,
-                  child: Text(_clearingCache ? 'Clearing...' : 'Clear Cache'),
+                  child: Text(
+                    _clearingCache
+                        ? context.l10n.clearingCache
+                        : context.l10n.clearCache,
+                  ),
                 ),
               ],
             ),
@@ -446,18 +537,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ],
                 ),
                 const SizedBox(height: 18),
-                const Text(
-                  'Built by Kosmoric — Free, Open-Source & Offline',
-                  style: TextStyle(
+                Text(
+                  context.l10n.aboutTagline,
+                  style: const TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                     color: AppTheme.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  'Zero ads · Zero watermarks · Zero accounts · 100% offline local storage.',
-                  style: TextStyle(
+                Text(
+                  context.l10n.aboutPrinciples,
+                  style: const TextStyle(
                     fontSize: 12,
                     height: 1.5,
                     color: AppTheme.textSecondary,
@@ -469,14 +560,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const Divider(height: 1, color: AppTheme.hubHairline),
           _buildLinkRow(
             icon: Icons.language_outlined,
-            title: 'Website',
+            title: context.l10n.websiteLabel,
             subtitle: 'kosmoric.github.io/cutkel',
             url: 'kosmoric.github.io/cutkel',
           ),
           const Divider(height: 1, color: AppTheme.hubHairline),
           _buildLinkRow(
             icon: Icons.code_outlined,
-            title: 'GitHub',
+            title: context.l10n.githubLabel,
             subtitle: 'github.com/kosmoric/cutkel',
             url: 'github.com/kosmoric/cutkel',
           ),
@@ -645,7 +736,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   minimumSize: const Size(0, 32),
                 ),
                 onPressed: () => _openExternalUrl(url),
-                child: const Text('Open', style: TextStyle(fontSize: 12)),
+                child: Text(
+                  context.l10n.actionOpen,
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
             ],
           ],

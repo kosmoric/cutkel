@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
 import '../../../domain/models/media_asset.dart';
@@ -115,6 +116,10 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
         _openTool(MobileToolKind.volume);
       case 'opacity':
         _openTool(MobileToolKind.opacity);
+      case 'chroma_key':
+        _openTool(MobileToolKind.chromaKey);
+      case 'mask':
+        _openTool(MobileToolKind.mask);
       case 'fade':
         _openTool(MobileToolKind.fade);
       case 'crop':
@@ -399,9 +404,12 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                   ),
                 ),
                 onPressed: widget.onExport,
-                child: const Text(
-                  'Export',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                child: Text(
+                  context.l10n.actionExport,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),

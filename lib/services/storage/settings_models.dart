@@ -7,12 +7,16 @@ class CutkelSettings {
     this.customFfprobePath,
     this.defaultExportDirectory,
     this.snapEnabled = true,
+    this.languageCode = 'en',
   });
 
   final String? customFfmpegPath;
   final String? customFfprobePath;
   final String? defaultExportDirectory;
   final bool snapEnabled;
+
+  /// UI language code: `'en'` (English), `'ckb'` (Kurdish Sorani), or `'ar'` (Arabic).
+  final String languageCode;
 
   CutkelSettings copyWith({
     String? customFfmpegPath,
@@ -22,6 +26,7 @@ class CutkelSettings {
     String? defaultExportDirectory,
     bool clearDefaultExportDirectory = false,
     bool? snapEnabled,
+    String? languageCode,
   }) {
     return CutkelSettings(
       customFfmpegPath: clearCustomFfmpegPath
@@ -34,6 +39,7 @@ class CutkelSettings {
           ? null
           : (defaultExportDirectory ?? this.defaultExportDirectory),
       snapEnabled: snapEnabled ?? this.snapEnabled,
+      languageCode: languageCode ?? this.languageCode,
     );
   }
 
@@ -42,6 +48,7 @@ class CutkelSettings {
         'customFfprobePath': customFfprobePath,
         'defaultExportDirectory': defaultExportDirectory,
         'snapEnabled': snapEnabled,
+        'languageCode': languageCode,
       };
 
   factory CutkelSettings.fromJson(Map<String, dynamic> json) => CutkelSettings(
@@ -49,7 +56,16 @@ class CutkelSettings {
         customFfprobePath: json['customFfprobePath'] as String?,
         defaultExportDirectory: json['defaultExportDirectory'] as String?,
         snapEnabled: json['snapEnabled'] as bool? ?? true,
+        languageCode: _normalizeLanguageCode(json['languageCode'] as String?),
       );
+
+  static String _normalizeLanguageCode(String? raw) {
+    return switch (raw?.toLowerCase().trim()) {
+      'ckb' => 'ckb',
+      'ar' => 'ar',
+      _ => 'en',
+    };
+  }
 }
 
 @immutable

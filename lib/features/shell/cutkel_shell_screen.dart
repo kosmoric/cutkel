@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/project.dart';
 import '../projects/project_hub_screen.dart';
@@ -14,6 +15,14 @@ import '../shared/cutkel_logo.dart';
 import '../shared/glass_widgets.dart';
 import '../tools/media_tools_logic.dart';
 import '../tools/tools_hub_view.dart';
+
+String _shellTabLabel(CutkelLocalizations l10n, int index) => switch (index) {
+      0 => l10n.navHome,
+      1 => l10n.navProjects,
+      2 => l10n.navTools,
+      3 => l10n.navSettings,
+      _ => l10n.navHome,
+    };
 
 class _ShellNavItem {
   const _ShellNavItem({
@@ -146,6 +155,7 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
 
           final showFab = _tabIndex == 0 || _tabIndex == 1;
           final bottomInset = MediaQuery.paddingOf(context).bottom;
+          final l10n = context.l10n;
 
           return Stack(
             fit: StackFit.expand,
@@ -155,8 +165,8 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
               // Floating circular white New Project (+) FAB on Home & Projects:
               // cleanly shrinks 1.0 -> 0.0 when entering Tools/Settings and
               // pops 0.0 -> 1.0 when returning to Home/Projects.
-              Positioned(
-                right: 18,
+              PositionedDirectional(
+                end: 18,
                 bottom: 86 + bottomInset,
                 child: IgnorePointer(
                   ignoring: !showFab,
@@ -173,7 +183,7 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
                       scale: showFab ? 1.0 : 0.0,
                       child: TactileScale(
                         child: Tooltip(
-                          message: 'New Project',
+                          message: l10n.actionNewProject,
                           child: Material(
                             color: AppTheme.accent,
                             shape: const CircleBorder(),
@@ -259,7 +269,8 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
   );
 
   late final AnimationController _ctrl;
-  late final List<double> _activePillWidths;
+  List<double> _activePillWidths = const <double>[104, 118, 100, 118];
+  String _measuredSignature = '';
   late List<double> _fromExpand;
   late List<double> _toExpand;
   double _fromPillLeft = 0.0;
@@ -269,14 +280,32 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
   double _travelDistFrac = 0.0;
   double _lastInnerW = 0.0;
 
-  double _measureActivePillWidth(String label) {
+  double _measureActivePillWidth(String label, TextDirection dir) {
     final tp = TextPainter(
       text: TextSpan(text: label, style: _labelStyle),
       maxLines: 1,
-      textDirection: TextDirection.ltr,
+      textDirection: dir,
     )..layout();
-    // 18px left + 20px icon + 7px gap + text width + 18px right (Scankel 1:1)
+    // 18px start + 20px icon + 7px gap + text width + 18px end (Scankel 1:1)
     return (18.0 + 20.0 + 7.0 + tp.width + 18.0).ceilToDouble();
+  }
+
+  void _syncMeasuredLabels(List<String> labels, TextDirection dir) {
+    final sig = '${dir.name}:${labels.join('|')}';
+    if (sig == _measuredSignature) return;
+    _measuredSignature = sig;
+    _activePillWidths = labels
+        .map((label) => _measureActivePillWidth(label, dir))
+        .toList(growable: false);
+    if (_lastInnerW > 0) {
+      final target = _targetPillBounds(widget.selectedIndex, _lastInnerW);
+      _toPillLeft = target.left;
+      _toPillWidth = target.width;
+      if (_ctrl.value >= 0.999) {
+        _fromPillLeft = target.left;
+        _fromPillWidth = target.width;
+      }
+    }
   }
 
   List<double> _expandVectorFor(int activeIdx) => List<double>.generate(
@@ -339,7 +368,7 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
   void initState() {
     super.initState();
     _activePillWidths = _kShellTabs
-        .map((t) => _measureActivePillWidth(t.label))
+        .map((t) => _measureActivePillWidth(t.label, TextDirection.ltr))
         .toList(growable: false);
     _fromExpand = _expandVectorFor(widget.selectedIndex);
     _toExpand = _expandVectorFor(widget.selectedIndex);
@@ -379,6 +408,15 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final dir = Directionality.of(context);
+    final tabLabels = List<String>.generate(
+      _kShellTabs.length,
+      (i) => _shellTabLabel(l10n, i),
+      growable: false,
+    );
+    _syncMeasuredLabels(tabLabels, dir);
+
     return KosmoricGlass(
       height: 64,
       borderRadius: BorderRadius.circular(999),
@@ -419,14 +457,15 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                   (innerW * 0.08) * math.sin(math.pi * rawT) * _travelDistFrac;
               final pillW = (baseW + stretchPx).clamp(72.0, innerW);
               final pillCenter = baseLeft + (baseW * 0.5);
-              final pillLeft =
+              final pillStart =
                   (pillCenter - (pillW * 0.5)).clamp(0.0, innerW - pillW);
 
               return Stack(
                 children: <Widget>[
-                  // Gliding compact liquid-glass inner ring (Scankel 1:1)
-                  Positioned(
-                    left: pillLeft,
+                  // Gliding compact liquid-glass inner ring (RTL-safe Scankel 1:1)
+                  Positioned.directional(
+                    textDirection: dir,
+                    start: pillStart,
                     top: 0,
                     width: pillW,
                     height: innerH,
@@ -439,6 +478,7 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                   Row(
                     children: List<Widget>.generate(_kShellTabs.length, (i) {
                       final tab = _kShellTabs[i];
+                      final label = tabLabels[i];
                       final isActive = widget.selectedIndex == i;
                       final e = expand[i].clamp(0.0, 1.0);
                       final fg = Color.lerp(
@@ -455,7 +495,7 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                           child: Semantics(
                             button: true,
                             selected: isActive,
-                            label: tab.label,
+                            label: label,
                             child: InkWell(
                               key: ValueKey<String>('dock_tab_$i'),
                               borderRadius: BorderRadius.circular(999),
@@ -464,38 +504,46 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                               hoverColor: Colors.transparent,
                               onTap: () => widget.onSelectTab(i),
                               child: Center(
-                                child: ClipRect(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: <Widget>[
-                                      Icon(
-                                        isActive ? tab.activeIcon : tab.icon,
-                                        size: 20,
-                                        color: fg,
-                                      ),
-                                      if (e > 0.02)
-                                        ClipRect(
-                                          child: Align(
-                                            alignment: Alignment.centerLeft,
-                                            widthFactor: e,
-                                            child: Opacity(
-                                              opacity: labelAlpha,
-                                              child: Padding(
-                                                padding: const EdgeInsets.only(
-                                                  left: 7,
-                                                ),
-                                                child: Text(
-                                                  tab.label,
-                                                  maxLines: 1,
-                                                  softWrap: false,
-                                                  style: _labelStyle,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: <Widget>[
+                                        Icon(
+                                          isActive ? tab.activeIcon : tab.icon,
+                                          size: 20,
+                                          color: fg,
+                                        ),
+                                        if (e > 0.02)
+                                          ClipRect(
+                                            child: Align(
+                                              alignment: AlignmentDirectional
+                                                  .centerStart,
+                                              widthFactor: e,
+                                              child: Opacity(
+                                                opacity: labelAlpha,
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsetsDirectional
+                                                          .only(start: 7),
+                                                  child: Text(
+                                                    label,
+                                                    maxLines: 1,
+                                                    softWrap: false,
+                                                    style: _labelStyle,
+                                                  ),
                                                 ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -608,10 +656,10 @@ class _DesktopGlassSidebar extends StatelessWidget {
                           ),
                           onPressed: onNewProject,
                           icon: const Icon(Icons.add, size: 17),
-                          label: const Text('New Project'),
+                          label: Text(context.l10n.actionNewProject),
                         )
                       : Tooltip(
-                          message: 'New Project',
+                          message: context.l10n.actionNewProject,
                           child: FilledButton(
                             style: FilledButton.styleFrom(
                               minimumSize: const Size(44, 40),
@@ -647,6 +695,7 @@ class _DesktopGlassSidebar extends StatelessWidget {
                       Column(
                         children: List<Widget>.generate(_kShellTabs.length, (i) {
                           final tab = _kShellTabs[i];
+                          final label = _shellTabLabel(context.l10n, i);
                           final active = selectedIndex == i;
                           final fg = active
                               ? AppTheme.textPrimary
@@ -658,7 +707,7 @@ class _DesktopGlassSidebar extends StatelessWidget {
                             ),
                             child: TactileScale(
                               child: Tooltip(
-                                message: showWide ? '' : tab.label,
+                                message: showWide ? '' : label,
                                 child: InkWell(
                                   key: ValueKey<String>('sidebar_tab_$i'),
                                   borderRadius: BorderRadius.circular(10),
@@ -681,7 +730,7 @@ class _DesktopGlassSidebar extends StatelessWidget {
                                                 ),
                                                 const SizedBox(width: 11),
                                                 Text(
-                                                  tab.label,
+                                                  label,
                                                   maxLines: 1,
                                                   softWrap: false,
                                                   overflow: TextOverflow.clip,
@@ -729,17 +778,17 @@ class _DesktopGlassSidebar extends StatelessWidget {
                       borderRadius: BorderRadius.circular(9),
                       border: Border.all(color: AppTheme.border),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: <Widget>[
-                        Icon(
+                        const Icon(
                           Icons.lock_outline,
                           size: 13,
                           color: AppTheme.textSecondary,
                         ),
-                        SizedBox(width: 7),
+                        const SizedBox(width: 7),
                         Text(
-                          '100% OFFLINE',
-                          style: TextStyle(
+                          context.l10n.badge100Offline,
+                          style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w600,
                             letterSpacing: 0.8,
@@ -845,22 +894,26 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                       children: <Widget>[
                         Row(
                           children: <Widget>[
-                            const Text(
-                              'Recents',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.3,
-                                color: AppTheme.textPrimary,
+                            Expanded(
+                              child: Text(
+                                context.l10n.recentsTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.3,
+                                  color: AppTheme.textPrimary,
+                                ),
                               ),
                             ),
-                            const Spacer(),
+                            const SizedBox(width: 8),
                             TactileScale(
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(6),
                                 onTap: widget.onOpenProjectsTab,
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
                                     horizontal: 6,
                                     vertical: 4,
                                   ),
@@ -868,15 +921,15 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: <Widget>[
                                       Text(
-                                        'View All',
-                                        style: TextStyle(
+                                        context.l10n.actionViewAll,
+                                        style: const TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w500,
                                           color: AppTheme.textSecondary,
                                         ),
                                       ),
-                                      SizedBox(width: 2),
-                                      Icon(
+                                      const SizedBox(width: 2),
+                                      const Icon(
                                         Icons.chevron_right,
                                         size: 16,
                                         color: AppTheme.textSecondary,
@@ -963,6 +1016,7 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
   }
 
   Widget _buildHomeTopBar(BuildContext context, double padX) {
+    final l10n = context.l10n;
     final searchField = TextField(
       controller: _searchCtrl,
       onChanged: (_) => setState(() {}),
@@ -971,7 +1025,9 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
         color: AppTheme.textPrimary,
       ),
       decoration: InputDecoration(
-        hintText: widget.isDesktop ? 'Search local projects...' : 'Search',
+        hintText: widget.isDesktop
+            ? l10n.searchLocalProjectsHint
+            : l10n.searchHint,
         hintStyle: const TextStyle(
           fontSize: 14.5,
           color: AppTheme.textMuted,
@@ -1020,13 +1076,18 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
     return SafeArea(
       bottom: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(padX, 12, widget.isDesktop ? padX : 12, 8),
+        padding: EdgeInsetsDirectional.fromSTEB(
+          padX,
+          12,
+          widget.isDesktop ? padX : 12,
+          8,
+        ),
         child: widget.isDesktop
             ? Row(
                 children: <Widget>[
-                  const Text(
-                    'Home',
-                    style: TextStyle(
+                  Text(
+                    l10n.navHome,
+                    style: const TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w700,
                       letterSpacing: -0.4,
@@ -1044,9 +1105,9 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                       borderRadius: BorderRadius.circular(5),
                       border: Border.all(color: AppTheme.hubHairline),
                     ),
-                    child: const Text(
-                      'OFFLINE',
-                      style: TextStyle(
+                    child: Text(
+                      l10n.badgeOffline,
+                      style: const TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w500,
                         letterSpacing: 0.9,
@@ -1067,7 +1128,7 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                       ),
                       onPressed: () => promptCreateProjectAndOpen(context, ref),
                       icon: const Icon(Icons.add, size: 16),
-                      label: const Text('New'),
+                      label: Text(l10n.actionNew),
                     ),
                   ),
                 ],
@@ -1085,7 +1146,7 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                   const SizedBox(width: 4),
                   TactileScale(
                     child: IconButton(
-                      tooltip: 'Import Media',
+                      tooltip: l10n.actionImportMedia,
                       visualDensity: VisualDensity.compact,
                       onPressed: () =>
                           promptImportMediaToNewProject(context, ref),
@@ -1103,6 +1164,7 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
   }
 
   Widget _buildQuickToolsGrid(BuildContext context) {
+    final l10n = context.l10n;
     final items = <({
       IconData icon,
       String label,
@@ -1110,42 +1172,42 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
     })>[
       (
         icon: Icons.movie_creation_outlined,
-        label: 'New Project',
+        label: l10n.actionNewProject,
         onTap: () => promptCreateProjectAndOpen(context, ref),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.quickTrim),
-        label: 'Quick Trim',
+        label: l10n.quickTrimShort,
         onTap: () => openMediaTool(context, MediaToolKind.quickTrim),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.compressVideo),
-        label: 'Compress',
+        label: l10n.quickCompressShort,
         onTap: () => openMediaTool(context, MediaToolKind.compressVideo),
       ),
       (
         icon: Icons.perm_media_outlined,
-        label: 'Import Media',
+        label: l10n.actionImportMedia,
         onTap: () => promptImportMediaToNewProject(context, ref),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.textToSpeech),
-        label: 'Text to Speech',
+        label: l10n.toolTextToSpeech,
         onTap: () => openMediaTool(context, MediaToolKind.textToSpeech),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.videoToAudio),
-        label: 'To Audio',
+        label: l10n.quickToAudioShort,
         onTap: () => openMediaTool(context, MediaToolKind.videoToAudio),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.mergeVideos),
-        label: 'Merge',
+        label: l10n.quickMergeShort,
         onTap: () => openMediaTool(context, MediaToolKind.mergeVideos),
       ),
       (
         icon: Icons.grid_view_rounded,
-        label: 'All',
+        label: l10n.actionAll,
         onTap: widget.onOpenToolsTab,
       ),
     ];
@@ -1246,9 +1308,9 @@ class _HomeRecentsEmptyState extends StatelessWidget {
             child: CustomPaint(painter: _EmptySheetIllustrationPainter()),
           ),
           const SizedBox(height: 20),
-          const Text(
-            'No local projects yet',
-            style: TextStyle(
+          Text(
+            context.l10n.noLocalProjectsYet,
+            style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w400,
               color: AppTheme.glassInactiveIcon,
@@ -1273,9 +1335,9 @@ class _HomeRecentsEmptyState extends StatelessWidget {
                 ),
               ),
               onPressed: onCreate,
-              child: const Text(
-                'New project',
-                style: TextStyle(
+              child: Text(
+                context.l10n.actionNewProjectLower,
+                style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.1,

@@ -13,6 +13,8 @@ class AudioClip {
     this.isMuted = false,
     this.fadeInMs = 0,
     this.fadeOutMs = 0,
+    this.denoiseEnabled = false,
+    this.normalizeAudio = false,
   });
 
   final String id;
@@ -27,6 +29,10 @@ class AudioClip {
   /// Fade-in / fade-out durations (`0..5000 ms`).
   final int fadeInMs;
   final int fadeOutMs;
+
+  /// Classic offline FFmpeg audio DSP filters (zero AI).
+  final bool denoiseEnabled;
+  final bool normalizeAudio;
 
   int get sourceDurationMs {
     final diff = sourceOutMs - sourceInMs;
@@ -68,6 +74,8 @@ class AudioClip {
     bool? isMuted,
     int? fadeInMs,
     int? fadeOutMs,
+    bool? denoiseEnabled,
+    bool? normalizeAudio,
   }) {
     return AudioClip(
       id: id ?? this.id,
@@ -80,6 +88,8 @@ class AudioClip {
       isMuted: isMuted ?? this.isMuted,
       fadeInMs: (fadeInMs ?? this.fadeInMs).clamp(0, 5000),
       fadeOutMs: (fadeOutMs ?? this.fadeOutMs).clamp(0, 5000),
+      denoiseEnabled: denoiseEnabled ?? this.denoiseEnabled,
+      normalizeAudio: normalizeAudio ?? this.normalizeAudio,
     );
   }
 
@@ -94,6 +104,8 @@ class AudioClip {
         'isMuted': isMuted,
         'fadeInMs': fadeInMs,
         'fadeOutMs': fadeOutMs,
+        'denoiseEnabled': denoiseEnabled,
+        'normalizeAudio': normalizeAudio,
       };
 
   factory AudioClip.fromJson(Map<String, dynamic> json) => AudioClip(
@@ -109,5 +121,7 @@ class AudioClip {
         isMuted: json['isMuted'] as bool? ?? false,
         fadeInMs: ((json['fadeInMs'] as num?)?.round() ?? 0).clamp(0, 5000),
         fadeOutMs: ((json['fadeOutMs'] as num?)?.round() ?? 0).clamp(0, 5000),
+        denoiseEnabled: json['denoiseEnabled'] as bool? ?? false,
+        normalizeAudio: json['normalizeAudio'] as bool? ?? false,
       );
 }

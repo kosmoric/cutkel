@@ -540,9 +540,12 @@ class _GlidingGlassSegmentedControlState<T>
                     final leftFrac =
                         (center - (widthFactor * 0.5)).clamp(0.0, maxLeft);
                     final denom = 1.0 - widthFactor;
-                    final alignX = denom > 1e-6
+                    final rawAlignX = denom > 1e-6
                         ? ((2.0 * leftFrac / denom) - 1.0).clamp(-1.0, 1.0)
                         : 0.0;
+                    final isRtl =
+                        Directionality.of(context) == TextDirection.rtl;
+                    final alignX = isRtl ? -rawAlignX : rawAlignX;
 
                     return Align(
                       alignment: Alignment(alignX, 0),

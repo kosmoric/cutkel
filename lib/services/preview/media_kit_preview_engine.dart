@@ -316,12 +316,36 @@ class MediaKitPreviewEngine implements PreviewEngine {
           );
         }
 
-        // Live 60 fps color adjustment matrix.
-        if (!state.colorAdjustments.isNeutral) {
+        // Live 60 fps color adjustment matrix + optional radial vignette overlay.
+        if (state.colorAdjustments.hasColorMatrixAdjustments) {
           fg = ColorFiltered(
             colorFilter:
                 ColorFilter.matrix(state.colorAdjustments.toColorMatrix()),
             child: fg,
+          );
+        }
+        if (state.colorAdjustments.vignette >= 0.001) {
+          final vigAlpha =
+              (state.colorAdjustments.vignette * 0.78).clamp(0.0, 0.85);
+          fg = Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              fg,
+              IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      radius: 0.85,
+                      stops: const <double>[0.42, 1.0],
+                      colors: <Color>[
+                        const Color(0x00000000),
+                        Color.fromRGBO(0, 0, 0, vigAlpha),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           );
         }
 

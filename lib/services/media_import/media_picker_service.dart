@@ -94,6 +94,15 @@ class MediaPickerService {
     return file?.path;
   }
 
+  Future<String?> pickCubeLutFile() async {
+    final file = await FilePicker.pickFile(
+      dialogTitle: 'Import 3D LUT (.cube)',
+      type: FileType.custom,
+      allowedExtensions: const <String>['cube'],
+    );
+    return file?.path;
+  }
+
   Future<String?> pickExportDirectory({String? initialDirectory}) async {
     final uri = await FilePicker.pickDirectory(
       dialogTitle: 'Choose Export Folder',

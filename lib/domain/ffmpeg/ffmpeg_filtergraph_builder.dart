@@ -27,6 +27,18 @@ class RasterizedTextOverlay {
   final bool isTightBox;
 }
 
+/// Rasterized monochrome alpha mask PNG paired with an [OverlayClip] that has
+/// rounded corners or a circular mask (`cornerRadiusRatio > 0`).
+class RasterizedOverlayMask {
+  const RasterizedOverlayMask({
+    required this.overlayClipId,
+    required this.pngPath,
+  });
+
+  final String overlayClipId;
+  final String pngPath;
+}
+
 /// Pure FFmpeg command-line plan generated independently of process execution
 /// so it can be unit-tested cleanly.
 class FfmpegExportPlan {
@@ -85,6 +97,7 @@ abstract final class FfmpegFiltergraphBuilder {
     required CutkelProject project,
     required ExportSettings settings,
     List<RasterizedTextOverlay> textOverlays = const <RasterizedTextOverlay>[],
+    List<RasterizedOverlayMask> overlayMasks = const <RasterizedOverlayMask>[],
   }) {
     final isAudioOnly = settings.format.isAudioOnly;
     final hasVideoClips = project.videoClips.isNotEmpty;
@@ -251,6 +264,10 @@ abstract final class FfmpegFiltergraphBuilder {
             );
           } else {
             final atempo = buildAtempoChain(speed);
+            final dspChain = _buildAudioDspFilter(
+              denoiseEnabled: clip.denoiseEnabled,
+              normalizeAudio: clip.normalizeAudio,
+            );
             final volStr = _formatNumber(effectiveVol);
             final limiter = effectiveVol > 1.0 ? ',alimiter=limit=0.95' : '';
             final fadeChain = _buildAudioFadeFilter(
@@ -263,7 +280,8 @@ abstract final class FfmpegFiltergraphBuilder {
               'atrim=start=$inSec:end=$outSec,'
               'asetpts=PTS-STARTPTS,'
               '$inlineReverseA'
-              '$atempo,'
+              '$atempo'
+              '$dspChain,'
               'volume=$volStr$limiter,'
               'aresample=48000,'
               'aformat=sample_fmts=fltp:channel_layouts=stereo,'
@@ -386,6 +404,10 @@ abstract final class FfmpegFiltergraphBuilder {
           final outSec =
               TimecodeFormatter.formatFfmpegSeconds(audioClip.sourceOutMs);
           final atempo = buildAtempoChain(audioClip.clampedSpeed);
+          final dspChain = _buildAudioDspFilter(
+            denoiseEnabled: audioClip.denoiseEnabled,
+            normalizeAudio: audioClip.normalizeAudio,
+          );
           final volStr = _formatNumber(effectiveVol);
           final limiter = effectiveVol > 1.0 ? ',alimiter=limit=0.95' : '';
           final delayMs =
@@ -402,7 +424,8 @@ abstract final class FfmpegFiltergraphBuilder {
             '[$inputIdx:a]'
             'atrim=start=$inSec:end=$outSec,'
             'asetpts=PTS-STARTPTS,'
-            '$atempo,'
+            '$atempo'
+            '$dspChain,'
             'volume=$volStr$limiter,'
             'aresample=48000,'
             'aformat=sample_fmts=fltp:channel_layouts=stereo'
@@ -471,6 +494,9 @@ abstract final class FfmpegFiltergraphBuilder {
     }
 
     // 4. Secondary Picture-in-Picture video/image overlays.
+    final maskByOverlayId = <String, RasterizedOverlayMask>{
+      for (final m in overlayMasks) m.overlayClipId: m,
+    };
     var currentVideoLabel = 'vbase';
     var pipCount = 0;
     for (final pip in project.overlayClips) {
@@ -507,8 +533,9 @@ abstract final class FfmpegFiltergraphBuilder {
       ].join(',');
       final extrasChain = extras.isEmpty ? '' : ',$extras';
 
-      final pipLabel = 'ov$pipCount';
-      final nextLabel = 'vp$pipCount';
+      final ovIdx = pipCount;
+      final pipLabel = 'ov$ovIdx';
+      final nextLabel = 'vp$ovIdx';
       pipCount++;
 
       final chainParts = StringBuffer();
@@ -546,6 +573,59 @@ abstract final class FfmpegFiltergraphBuilder {
         );
       }
 
+      // Always normalize to RGBA and apply Chroma Key if enabled.
+      chainParts.write(',format=rgba');
+      if (pip.chromaKeyEnabled) {
+        chainParts.write(
+          ',colorkey=${pip.chromaKeyHexRgb}:'
+          '${_formatNumber(pip.chromaKeySimilarity)}:'
+          '${_formatNumber(pip.chromaKeyBlend)}',
+        );
+      }
+
+      // Fast rounded-rect / circle mask via rasterized mask PNG + `alphamerge`
+      // (zero slow `geq`, preserves existing chroma key / PNG alpha cleanly).
+      final maskOverlay = pip.hasCornerMask ? maskByOverlayId[pip.id] : null;
+      String prePostLabel;
+      if (maskOverlay != null) {
+        final maskInputIdx = nextInputIdx++;
+        inputArgs.addAll(<String>[
+          '-loop',
+          '1',
+          '-t',
+          durSec,
+          '-i',
+          maskOverlay.pngPath,
+        ]);
+        final preLabel = 'ovpre$ovIdx';
+        final mRawLabel = 'ovmr$ovIdx';
+        final mScaledLabel = 'ovms$ovIdx';
+        final pScaledLabel = 'ovps$ovIdx';
+        final maskedLabel = 'ovmk$ovIdx';
+        filters.add('$chainParts[$preLabel]');
+        filters.add(
+          '[$maskInputIdx:v]fps=$fps,setpts=PTS-STARTPTS+$startSec/TB,format=gray[$mRawLabel]',
+        );
+        filters.add(
+          '[$mRawLabel][$preLabel]scale2ref[$mScaledLabel][$pScaledLabel]',
+        );
+        if (pip.chromaKeyEnabled) {
+          filters.add(
+            '[$pScaledLabel]split[ovc$ovIdx][ovaIn$ovIdx]',
+          );
+          filters.add('[ovaIn$ovIdx]alphaextract[ova$ovIdx]');
+          filters.add(
+            '[ova$ovIdx][$mScaledLabel]blend=all_mode=multiply[ovma$ovIdx]',
+          );
+          filters.add('[ovc$ovIdx][ovma$ovIdx]alphamerge[$maskedLabel]');
+        } else {
+          filters.add('[$pScaledLabel][$mScaledLabel]alphamerge[$maskedLabel]');
+        }
+        prePostLabel = '[$maskedLabel]';
+      } else {
+        prePostLabel = chainParts.toString();
+      }
+
       if (hasKfs) {
         final animFilters = _buildKeyframeOverlayModifiers(
           keyframes: pip.keyframes,
@@ -554,10 +634,13 @@ abstract final class FfmpegFiltergraphBuilder {
           fallbackScale: 1.0,
           timeVar: 't',
         );
-        if (animFilters.isNotEmpty) {
-          chainParts.write(',$animFilters');
+        if (maskOverlay != null) {
+          final mod = animFilters.isEmpty ? 'null' : animFilters;
+          filters.add('$prePostLabel$mod[$pipLabel]');
+        } else {
+          final mod = animFilters.isEmpty ? '' : ',$animFilters';
+          filters.add('$prePostLabel$mod[$pipLabel]');
         }
-        filters.add('$chainParts[$pipLabel]');
 
         final pxExpr = KeyframeEvaluator.buildFfmpegExpr(
           keyframes: pip.keyframes,
@@ -580,10 +663,17 @@ abstract final class FfmpegFiltergraphBuilder {
           '[$nextLabel]',
         );
       } else {
-        final alphaChain = pip.opacity < 0.999
-            ? ',format=rgba,colorchannelmixer=aa=${_formatNumber(pip.opacity)}'
-            : ',format=rgba';
-        filters.add('$chainParts$alphaChain[$pipLabel]');
+        if (maskOverlay != null) {
+          final opChain = pip.opacity < 0.999
+              ? 'colorchannelmixer=aa=${_formatNumber(pip.opacity)}'
+              : 'null';
+          filters.add('$prePostLabel$opChain[$pipLabel]');
+        } else {
+          final opChain = pip.opacity < 0.999
+              ? ',colorchannelmixer=aa=${_formatNumber(pip.opacity)}'
+              : '';
+          filters.add('$prePostLabel$opChain[$pipLabel]');
+        }
         final xPos = _formatNumber(width * pip.positionX);
         final yPos = _formatNumber(height * pip.positionY);
         filters.add(
@@ -1007,6 +1097,20 @@ abstract final class FfmpegFiltergraphBuilder {
     }
 
     return stages.join(',');
+  }
+
+  static String _buildAudioDspFilter({
+    required bool denoiseEnabled,
+    required bool normalizeAudio,
+  }) {
+    final parts = <String>[];
+    if (denoiseEnabled) {
+      parts.add('highpass=f=80,afftdn=nf=-25');
+    }
+    if (normalizeAudio) {
+      parts.add('dynaudnorm=f=150:g=15');
+    }
+    return parts.isEmpty ? '' : ',${parts.join(',')}';
   }
 
   static String _buildAudioFadeFilter({

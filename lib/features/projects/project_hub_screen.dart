@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/timecode_formatter.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
@@ -374,24 +375,25 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
 
   Widget _buildTopBar(BuildContext context, int count) {
     final padX = widget.isDesktop ? 28.0 : 16.0;
+    final l10n = context.l10n;
 
     final sortButton = TactileScale(
       child: PopupMenuButton<ProjectSortMode>(
-        tooltip: 'Sort projects',
+        tooltip: l10n.sortLastModified,
         initialValue: _sortMode,
         onSelected: (mode) => setState(() => _sortMode = mode),
-        itemBuilder: (context) => const <PopupMenuEntry<ProjectSortMode>>[
+        itemBuilder: (context) => <PopupMenuEntry<ProjectSortMode>>[
           PopupMenuItem(
             value: ProjectSortMode.recentFirst,
-            child: Text('Last modified'),
+            child: Text(l10n.sortLastModified),
           ),
           PopupMenuItem(
             value: ProjectSortMode.nameAsc,
-            child: Text('Name (A–Z)'),
+            child: Text(l10n.sortNameAsc),
           ),
           PopupMenuItem(
             value: ProjectSortMode.longestFirst,
-            child: Text('Duration'),
+            child: Text(l10n.sortDuration),
           ),
         ],
         child: const Padding(
@@ -429,9 +431,9 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
             // Row 1: Bold "Projects" + 2 clean bare icons (or + New Project on desktop)
             Row(
               children: <Widget>[
-                const Text(
-                  'Projects',
-                  style: TextStyle(
+                Text(
+                  l10n.navProjects,
+                  style: const TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.45,
@@ -451,13 +453,13 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                       onPressed: () =>
                           promptCreateProjectAndOpen(context, ref),
                       icon: const Icon(Icons.add, size: 16),
-                      label: const Text('New Project'),
+                      label: Text(l10n.actionNewProject),
                     ),
                   )
                 else ...<Widget>[
                   TactileScale(
                     child: IconButton(
-                      tooltip: 'New Project',
+                      tooltip: l10n.actionNewProject,
                       visualDensity: VisualDensity.compact,
                       onPressed: () =>
                           promptCreateProjectAndOpen(context, ref),
@@ -471,7 +473,7 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                   const SizedBox(width: 2),
                   TactileScale(
                     child: IconButton(
-                      tooltip: 'Import Media',
+                      tooltip: l10n.actionImportMedia,
                       visualDensity: VisualDensity.compact,
                       onPressed: () =>
                           promptImportMediaToNewProject(context, ref),
@@ -498,8 +500,9 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                   color: AppTheme.textPrimary,
                 ),
                 decoration: InputDecoration(
-                  hintText:
-                      widget.isDesktop ? 'Search local projects...' : 'Search',
+                  hintText: widget.isDesktop
+                      ? l10n.searchLocalProjectsHint
+                      : l10n.searchHint,
                   hintStyle: const TextStyle(
                     fontSize: 14.5,
                     color: AppTheme.textMuted,
@@ -560,7 +563,7 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                 Expanded(
                   child: _ProjectQuickActionCard(
                     icon: Icons.perm_media_outlined,
-                    label: 'Import Media',
+                    label: l10n.actionImportMedia,
                     onTap: () => promptImportMediaToNewProject(context, ref),
                   ),
                 ),
@@ -568,7 +571,7 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                 Expanded(
                   child: _ProjectQuickActionCard(
                     icon: Icons.record_voice_over_outlined,
-                    label: 'Text to Speech',
+                    label: l10n.toolTextToSpeech,
                     onTap: () => openMediaTool(
                       context,
                       MediaToolKind.textToSpeech,
@@ -579,7 +582,7 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                 Expanded(
                   child: _ProjectQuickActionCard(
                     icon: Icons.create_new_folder_outlined,
-                    label: 'New Project',
+                    label: l10n.actionNewProject,
                     onTap: () => promptCreateProjectAndOpen(context, ref),
                   ),
                 ),
@@ -600,7 +603,7 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                     borderRadius: BorderRadius.all(Radius.circular(999)),
                   ),
                   child: Text(
-                    count > 0 ? 'All Projects ($count)' : 'All Projects',
+                    count > 0 ? l10n.allProjectsCount(count) : l10n.allProjects,
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -713,7 +716,7 @@ class ProjectEmptyCard extends StatelessWidget {
             ),
             SizedBox(height: compact ? 14 : 18),
             Text(
-              'No local projects yet',
+              context.l10n.noLocalProjectsYet,
               style: TextStyle(
                 fontSize: compact ? 15 : 16,
                 fontWeight: FontWeight.w600,
@@ -723,7 +726,7 @@ class ProjectEmptyCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Create a project or import local media to start editing. Everything stays on your device.',
+              context.l10n.emptyProjectsSubtitle,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: AppTheme.textMuted,
@@ -747,9 +750,9 @@ class ProjectEmptyCard extends StatelessWidget {
                   shape: const StadiumBorder(),
                 ),
                 onPressed: onCreate,
-                child: const Text(
-                  'New project',
-                  style: TextStyle(
+                child: Text(
+                  context.l10n.actionNewProjectLower,
+                  style: const TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                   ),

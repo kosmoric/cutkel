@@ -84,6 +84,7 @@ abstract class FfmpegExecutor {
     required String outputPath,
     required String tempWorkDir,
     required List<RasterizedTextOverlay> textOverlays,
+    List<RasterizedOverlayMask> overlayMasks = const <RasterizedOverlayMask>[],
     void Function(ExportProgress progress)? onProgress,
     FfmpegCancelToken? cancelToken,
   });

@@ -826,15 +826,24 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
         customWidth: exportProject.customAspectWidth,
         customHeight: exportProject.customAspectHeight,
       );
+      final rasterizer = ref.read(textOverlayRasterizerProvider);
       final overlays = _settings.format.isAudioOnly
           ? const <RasterizedTextOverlay>[]
-          : await ref.read(textOverlayRasterizerProvider).rasterizeAll(
+          : await rasterizer.rasterizeAll(
                 clips: exportProject.textClips,
                 subtitles: exportProject.subtitles,
                 subtitleStyle: exportProject.subtitleStyle,
                 canvasWidth: dims.width,
                 canvasHeight: dims.height,
                 outputDir: p.join(tempDir, 'text'),
+              );
+      final overlayMasks = _settings.format.isAudioOnly
+          ? const <RasterizedOverlayMask>[]
+          : await rasterizer.rasterizeOverlayMasks(
+                overlays: exportProject.overlayClips,
+                assetResolver: exportProject.assetById,
+                canvasWidth: dims.width,
+                outputDir: p.join(tempDir, 'masks'),
               );
 
       final result = await executor.exportProject(
@@ -843,6 +852,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
         outputPath: outputPath,
         tempWorkDir: tempDir,
         textOverlays: overlays,
+        overlayMasks: overlayMasks,
         cancelToken: cancelToken,
         onProgress: (progress) {
           if (mounted) {

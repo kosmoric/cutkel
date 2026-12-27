@@ -1169,8 +1169,10 @@ class _MobileTimelineState extends State<MobileTimeline> {
     final hasOverlays = project.overlayClips.isNotEmpty;
     final hasAudio = project.audioClips.isNotEmpty;
 
-    return ColoredBox(
-      color: AppTheme.background,
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: ColoredBox(
+        color: AppTheme.background,
       child: LayoutBuilder(
         key: _viewportKey,
         builder: (context, constraints) {
@@ -1364,6 +1366,7 @@ class _MobileTimelineState extends State<MobileTimeline> {
             ),
           );
         },
+      ),
       ),
     );
   }

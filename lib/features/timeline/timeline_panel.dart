@@ -135,7 +135,9 @@ class _TimelinePanelState extends State<TimelinePanel> {
           _buildToolbar(state),
           const Divider(height: 1, color: AppTheme.border),
           Expanded(
-            child: LayoutBuilder(
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: LayoutBuilder(
               builder: (context, constraints) {
                 final trackViewportWidth =
                     math.max(200.0, constraints.maxWidth - _headerWidth);
@@ -257,6 +259,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                   ],
                 );
               },
+            ),
             ),
           ),
         ],

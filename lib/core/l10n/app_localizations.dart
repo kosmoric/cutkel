@@ -1,0 +1,411 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
+import 'package:material_ui/material_ui.dart';
+
+import 'app_language.dart';
+
+/// Complete, zero-dependency offline localization bundle for Cutkel supporting:
+/// - **English (`en`, LTR)**
+/// - **کوردی سۆرانی (`ckb`, RTL)** — natural Central Kurdish terminology
+/// - **العربية (`ar`, RTL)** — clean Arabic translations
+///
+/// Includes safe `MaterialLocalizations` / `CupertinoLocalizations` /
+/// `WidgetsLocalizations` fallback delegates so selecting `Locale('ckb')`
+/// NEVER throws `No MaterialLocalizations found` in dialogs, menus, or fields.
+class CutkelLocalizations {
+  const CutkelLocalizations(this.language);
+
+  final AppLanguage language;
+
+  bool get isRtl => language.isRtl;
+  TextDirection get textDirection => language.textDirection;
+
+  static const CutkelLocalizations english =
+      CutkelLocalizations(AppLanguage.en);
+
+  static CutkelLocalizations of(BuildContext context) {
+    return Localizations.of<CutkelLocalizations>(
+          context,
+          CutkelLocalizations,
+        ) ??
+        english;
+  }
+
+  static const LocalizationsDelegate<CutkelLocalizations> delegate =
+      _CutkelLocalizationsDelegate();
+
+  /// Full list of localization delegates to pass into [MaterialApp].
+  /// Places safe `ckb` fallback delegates right after Flutter's built-in
+  /// global delegates so `Locale('ckb')` resolves RTL system widgets cleanly.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+    delegate,
+    GlobalMaterialLocalizations.delegate,
+    GlobalCupertinoLocalizations.delegate,
+    GlobalWidgetsLocalizations.delegate,
+    _CkbMaterialLocalizationsFallbackDelegate(),
+    _CkbCupertinoLocalizationsFallbackDelegate(),
+    _CkbWidgetsLocalizationsFallbackDelegate(),
+  ];
+
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('ckb'),
+    Locale('ar'),
+  ];
+
+  String _pick({
+    required String en,
+    required String ckb,
+    required String ar,
+  }) =>
+      switch (language) {
+        AppLanguage.en => en,
+        AppLanguage.ckb => ckb,
+        AppLanguage.ar => ar,
+      };
+
+  // ---------------------------------------------------------------------------
+  // Navigation & Shell
+  // ---------------------------------------------------------------------------
+  String get navHome => _pick(en: 'Home', ckb: 'سەرەکی', ar: 'الرئيسية');
+  String get navProjects => _pick(en: 'Projects', ckb: 'پڕۆژەکان', ar: 'المشاريع');
+  String get navTools => _pick(en: 'Tools', ckb: 'ئامرازەکان', ar: 'الأدوات');
+  String get navSettings => _pick(en: 'Settings', ckb: 'ڕێکخستنەکان', ar: 'الإعدادات');
+
+  String get badgeOffline => _pick(en: 'OFFLINE', ckb: 'ئۆفلاین', ar: 'دون إنترنت');
+  String get badge100Offline =>
+      _pick(en: '100% OFFLINE', ckb: '١٠٠٪ ئۆفلاین', ar: '100% دون إنترنت');
+
+  // ---------------------------------------------------------------------------
+  // Common Actions
+  // ---------------------------------------------------------------------------
+  String get actionNew => _pick(en: 'New', ckb: 'نوێ', ar: 'جديد');
+  String get actionNewProject =>
+      _pick(en: 'New Project', ckb: 'پڕۆژەی نوێ', ar: 'مشروع جديد');
+  String get actionNewProjectLower =>
+      _pick(en: 'New project', ckb: 'پڕۆژەی نوێ', ar: 'مشروع جديد');
+  String get actionImportMedia =>
+      _pick(en: 'Import Media', ckb: 'هاوردەکردن', ar: 'استيراد وسائط');
+  String get actionSave => _pick(en: 'Save', ckb: 'پاشەکەوتکردن', ar: 'حفظ');
+  String get actionSaveToDevice =>
+      _pick(en: 'Save to Device', ckb: 'پاشەکەوت لە ئامێر', ar: 'حفظ على الجهاز');
+  String get actionShare => _pick(en: 'Share', ckb: 'هاوبەشکردن', ar: 'مشاركة');
+  String get actionExport => _pick(en: 'Export', ckb: 'هەناردەکردن', ar: 'تصدير');
+  String get actionCancel => _pick(en: 'Cancel', ckb: 'پاشگەزبوونەوە', ar: 'إلغاء');
+  String get actionDelete => _pick(en: 'Delete', ckb: 'سڕینەوە', ar: 'حذف');
+  String get actionRename => _pick(en: 'Rename', ckb: 'ناوگۆڕین', ar: 'إعادة تسمية');
+  String get actionDuplicate =>
+      _pick(en: 'Duplicate', ckb: 'دووبارەکردنەوە', ar: 'تكرار');
+  String get actionDone => _pick(en: 'Done', ckb: 'تەواو', ar: 'تم');
+  String get actionReset => _pick(en: 'Reset', ckb: 'ڕێکخستنەوە', ar: 'إعادة ضبط');
+  String get actionRetry => _pick(en: 'Retry', ckb: 'دووبارە هەوڵدانەوە', ar: 'إعادة المحاولة');
+  String get actionBack => _pick(en: 'Back', ckb: 'گەڕانەوە', ar: 'رجوع');
+  String get actionAll => _pick(en: 'All', ckb: 'هەمووی', ar: 'الكل');
+  String get actionViewAll => _pick(en: 'View All', ckb: 'بینینی هەمووی', ar: 'عرض الكل');
+  String get actionOpen => _pick(en: 'Open', ckb: 'کردنەوە', ar: 'فتح');
+  String get actionBrowse => _pick(en: 'Browse', ckb: 'گەڕان', ar: 'تصفح');
+  String get actionRemove => _pick(en: 'Remove', ckb: 'لابردن', ar: 'إزالة');
+  String get actionImport => _pick(en: 'Import', ckb: 'هاوردەکردن', ar: 'استيراد');
+  String get actionDownload => _pick(en: 'Download', ckb: 'داگرتن', ar: 'تنزيل');
+
+  // ---------------------------------------------------------------------------
+  // Home & Projects Hub
+  // ---------------------------------------------------------------------------
+  String get searchHint => _pick(en: 'Search', ckb: 'گەڕان', ar: 'بحث');
+  String get searchLocalProjectsHint => _pick(
+        en: 'Search local projects...',
+        ckb: 'گەڕان لە پڕۆژەکاندا...',
+        ar: 'ابحث في المشاريع المحلية...',
+      );
+  String get recentsTitle => _pick(en: 'Recents', ckb: 'دوایینەکان', ar: 'الأخيرة');
+  String get allProjects =>
+      _pick(en: 'All Projects', ckb: 'هەموو پڕۆژەکان', ar: 'كل المشاريع');
+  String allProjectsCount(int count) => _pick(
+        en: 'All Projects ($count)',
+        ckb: 'هەموو پڕۆژەکان ($count)',
+        ar: 'كل المشاريع ($count)',
+      );
+  String get noLocalProjectsYet => _pick(
+        en: 'No local projects yet',
+        ckb: 'هێشتا هیچ پڕۆژەیەک نییە',
+        ar: 'لا توجد مشاريع محلية بعد',
+      );
+  String get emptyProjectsSubtitle => _pick(
+        en: 'Create a project or import local media to start editing. Everything stays on your device.',
+        ckb: 'پڕۆژەیەکی نوێ دروست بکە یان ڤیدیۆ هاوردە بکە. هەموو شتێک لەسەر ئامێرەکەت دەمێنێتەوە.',
+        ar: 'أنشئ مشروعًا أو استورد وسائط محلية لبدء التحرير. كل شيء يبقى على جهازك.',
+      );
+  String get sortLastModified =>
+      _pick(en: 'Last modified', ckb: 'دوایین دەستکاری', ar: 'آخر تعديل');
+  String get sortNameAsc =>
+      _pick(en: 'Name (A–Z)', ckb: 'ناو (أ–ی)', ar: 'الاسم (أ–ي)');
+  String get sortDuration =>
+      _pick(en: 'Duration', ckb: 'ماوە', ar: 'المدة');
+  String get deleteProjectTitle =>
+      _pick(en: 'Delete Project?', ckb: 'سڕینەوەی پڕۆژە؟', ar: 'حذف المشروع؟');
+  String get renameProjectTitle =>
+      _pick(en: 'Rename Project', ckb: 'گۆڕینی ناوی پڕۆژە', ar: 'إعادة تسمية المشروع');
+
+  // Home Quick Tools Short Labels
+  String get quickTrimShort => _pick(en: 'Quick Trim', ckb: 'بڕینی خێرا', ar: 'قص سريع');
+  String get quickCompressShort => _pick(en: 'Compress', ckb: 'پەستاندن', ar: 'ضغط');
+  String get quickToAudioShort => _pick(en: 'To Audio', ckb: 'بۆ دەنگ', ar: 'إلى صوت');
+  String get quickMergeShort => _pick(en: 'Merge', ckb: 'لێکدان', ar: 'دمج');
+
+  // ---------------------------------------------------------------------------
+  // Tools Hub & Categories
+  // ---------------------------------------------------------------------------
+  String get searchToolsHint =>
+      _pick(en: 'Search tools...', ckb: 'گەڕان لە ئامرازەکان...', ar: 'ابحث في الأدوات...');
+  String get catCompress => _pick(en: 'Compress', ckb: 'پەستاندن', ar: 'ضغط');
+  String get catEdit => _pick(en: 'Edit', ckb: 'دەستکاری', ar: 'تحرير');
+  String get catQuickEdit =>
+      _pick(en: 'Quick Edit', ckb: 'دەستکاری خێرا', ar: 'تحرير سريع');
+  String get catAudio => _pick(en: 'Audio', ckb: 'دەنگ', ar: 'صوت');
+  String get catConvert => _pick(en: 'Convert', ckb: 'گۆڕین', ar: 'تحويل');
+
+  String get toolCompressVideo =>
+      _pick(en: 'Compress Video', ckb: 'پەستاندنی ڤیدیۆ', ar: 'ضغط الفيديو');
+  String get toolCompressImage =>
+      _pick(en: 'Compress Image', ckb: 'پەستاندنی وێنە', ar: 'ضغط الصور');
+  String get toolQuickTrim =>
+      _pick(en: 'Quick Trim', ckb: 'بڕینی خێرا', ar: 'قص سريع');
+  String get toolVideoToAudio =>
+      _pick(en: 'Video to Audio', ckb: 'ڤیدیۆ بۆ دەنگ', ar: 'فيديو إلى صوت');
+  String get toolTextToSpeech =>
+      _pick(en: 'Text to Speech', ckb: 'دەق بۆ دەنگ', ar: 'نص إلى كلام');
+  String get toolMergeVideos =>
+      _pick(en: 'Merge Videos', ckb: 'لێکدانی ڤیدیۆ', ar: 'دمج الفيديوهات');
+  String get toolMuteVideo =>
+      _pick(en: 'Mute Video', ckb: 'بێدەنگکردنی ڤیدیۆ', ar: 'كتم الفيديو');
+  String get toolSpeedReverse =>
+      _pick(en: 'Speed & Reverse', ckb: 'خێرایی و پێچەوانە', ar: 'السرعة والعكس');
+  String get toolResize =>
+      _pick(en: 'Resize', ckb: 'قەبارەگۆڕین', ar: 'تغيير الحجم');
+  String get toolFormatConverter =>
+      _pick(en: 'Format Converter', ckb: 'گۆڕینی فۆرمات', ar: 'محول الصيغ');
+  String get toolExtractFrame =>
+      _pick(en: 'Extract Frame', ckb: 'دەرهێنانی وێنە', ar: 'استخراج إطار');
+  String get toolBurnSubtitles =>
+      _pick(en: 'Burn Subtitles', ckb: 'ژێرنووس چەسپاندن', ar: 'دمج الترجمة');
+
+  // ---------------------------------------------------------------------------
+  // Settings Screen
+  // ---------------------------------------------------------------------------
+  String get sectionLanguage =>
+      _pick(en: 'LANGUAGE', ckb: 'زمان', ar: 'اللغة');
+  String get sectionLocalStorage =>
+      _pick(en: 'LOCAL STORAGE USED', ckb: 'بیرگەی بەکارهاتوو', ar: 'التخزين المحلي المستخدم');
+  String get sectionAbout =>
+      _pick(en: 'ABOUT', ckb: 'دەربارە', ar: 'حول التطبيق');
+  String get sectionMoreByKosmoric =>
+      _pick(en: 'MORE BY KOSMORIC', ckb: 'زیاتر لە کۆسمۆریک', ar: 'المزيد من Kosmoric');
+  String get sectionFfmpegEngine =>
+      _pick(en: 'FFMPEG ENGINE', ckb: 'بزوێنەری FFMPEG', ar: 'محرك FFMPEG');
+  String get clearCache =>
+      _pick(en: 'Clear Cache', ckb: 'پاککردنەوەی کاش', ar: 'مسح الذاكرة المؤقتة');
+  String get clearingCache =>
+      _pick(en: 'Clearing...', ckb: 'پاکدەکرێتەوە...', ar: 'جاري المسح...');
+  String get calculating =>
+      _pick(en: 'Calculating...', ckb: 'هەژماردەکرێت...', ar: 'جاري الحساب...');
+  String get cacheCleared =>
+      _pick(en: 'Cache cleared', ckb: 'کاش پاککرایەوە', ar: 'تم مسح الذاكرة المؤقتة');
+  String get aboutTagline => _pick(
+        en: 'Built by Kosmoric — Free, Open-Source & Offline',
+        ckb: 'دروستکراوە لەلایەن Kosmoric — بێبەرامبەر، سەرچاوە کراوە و ئۆفلاین',
+        ar: 'من تطوير Kosmoric — مجاني، مفتوح المصدر ودون إنترنت',
+      );
+  String get aboutPrinciples => _pick(
+        en: 'Zero ads · Zero watermarks · Zero accounts · 100% offline local storage.',
+        ckb: 'بێ ڕیکلام · بێ نیشانەی ئاوی · بێ هەژمار · ١٠٠٪ ئۆفلاین لەسەر ئامێرەکەت.',
+        ar: 'بدون إعلانات · بدون علامة مائية · بدون حسابات · تخزين محلي 100% دون إنترنت.',
+      );
+  String get websiteLabel => _pick(en: 'Website', ckb: 'ماڵپەڕ', ar: 'الموقع الإلكتروني');
+  String get githubLabel => _pick(en: 'GitHub', ckb: 'گیتهەب', ar: 'جيت هب');
+
+  // ---------------------------------------------------------------------------
+  // Editor Toolbars, Inspector & Pro Editing Features
+  // ---------------------------------------------------------------------------
+  String get edEdit => _pick(en: 'Edit', ckb: 'دەستکاری', ar: 'تحرير');
+  String get edAudio => _pick(en: 'Audio', ckb: 'دەنگ', ar: 'صوت');
+  String get edText => _pick(en: 'Text', ckb: 'دەق', ar: 'نص');
+  String get edOverlay => _pick(en: 'Overlay', ckb: 'چین', ar: 'تراكب');
+  String get edSubtitles => _pick(en: 'Subtitles', ckb: 'ژێرنووس', ar: 'ترجمة');
+  String get edRatio => _pick(en: 'Ratio', ckb: 'ڕێژە', ar: 'النسبة');
+  String get edCanvas => _pick(en: 'Canvas', ckb: 'پاشبنەما', ar: 'الخلفية');
+  String get edAdjust => _pick(en: 'Adjust', ckb: 'ڕەنگ', ar: 'تعديل');
+  String get edSplit => _pick(en: 'Split', ckb: 'بڕین', ar: 'تقسيم');
+  String get edSpeed => _pick(en: 'Speed', ckb: 'خێرایی', ar: 'السرعة');
+  String get edVolume => _pick(en: 'Volume', ckb: 'دەنگ', ar: 'الصوت');
+  String get edFade => _pick(en: 'Fade', ckb: 'کاڵبوونەوە', ar: 'تلاشي');
+  String get edOpacity => _pick(en: 'Opacity', ckb: 'ڕوونی', ar: 'الشفافية');
+  String get edCrop => _pick(en: 'Crop', ckb: 'بڕینەوە', ar: 'اقتصاص');
+  String get edRotate => _pick(en: 'Rotate', ckb: 'سووڕانەوە', ar: 'تدوير');
+  String get edReorder => _pick(en: 'Reorder', ckb: 'ڕیزکردن', ar: 'ترتيب');
+  String get edKeyframe => _pick(en: 'Keyframe', ckb: 'کیفرەیم', ar: 'إطار مفتاحي');
+  String get edFreeze => _pick(en: 'Freeze', ckb: 'وەستاندن', ar: 'تجميد');
+  String get edReverse => _pick(en: 'Reverse', ckb: 'پێچەوانە', ar: 'عكس');
+  String get edReversed => _pick(en: 'Reversed', ckb: 'پێچەوانەکراو', ar: 'معكوس');
+  String get edDetach => _pick(en: 'Detach', ckb: 'جیاکردنەوە', ar: 'فصل الصوت');
+  String get edStyle => _pick(en: 'Style', ckb: 'شێواز', ar: 'النمط');
+  String get edFont => _pick(en: 'Font', ckb: 'فۆنت', ar: 'الخط');
+  String get edVoice => _pick(en: 'Voice', ckb: 'خوێندنەوە', ar: 'قراءة');
+  String get edAnimate => _pick(en: 'Animate', ckb: 'جووڵە', ar: 'حركة');
+
+  // Pro Non-AI Feature Labels (v1.5.0)
+  String get edChromaKey =>
+      _pick(en: 'Chroma', ckb: 'کرۆما کی', ar: 'كروما كي');
+  String get edChromaKeyTitle =>
+      _pick(en: 'Chroma Key', ckb: 'کرۆما کی (لابردنی ڕەنگ)', ar: 'مفتاح الكروما');
+  String get edMask => _pick(en: 'Mask', ckb: 'ماسک', ar: 'قناع');
+  String get edMaskTitle =>
+      _pick(en: 'Overlay Mask', ckb: 'ماسکی چین', ar: 'قناع التراكب');
+  String get edCornerRadius =>
+      _pick(en: 'Corner Radius', ckb: 'چەمانەوەی گۆشە', ar: 'استدارة الزوايا');
+  String get edMaskSharp => _pick(en: 'Sharp', ckb: 'تیژ', ar: 'حاد');
+  String get edMaskRounded => _pick(en: 'Rounded', ckb: 'چەماوە', ar: 'دائري الزوايا');
+  String get edMaskCircle => _pick(en: 'Circle', ckb: 'بازنەیی', ar: 'دائري');
+
+  String get edKeyColor => _pick(en: 'Key Color', ckb: 'ڕەنگی سەرەکی', ar: 'لون الإزالة');
+  String get edPresetGreen => _pick(en: 'Green', ckb: 'سەوز', ar: 'أخضر');
+  String get edPresetBlue => _pick(en: 'Blue', ckb: 'شین', ar: 'أزرق');
+  String get edPresetBlack => _pick(en: 'Black', ckb: 'ڕەش', ar: 'أسود');
+  String get edSimilarity =>
+      _pick(en: 'Similarity', ckb: 'هاوشێوەیی', ar: 'التشابه');
+  String get edEdgeBlend =>
+      _pick(en: 'Edge Blend', ckb: 'نەرمکردنی لێوار', ar: 'تنعيم الحواف');
+
+  String get edBrightness => _pick(en: 'Brightness', ckb: 'ڕووناکی', ar: 'السطوع');
+  String get edContrast => _pick(en: 'Contrast', ckb: 'تۆخی', ar: 'التباين');
+  String get edSaturation => _pick(en: 'Saturation', ckb: 'تێری ڕەنگ', ar: 'التشبع');
+  String get edExposure => _pick(en: 'Exposure', ckb: 'تیشکدانەوە', ar: 'التعرض');
+  String get edTemperature => _pick(en: 'Temperature', ckb: 'گەرمی ڕەنگ', ar: 'الحرارة');
+  String get edVignette => _pick(en: 'Vignette', ckb: 'تاریککردنی لێوار', ar: 'تعتيم الحواف');
+  String get edSharpen => _pick(en: 'Sharpen', ckb: 'تیژکردن', ar: 'الحدة');
+  String get edCubeLut => _pick(en: '3D LUT (.cube)', ckb: 'LUT (.cube)', ar: 'ملف LUT (.cube)');
+  String get edImportLut =>
+      _pick(en: 'Import .cube LUT', ckb: 'هاوردەکردنی .cube', ar: 'استيراد .cube LUT');
+  String get edRemoveLut =>
+      _pick(en: 'Remove LUT', ckb: 'لابردنی LUT', ar: 'إزالة LUT');
+
+  String get edAudioDsp =>
+      _pick(en: 'AUDIO CLEANUP (OFFLINE DSP)', ckb: 'پاککردنەوەی دەنگ (ئۆفلاین)', ar: 'تنقية الصوت (دون إنترنت)');
+  String get edDenoise => _pick(en: 'Denoise', ckb: 'لابردنی ژاوەژاو', ar: 'إزالة الضوضاء');
+  String get edNormalize =>
+      _pick(en: 'Normalize', ckb: 'هاوسەنگکردن', ar: 'موازنة الصوت');
+}
+
+extension CutkelLocalizationsContext on BuildContext {
+  CutkelLocalizations get l10n => CutkelLocalizations.of(this);
+}
+
+class _CutkelLocalizationsDelegate
+    extends LocalizationsDelegate<CutkelLocalizations> {
+  const _CutkelLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) =>
+      locale.languageCode == 'en' ||
+      locale.languageCode == 'ckb' ||
+      locale.languageCode == 'ar';
+
+  @override
+  Future<CutkelLocalizations> load(Locale locale) {
+    return SynchronousFuture<CutkelLocalizations>(
+      CutkelLocalizations(AppLanguage.fromCode(locale.languageCode)),
+    );
+  }
+
+  @override
+  bool shouldReload(covariant _CutkelLocalizationsDelegate old) => false;
+}
+
+/// Safe MaterialLocalizations fallback for Central Kurdish (`ckb`) where
+/// Flutter's built-in [GlobalMaterialLocalizations] does not provide `ckb`.
+/// Falls back to Arabic (`ar`) RTL material strings (or default English if
+/// unavailable) so dialogs, popups, tooltips, and text fields NEVER crash.
+class _CkbMaterialLocalizationsFallbackDelegate
+    extends LocalizationsDelegate<MaterialLocalizations> {
+  const _CkbMaterialLocalizationsFallbackDelegate();
+
+  @override
+  bool isSupported(Locale locale) => locale.languageCode == 'ckb';
+
+  @override
+  Future<MaterialLocalizations> load(Locale locale) async {
+    try {
+      if (GlobalMaterialLocalizations.delegate.isSupported(const Locale('ar'))) {
+        return await GlobalMaterialLocalizations.delegate
+            .load(const Locale('ar'));
+      }
+    } catch (_) {
+      // Fall back to default material localizations safely.
+    }
+    return DefaultMaterialLocalizations.load(const Locale('en'));
+  }
+
+  @override
+  bool shouldReload(
+    covariant _CkbMaterialLocalizationsFallbackDelegate old,
+  ) =>
+      false;
+}
+
+class _CkbCupertinoLocalizationsFallbackDelegate
+    extends LocalizationsDelegate<CupertinoLocalizations> {
+  const _CkbCupertinoLocalizationsFallbackDelegate();
+
+  @override
+  bool isSupported(Locale locale) => locale.languageCode == 'ckb';
+
+  @override
+  Future<CupertinoLocalizations> load(Locale locale) async {
+    try {
+      if (GlobalCupertinoLocalizations.delegate
+          .isSupported(const Locale('ar'))) {
+        return await GlobalCupertinoLocalizations.delegate
+            .load(const Locale('ar'));
+      }
+    } catch (_) {
+      // Fall back cleanly.
+    }
+    return DefaultCupertinoLocalizations.load(const Locale('en'));
+  }
+
+  @override
+  bool shouldReload(
+    covariant _CkbCupertinoLocalizationsFallbackDelegate old,
+  ) =>
+      false;
+}
+
+class _CkbWidgetsLocalizationsFallbackDelegate
+    extends LocalizationsDelegate<WidgetsLocalizations> {
+  const _CkbWidgetsLocalizationsFallbackDelegate();
+
+  @override
+  bool isSupported(Locale locale) => locale.languageCode == 'ckb';
+
+  @override
+  Future<WidgetsLocalizations> load(Locale locale) {
+    return SynchronousFuture<WidgetsLocalizations>(
+      const _RtlWidgetsLocalizations(),
+    );
+  }
+
+  @override
+  bool shouldReload(
+    covariant _CkbWidgetsLocalizationsFallbackDelegate old,
+  ) =>
+      false;
+}
+
+class _RtlWidgetsLocalizations extends DefaultWidgetsLocalizations {
+  const _RtlWidgetsLocalizations();
+
+  @override
+  TextDirection get textDirection => TextDirection.rtl;
+}

@@ -6,6 +6,8 @@ import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 
 import '../../domain/ffmpeg/ffmpeg_filtergraph_builder.dart';
+import '../../domain/models/media_asset.dart';
+import '../../domain/models/overlay_clip.dart';
 import '../../domain/models/subtitle_entry.dart';
 import '../../domain/models/text_clip.dart';
 
@@ -229,6 +231,93 @@ class TextOverlayRasterizer {
 
     final picture = recorder.endRecording();
     final image = await picture.toImage(outW, outH);
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    picture.dispose();
+
+    if (byteData != null) {
+      await File(outputPath)
+          .writeAsBytes(byteData.buffer.asUint8List(), flush: true);
+    }
+  }
+
+  /// Rasterizes fast anti-aliased white-on-black rounded-rectangle / circle
+  /// alpha mask PNGs for any [OverlayClip] with `cornerRadiusRatio > 0`,
+  /// allowing FFmpeg `alphamerge` export at full real-time speed without `geq`.
+  Future<List<RasterizedOverlayMask>> rasterizeOverlayMasks({
+    required List<OverlayClip> overlays,
+    required MediaAsset? Function(String assetId) assetResolver,
+    required int canvasWidth,
+    required String outputDir,
+  }) async {
+    final masked = overlays.where((o) => o.hasCornerMask).toList();
+    if (masked.isEmpty) return const <RasterizedOverlayMask>[];
+    await Directory(outputDir).create(recursive: true);
+
+    final results = <RasterizedOverlayMask>[];
+    for (var i = 0; i < masked.length; i++) {
+      final clip = masked[i];
+      final asset = assetResolver(clip.assetId);
+      final baseW = (((canvasWidth * clip.scale) / 2).round() * 2).clamp(16, 4096);
+      final aspect = (asset != null &&
+              asset.width != null &&
+              asset.height != null &&
+              asset.height! > 0)
+          ? (asset.width! / asset.height!)
+          : (16.0 / 9.0);
+      final baseH = (((baseW / aspect) / 2).round() * 2).clamp(16, 4096);
+      final outPath = p.join(outputDir, 'overlay_mask_$i.png');
+      await renderRoundedMaskPng(
+        width: baseW,
+        height: baseH,
+        cornerRadiusRatio: clip.cornerRadiusRatio,
+        outputPath: outPath,
+      );
+      results.add(
+        RasterizedOverlayMask(
+          overlayClipId: clip.id,
+          pngPath: outPath,
+        ),
+      );
+    }
+    return results;
+  }
+
+  /// Renders a monochrome white-on-black anti-aliased rounded-rect or full
+  /// circle/oval alpha mask PNG of exact pixel size `[width] x [height]`.
+  Future<void> renderRoundedMaskPng({
+    required int width,
+    required int height,
+    required double cornerRadiusRatio,
+    required String outputPath,
+  }) async {
+    final w = width.clamp(16, 4096);
+    final h = height.clamp(16, 4096);
+    final ratio = cornerRadiusRatio.clamp(0.0, 0.5);
+    final radius = math.min(w, h) * ratio;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      ui.Paint()..color = const Color(0xFF000000),
+    );
+    final maskPaint = ui.Paint()
+      ..color = const Color(0xFFFFFFFF)
+      ..isAntiAlias = true;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+        Radius.circular(radius),
+      ),
+      maskPaint,
+    );
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(w, h);
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     picture.dispose();

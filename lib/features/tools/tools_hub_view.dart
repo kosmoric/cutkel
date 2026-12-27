@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../shared/glass_widgets.dart';
 import 'image_compressor_screen.dart';
@@ -10,6 +11,44 @@ import 'media_tools_logic.dart';
 import 'quick_tools_screens.dart';
 import 'text_to_speech_screen.dart';
 import 'video_compressor_screen.dart';
+
+String _localizedCategoryTab(
+  CutkelLocalizations l10n,
+  MediaToolCategory cat,
+) =>
+    switch (cat) {
+      MediaToolCategory.compress => l10n.catCompress,
+      MediaToolCategory.quickEdit => l10n.catEdit,
+      MediaToolCategory.audio => l10n.catAudio,
+      MediaToolCategory.convert => l10n.catConvert,
+    };
+
+String _localizedCategorySection(
+  CutkelLocalizations l10n,
+  MediaToolCategory cat,
+) =>
+    switch (cat) {
+      MediaToolCategory.compress => l10n.catCompress,
+      MediaToolCategory.quickEdit => l10n.catQuickEdit,
+      MediaToolCategory.audio => l10n.catAudio,
+      MediaToolCategory.convert => l10n.catConvert,
+    };
+
+String _localizedToolLabel(CutkelLocalizations l10n, MediaToolKind kind) =>
+    switch (kind) {
+      MediaToolKind.compressVideo => l10n.toolCompressVideo,
+      MediaToolKind.compressImage => l10n.toolCompressImage,
+      MediaToolKind.quickTrim => l10n.toolQuickTrim,
+      MediaToolKind.videoToAudio => l10n.toolVideoToAudio,
+      MediaToolKind.textToSpeech => l10n.toolTextToSpeech,
+      MediaToolKind.mergeVideos => l10n.toolMergeVideos,
+      MediaToolKind.muteVideo => l10n.toolMuteVideo,
+      MediaToolKind.speedReverse => l10n.toolSpeedReverse,
+      MediaToolKind.resizeRatio => l10n.toolResize,
+      MediaToolKind.formatConverter => l10n.toolFormatConverter,
+      MediaToolKind.extractFrame => l10n.toolExtractFrame,
+      MediaToolKind.burnSubtitles => l10n.toolBurnSubtitles,
+    };
 
 /// Returns the crisp monochrome icon representing each offline media tool.
 IconData iconForMediaTool(MediaToolKind kind) => switch (kind) {
@@ -212,18 +251,26 @@ class _ToolsHubViewState extends State<ToolsHubView> {
         .toList(growable: false);
   }
 
-  List<MediaToolKind> _searchResults(String query) {
+  List<MediaToolKind> _searchResults(
+    String query,
+    CutkelLocalizations l10n,
+  ) {
     final q = query.trim().toLowerCase();
     return MediaToolKind.values.where((tool) {
       return tool.title.toLowerCase().contains(q) ||
           tool.shortLabel.toLowerCase().contains(q) ||
+          _localizedToolLabel(l10n, tool).toLowerCase().contains(q) ||
           tool.description.toLowerCase().contains(q) ||
-          tool.category.sectionTitle.toLowerCase().contains(q);
+          tool.category.sectionTitle.toLowerCase().contains(q) ||
+          _localizedCategorySection(l10n, tool.category)
+              .toLowerCase()
+              .contains(q);
     }).toList(growable: false);
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final padX = widget.isDesktop ? 28.0 : 16.0;
     final query = _searchCtrl.text.trim();
     final isSearching = query.isNotEmpty;
@@ -249,7 +296,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                           color: AppTheme.textPrimary,
                         ),
                         decoration: InputDecoration(
-                          hintText: 'Search tools...',
+                          hintText: l10n.searchToolsHint,
                           hintStyle: const TextStyle(
                             fontSize: 14.5,
                             color: AppTheme.textMuted,
@@ -280,7 +327,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                             color: AppTheme.textMuted,
                           ),
                           suffixIcon: IconButton(
-                            tooltip: 'Close search',
+                            tooltip: l10n.actionCancel,
                             icon: const Icon(
                               Icons.close,
                               size: 16,
@@ -292,11 +339,11 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                       )
                     : Row(
                         children: <Widget>[
-                          const Text(
-                            'Tools',
+                          Text(
+                            l10n.navTools,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.w700,
                               letterSpacing: -0.45,
@@ -309,7 +356,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                               key: const ValueKey<String>(
                                 'tools_search_toggle',
                               ),
-                              tooltip: 'Search tools',
+                              tooltip: l10n.searchHint,
                               visualDensity: VisualDensity.compact,
                               onPressed: _toggleSearch,
                               icon: const Icon(
@@ -331,7 +378,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
           Expanded(
             key: _viewportKey,
             child: isSearching
-                ? _buildSearchBody(query, padX)
+                ? _buildSearchBody(query, padX, l10n)
                 : Stack(
                     children: <Widget>[
                       SingleChildScrollView(
@@ -355,6 +402,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                                   if (i > 0) const SizedBox(height: 36),
                                   _buildCategorySection(
                                     MediaToolCategory.values[i],
+                                    l10n,
                                   ),
                                 ],
                               ],
@@ -395,25 +443,14 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                               selectedValue: _activeCategory,
                               onSelected: (cat) =>
                                   unawaited(_scrollToCategory(cat)),
-                              segments:
-                                  const <GlidingSegment<MediaToolCategory>>[
-                                GlidingSegment<MediaToolCategory>(
-                                  value: MediaToolCategory.compress,
-                                  label: 'Compress',
-                                ),
-                                GlidingSegment<MediaToolCategory>(
-                                  value: MediaToolCategory.quickEdit,
-                                  label: 'Edit',
-                                ),
-                                GlidingSegment<MediaToolCategory>(
-                                  value: MediaToolCategory.audio,
-                                  label: 'Audio',
-                                ),
-                                GlidingSegment<MediaToolCategory>(
-                                  value: MediaToolCategory.convert,
-                                  label: 'Convert',
-                                ),
-                              ],
+                              segments: MediaToolCategory.values
+                                  .map(
+                                    (cat) => GlidingSegment<MediaToolCategory>(
+                                      value: cat,
+                                      label: _localizedCategoryTab(l10n, cat),
+                                    ),
+                                  )
+                                  .toList(growable: false),
                             ),
                           ),
                         ),
@@ -426,8 +463,12 @@ class _ToolsHubViewState extends State<ToolsHubView> {
     );
   }
 
-  Widget _buildSearchBody(String query, double padX) {
-    final matches = _searchResults(query);
+  Widget _buildSearchBody(
+    String query,
+    double padX,
+    CutkelLocalizations l10n,
+  ) {
+    final matches = _searchResults(query, l10n);
     if (matches.isEmpty) {
       return Center(
         child: Text(
@@ -447,13 +488,16 @@ class _ToolsHubViewState extends State<ToolsHubView> {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 760),
-          child: _buildCircularGrid(matches),
+          child: _buildCircularGrid(matches, l10n),
         ),
       ),
     );
   }
 
-  Widget _buildCategorySection(MediaToolCategory category) {
+  Widget _buildCategorySection(
+    MediaToolCategory category,
+    CutkelLocalizations l10n,
+  ) {
     final tools = _toolsForCategory(category);
     return Container(
       key: _sectionKeys[category],
@@ -461,9 +505,9 @@ class _ToolsHubViewState extends State<ToolsHubView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 16),
+            padding: const EdgeInsetsDirectional.only(start: 4, bottom: 16),
             child: Text(
-              category.sectionTitle,
+              _localizedCategorySection(l10n, category),
               style: const TextStyle(
                 fontSize: 15.5,
                 fontWeight: FontWeight.w700,
@@ -472,14 +516,17 @@ class _ToolsHubViewState extends State<ToolsHubView> {
               ),
             ),
           ),
-          _buildCircularGrid(tools),
+          _buildCircularGrid(tools, l10n),
         ],
       ),
     );
   }
 
   /// Airy 4-column monochrome circular icon grid matching Scankel 1:1.
-  Widget _buildCircularGrid(List<MediaToolKind> tools) {
+  Widget _buildCircularGrid(
+    List<MediaToolKind> tools,
+    CutkelLocalizations l10n,
+  ) {
     const int cols = 4;
     final rows = <Widget>[];
     for (var i = 0; i < tools.length; i += cols) {
@@ -496,6 +543,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                   child: j < slice.length
                       ? _CircularToolItem(
                           kind: slice[j],
+                          label: _localizedToolLabel(l10n, slice[j]),
                           onTap: () => openMediaTool(context, slice[j]),
                         )
                       : const SizedBox.shrink(),
@@ -513,10 +561,12 @@ class _ToolsHubViewState extends State<ToolsHubView> {
 class _CircularToolItem extends StatefulWidget {
   const _CircularToolItem({
     required this.kind,
+    required this.label,
     required this.onTap,
   });
 
   final MediaToolKind kind;
+  final String label;
   final VoidCallback onTap;
 
   @override
@@ -569,7 +619,7 @@ class _CircularToolItemState extends State<_CircularToolItem> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  widget.kind.shortLabel,
+                  widget.label,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,

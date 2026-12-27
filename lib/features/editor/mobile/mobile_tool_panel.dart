@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../../core/constants/editor_constants.dart';
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/models/aspect_ratio_preset.dart';
 import '../../../domain/models/canvas_background.dart';
@@ -19,6 +21,8 @@ enum MobileToolKind {
   speed,
   volume,
   opacity,
+  chromaKey,
+  mask,
   fade,
   adjust,
   crop,
@@ -72,13 +76,15 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
     super.dispose();
   }
 
-  String get _title => switch (widget.kind) {
-        MobileToolKind.speed => 'Speed',
-        MobileToolKind.volume => 'Volume',
-        MobileToolKind.opacity => 'Opacity',
+  String _title(CutkelLocalizations l10n) => switch (widget.kind) {
+        MobileToolKind.speed => l10n.edSpeed,
+        MobileToolKind.volume => l10n.edVolume,
+        MobileToolKind.opacity => l10n.edOpacity,
+        MobileToolKind.chromaKey => l10n.edChromaKeyTitle,
+        MobileToolKind.mask => l10n.edMaskTitle,
         MobileToolKind.fade => 'Audio Fade',
-        MobileToolKind.adjust => 'Adjust',
-        MobileToolKind.crop => 'Crop',
+        MobileToolKind.adjust => l10n.edAdjust,
+        MobileToolKind.crop => l10n.edCrop,
         MobileToolKind.rotate => 'Rotate & Flip',
         MobileToolKind.reorder => 'Reorder Clip',
         MobileToolKind.keyframe => 'Keyframes',
@@ -94,6 +100,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return KosmoricGlass(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
       sigma: 16,
@@ -112,11 +119,11 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           SizedBox(
             height: 40,
             child: Padding(
-              padding: const EdgeInsets.only(left: 16, right: 8),
+              padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
               child: Row(
                 children: <Widget>[
                   Text(
-                    _title,
+                    _title(l10n),
                     style: const TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
@@ -126,7 +133,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
                   const Spacer(),
                   TactileScale(
                     child: IconButton(
-                      tooltip: 'Done',
+                      tooltip: l10n.actionDone,
                       onPressed: widget.onDone,
                       icon: const Icon(
                         Icons.check,
@@ -173,6 +180,10 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
         return _buildVolume(project, sel);
       case MobileToolKind.opacity:
         return _buildOpacity(project, sel);
+      case MobileToolKind.chromaKey:
+        return _buildChromaKey(project, sel);
+      case MobileToolKind.mask:
+        return _buildMask(project, sel);
       case MobileToolKind.fade:
         return _buildFade(project, sel);
       case MobileToolKind.adjust:
@@ -390,13 +401,14 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
   }
 
   Widget _buildVolume(CutkelProject project, SelectedClipRef? sel) {
+    final l10n = context.l10n;
     if (sel?.track == TrackKind.video) {
       final c = project.videoClipById(sel!.clipId);
       if (c == null) return _hint('Select a clip.');
       return Column(
         children: <Widget>[
           _slider(
-            label: 'Volume',
+            label: l10n.edVolume,
             valueLabel: c.isMuted ? 'Muted' : '${(c.volume * 100).round()}%',
             value: c.volume,
             min: EditorConstants.minVolume,
@@ -409,13 +421,36 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
             ),
           ),
           const SizedBox(height: 8),
-          _chip(
-            c.isMuted ? 'Unmute Clip' : 'Mute Clip',
-            c.isMuted,
-            () => widget.controller.updateVideoClip(
-              c.id,
-              isMuted: !c.isMuted,
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: <Widget>[
+              _chip(
+                c.isMuted ? 'Unmute Clip' : 'Mute Clip',
+                c.isMuted,
+                () => widget.controller.updateVideoClip(
+                  c.id,
+                  isMuted: !c.isMuted,
+                ),
+              ),
+              _chip(
+                l10n.edDenoise,
+                c.denoiseEnabled,
+                () => widget.controller.updateVideoClip(
+                  c.id,
+                  denoiseEnabled: !c.denoiseEnabled,
+                ),
+              ),
+              _chip(
+                l10n.edNormalize,
+                c.normalizeAudio,
+                () => widget.controller.updateVideoClip(
+                  c.id,
+                  normalizeAudio: !c.normalizeAudio,
+                ),
+              ),
+            ],
           ),
         ],
       );
@@ -426,7 +461,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
       return Column(
         children: <Widget>[
           _slider(
-            label: 'Volume',
+            label: l10n.edVolume,
             valueLabel: c.isMuted ? 'Muted' : '${(c.volume * 100).round()}%',
             value: c.volume,
             min: EditorConstants.minVolume,
@@ -439,13 +474,36 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
             ),
           ),
           const SizedBox(height: 8),
-          _chip(
-            c.isMuted ? 'Unmute' : 'Mute',
-            c.isMuted,
-            () => widget.controller.updateAudioClip(
-              c.id,
-              isMuted: !c.isMuted,
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: <Widget>[
+              _chip(
+                c.isMuted ? 'Unmute' : 'Mute',
+                c.isMuted,
+                () => widget.controller.updateAudioClip(
+                  c.id,
+                  isMuted: !c.isMuted,
+                ),
+              ),
+              _chip(
+                l10n.edDenoise,
+                c.denoiseEnabled,
+                () => widget.controller.updateAudioClip(
+                  c.id,
+                  denoiseEnabled: !c.denoiseEnabled,
+                ),
+              ),
+              _chip(
+                l10n.edNormalize,
+                c.normalizeAudio,
+                () => widget.controller.updateAudioClip(
+                  c.id,
+                  normalizeAudio: !c.normalizeAudio,
+                ),
+              ),
+            ],
           ),
         ],
       );
@@ -460,7 +518,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
     final c = project.overlayClipById(sel!.clipId);
     if (c == null) return _hint('Overlay clip not found.');
     return _slider(
-      label: 'Opacity',
+      label: context.l10n.edOpacity,
       valueLabel: '${(c.opacity * 100).round()}%',
       value: c.opacity,
       min: 0.0,
@@ -470,6 +528,135 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
         opacity: v,
         recordUndo: false,
       ),
+    );
+  }
+
+  Widget _buildChromaKey(CutkelProject project, SelectedClipRef? sel) {
+    if (sel?.track != TrackKind.overlay) {
+      return _hint('Select a PiP overlay clip to use Chroma Key.');
+    }
+    final c = project.overlayClipById(sel!.clipId);
+    if (c == null) return _hint('Overlay clip not found.');
+    final l10n = context.l10n;
+    final presets = <({String label, int argb})>[
+      (label: l10n.edPresetGreen, argb: 0xFF00FF00),
+      (label: l10n.edPresetBlue, argb: 0xFF0000FF),
+      (label: l10n.edPresetBlack, argb: 0xFF000000),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Text(
+              l10n.edChromaKeyTitle,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            const Spacer(),
+            Switch(
+              value: c.chromaKeyEnabled,
+              onChanged: (enabled) => widget.controller.updateOverlayClip(
+                c.id,
+                chromaKeyEnabled: enabled,
+              ),
+            ),
+          ],
+        ),
+        if (c.chromaKeyEnabled) ...<Widget>[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: presets.map((preset) {
+              final active =
+                  (c.chromaKeyColorArgb & 0xFFFFFF) == (preset.argb & 0xFFFFFF);
+              return _chip(
+                preset.label,
+                active,
+                () => widget.controller.updateOverlayClip(
+                  c.id,
+                  chromaKeyColorArgb: preset.argb,
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          _slider(
+            label: l10n.edSimilarity,
+            valueLabel: '${(c.chromaKeySimilarity * 100).round()}%',
+            value: c.chromaKeySimilarity,
+            min: 0.05,
+            max: 0.50,
+            onChanged: (v) => widget.controller.updateOverlayClip(
+              c.id,
+              chromaKeySimilarity: v,
+              recordUndo: false,
+            ),
+          ),
+          _slider(
+            label: l10n.edEdgeBlend,
+            valueLabel: '${(c.chromaKeyBlend * 100).round()}%',
+            value: c.chromaKeyBlend,
+            min: 0.0,
+            max: 0.30,
+            onChanged: (v) => widget.controller.updateOverlayClip(
+              c.id,
+              chromaKeyBlend: v,
+              recordUndo: false,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildMask(CutkelProject project, SelectedClipRef? sel) {
+    if (sel?.track != TrackKind.overlay) {
+      return _hint('Select a PiP overlay clip to adjust mask.');
+    }
+    final c = project.overlayClipById(sel!.clipId);
+    if (c == null) return _hint('Overlay clip not found.');
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <({String label, double ratio})>[
+            (label: l10n.edMaskSharp, ratio: 0.0),
+            (label: l10n.edMaskRounded, ratio: 0.14),
+            (label: l10n.edMaskCircle, ratio: 0.5),
+          ].map((preset) {
+            return _chip(
+              preset.label,
+              (c.cornerRadiusRatio - preset.ratio).abs() < 0.02,
+              () => widget.controller.updateOverlayClip(
+                c.id,
+                cornerRadiusRatio: preset.ratio,
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        _slider(
+          label: l10n.edCornerRadius,
+          valueLabel: '${(c.cornerRadiusRatio * 200).round()}%',
+          value: c.cornerRadiusRatio,
+          min: 0.0,
+          max: 0.5,
+          onChanged: (v) => widget.controller.updateOverlayClip(
+            c.id,
+            cornerRadiusRatio: v,
+            recordUndo: false,
+          ),
+        ),
+      ],
     );
   }
 
@@ -819,10 +1006,14 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
       }
     }
 
+    final l10n = context.l10n;
+    final lutName = adj.hasLut ? p.basename(adj.lutPath!) : null;
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _slider(
-          label: 'Brightness',
+          label: l10n.edBrightness,
           valueLabel: '${(adj.brightness * 100).round()}',
           value: adj.brightness,
           min: -1.0,
@@ -830,7 +1021,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           onChanged: (v) => update(adj.copyWith(brightness: v), false),
         ),
         _slider(
-          label: 'Contrast',
+          label: l10n.edContrast,
           valueLabel: '${(adj.contrast * 100).round()}%',
           value: adj.contrast,
           min: 0.2,
@@ -838,7 +1029,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           onChanged: (v) => update(adj.copyWith(contrast: v), false),
         ),
         _slider(
-          label: 'Saturation',
+          label: l10n.edSaturation,
           valueLabel: '${(adj.saturation * 100).round()}%',
           value: adj.saturation,
           min: 0.0,
@@ -846,21 +1037,76 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           onChanged: (v) => update(adj.copyWith(saturation: v), false),
         ),
         _slider(
-          label: 'Exposure',
+          label: l10n.edExposure,
           valueLabel: '${adj.exposure.toStringAsFixed(2)} EV',
           value: adj.exposure,
           min: -2.0,
           max: 2.0,
           onChanged: (v) => update(adj.copyWith(exposure: v), false),
         ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton(
-            onPressed: adj.isNeutral
-                ? null
-                : () => update(ColorAdjustments.neutral, true),
-            child: const Text('Reset'),
-          ),
+        _slider(
+          label: l10n.edTemperature,
+          valueLabel: '${(adj.temperature * 100).round()}',
+          value: adj.temperature,
+          min: -1.0,
+          max: 1.0,
+          onChanged: (v) => update(adj.copyWith(temperature: v), false),
+        ),
+        _slider(
+          label: l10n.edVignette,
+          valueLabel: '${(adj.vignette * 100).round()}%',
+          value: adj.vignette,
+          min: 0.0,
+          max: 1.0,
+          onChanged: (v) => update(adj.copyWith(vignette: v), false),
+        ),
+        _slider(
+          label: l10n.edSharpen,
+          valueLabel: '${(adj.sharpen * 100).round()}%',
+          value: adj.sharpen,
+          min: 0.0,
+          max: 1.0,
+          onChanged: (v) => update(adj.copyWith(sharpen: v), false),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: () => widget.controller.importCubeLutForClip(
+                  clipId: targetId,
+                  isOverlay: isOverlay,
+                ),
+                icon: const Icon(Icons.color_lens_outlined, size: 15),
+                label: Text(
+                  lutName ?? l10n.edImportLut,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+            ),
+            if (adj.hasLut) ...<Widget>[
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: l10n.edRemoveLut,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => update(adj.copyWith(clearLutPath: true), true),
+                icon: const Icon(Icons.close, size: 16),
+              ),
+            ],
+            const SizedBox(width: 6),
+            TextButton(
+              onPressed: adj.isNeutral
+                  ? null
+                  : () => update(ColorAdjustments.neutral, true),
+              child: Text(l10n.actionReset),
+            ),
+          ],
         ),
       ],
     );

@@ -945,6 +945,8 @@ class EditorSessionController extends ChangeNotifier {
     bool? isMuted,
     int? fadeInMs,
     int? fadeOutMs,
+    bool? denoiseEnabled,
+    bool? normalizeAudio,
     int? imageDurationMs,
     ColorAdjustments? colorAdjustments,
     ClipTransform? transform,
@@ -962,6 +964,8 @@ class EditorSessionController extends ChangeNotifier {
         isMuted: isMuted,
         fadeInMs: fadeInMs,
         fadeOutMs: fadeOutMs,
+        denoiseEnabled: denoiseEnabled,
+        normalizeAudio: normalizeAudio,
         colorAdjustments: colorAdjustments,
         transform: transform,
         keyframes: keyframes,
@@ -989,6 +993,11 @@ class EditorSessionController extends ChangeNotifier {
     double? positionY,
     double? scale,
     double? opacity,
+    bool? chromaKeyEnabled,
+    int? chromaKeyColorArgb,
+    double? chromaKeySimilarity,
+    double? chromaKeyBlend,
+    double? cornerRadiusRatio,
     ColorAdjustments? colorAdjustments,
     ClipTransform? transform,
     List<TransformKeyframe>? keyframes,
@@ -1008,6 +1017,11 @@ class EditorSessionController extends ChangeNotifier {
         positionY: positionY,
         scale: scale,
         opacity: opacity,
+        chromaKeyEnabled: chromaKeyEnabled,
+        chromaKeyColorArgb: chromaKeyColorArgb,
+        chromaKeySimilarity: chromaKeySimilarity,
+        chromaKeyBlend: chromaKeyBlend,
+        cornerRadiusRatio: cornerRadiusRatio,
         colorAdjustments: colorAdjustments,
         transform: transform,
         keyframes: keyframes,
@@ -1026,6 +1040,73 @@ class EditorSessionController extends ChangeNotifier {
     );
   }
 
+  /// Imports a local `.cube` 3D LUT file, copies it into `<projectDir>/luts/`
+  /// so the project remains 100% self-contained offline, and applies it to the
+  /// selected Video or Overlay clip.
+  Future<void> importCubeLutForClip({
+    required String clipId,
+    required bool isOverlay,
+  }) async {
+    final s = _state;
+    if (s == null) return;
+
+    String? pickedPath;
+    try {
+      pickedPath = await _picker.pickCubeLutFile();
+    } catch (e) {
+      _state = s.copyWith(errorMessage: 'Failed to open LUT picker: $e');
+      notifyListeners();
+      return;
+    }
+    if (pickedPath == null || pickedPath.trim().isEmpty) return;
+
+    try {
+      final srcFile = File(pickedPath);
+      if (!await srcFile.exists()) {
+        _state = _state?.copyWith(errorMessage: 'Selected .cube file not found.');
+        notifyListeners();
+        return;
+      }
+      final lutsDir = Directory(p.join(s.projectDir, 'luts'));
+      await lutsDir.create(recursive: true);
+      final rawName = p.basename(pickedPath);
+      final cleanName = rawName.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_').trim();
+      final shortId = _uuid.v4().substring(0, 8);
+      final destPath = p.join(
+        lutsDir.path,
+        '${shortId}_${cleanName.isEmpty ? 'lut.cube' : cleanName}',
+      );
+      await srcFile.copy(destPath);
+
+      final current = _state;
+      if (current == null || _disposed) return;
+      if (isOverlay) {
+        final clip = current.project.overlayClipById(clipId);
+        if (clip == null) return;
+        updateOverlayClip(
+          clipId,
+          colorAdjustments: clip.colorAdjustments.copyWith(lutPath: destPath),
+          recordUndo: true,
+        );
+      } else {
+        final clip = current.project.videoClipById(clipId);
+        if (clip == null) return;
+        updateVideoClip(
+          clipId,
+          colorAdjustments: clip.colorAdjustments.copyWith(lutPath: destPath),
+          recordUndo: true,
+        );
+      }
+      _state = _state?.copyWith(
+        statusMessage: 'Imported LUT: ${p.basename(pickedPath)}',
+      );
+      notifyListeners();
+    } catch (e) {
+      _state = _state?.copyWith(errorMessage: 'Failed to import .cube LUT: $e');
+      notifyListeners();
+    }
+  }
+
   void updateAudioClip(
     String clipId, {
     int? timelineStartMs,
@@ -1034,6 +1115,8 @@ class EditorSessionController extends ChangeNotifier {
     bool? isMuted,
     int? fadeInMs,
     int? fadeOutMs,
+    bool? denoiseEnabled,
+    bool? normalizeAudio,
     bool recordUndo = true,
   }) {
     final s = _state;
@@ -1049,6 +1132,8 @@ class EditorSessionController extends ChangeNotifier {
         isMuted: isMuted,
         fadeInMs: fadeInMs,
         fadeOutMs: fadeOutMs,
+        denoiseEnabled: denoiseEnabled,
+        normalizeAudio: normalizeAudio,
       );
     }).toList();
     _commitProject(

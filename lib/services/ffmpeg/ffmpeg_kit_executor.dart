@@ -467,6 +467,7 @@ class FfmpegKitExecutor implements FfmpegExecutor {
     required String outputPath,
     required String tempWorkDir,
     required List<RasterizedTextOverlay> textOverlays,
+    List<RasterizedOverlayMask> overlayMasks = const <RasterizedOverlayMask>[],
     void Function(ExportProgress progress)? onProgress,
     FfmpegCancelToken? cancelToken,
   }) async {
@@ -476,6 +477,7 @@ class FfmpegKitExecutor implements FfmpegExecutor {
       project: project,
       settings: settings,
       textOverlays: textOverlays,
+      overlayMasks: overlayMasks,
     );
 
     final outputFile = File(outputPath);

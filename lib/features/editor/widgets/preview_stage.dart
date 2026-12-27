@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,6 +46,28 @@ class PreviewStage extends StatefulWidget {
 }
 
 class _PreviewStageState extends State<PreviewStage> {
+  static ui.FragmentProgram? _chromaProgram;
+  static bool _chromaProgramAttempted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureChromaShaderLoaded();
+  }
+
+  void _ensureChromaShaderLoaded() {
+    if (_chromaProgramAttempted) return;
+    _chromaProgramAttempted = true;
+    unawaited(
+      ui.FragmentProgram.fromAsset('shaders/chroma_key.frag').then((prog) {
+        _chromaProgram = prog;
+        if (mounted) setState(() {});
+      }).catchError((_) {
+        // Graceful fallback on platforms/GPUs without runtime shader support.
+      }),
+    );
+  }
+
   static const double _centerSnapThreshold = 0.025;
   static const double _angleSnapThresholdDeg = 4.5;
   static const List<double> _cardinalAngles = <double>[
@@ -704,10 +728,12 @@ class _PreviewStageState extends State<PreviewStage> {
                         _lastCanvasH = canvasH;
 
                         return Center(
-                          child: Container(
-                            key: _canvasKey,
-                            width: canvasW,
-                            height: canvasH,
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: Container(
+                              key: _canvasKey,
+                              width: canvasW,
+                              height: canvasH,
                             decoration: BoxDecoration(
                               color: AppTheme.canvasBlack,
                               borderRadius: BorderRadius.circular(
@@ -826,6 +852,7 @@ class _PreviewStageState extends State<PreviewStage> {
                                           asset: asset,
                                           playheadMs: ms,
                                           previewEngine: widget.previewEngine,
+                                          chromaProgram: _chromaProgram,
                                           canvasWidth: canvasW,
                                           canvasHeight: canvasH,
                                           selected: selected,
@@ -1048,6 +1075,7 @@ class _PreviewStageState extends State<PreviewStage> {
                                   ),
                               ],
                             ),
+                          ),
                           ),
                         );
                       },
@@ -1373,6 +1401,7 @@ class _InteractivePipOverlay extends StatelessWidget {
     required this.asset,
     required this.playheadMs,
     required this.previewEngine,
+    required this.chromaProgram,
     required this.canvasWidth,
     required this.canvasHeight,
     required this.selected,
@@ -1393,6 +1422,7 @@ class _InteractivePipOverlay extends StatelessWidget {
   final MediaAsset asset;
   final int playheadMs;
   final PreviewEngine previewEngine;
+  final ui.FragmentProgram? chromaProgram;
   final double canvasWidth;
   final double canvasHeight;
   final bool selected;
@@ -1465,9 +1495,63 @@ class _InteractivePipOverlay extends StatelessWidget {
         child: media,
       );
     }
-    if (!clip.colorAdjustments.isNeutral) {
+    if (clip.colorAdjustments.hasColorMatrixAdjustments) {
       media = ColorFiltered(
         colorFilter: ColorFilter.matrix(clip.colorAdjustments.toColorMatrix()),
+        child: media,
+      );
+    }
+    if (clip.colorAdjustments.vignette >= 0.001) {
+      final vigAlpha =
+          (clip.colorAdjustments.vignette * 0.78).clamp(0.0, 0.85);
+      media = Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          media,
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  radius: 0.85,
+                  stops: const <double>[0.42, 1.0],
+                  colors: <Color>[
+                    const Color(0x00000000),
+                    Color.fromRGBO(0, 0, 0, vigAlpha),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    if (clip.chromaKeyEnabled &&
+        chromaProgram != null &&
+        ui.ImageFilter.isShaderFilterSupported) {
+      try {
+        final shader = chromaProgram!.fragmentShader();
+        final argb = clip.chromaKeyColorArgb;
+        final r = ((argb >> 16) & 0xFF) / 255.0;
+        final g = ((argb >> 8) & 0xFF) / 255.0;
+        final b = (argb & 0xFF) / 255.0;
+        // Uniforms 0,1 = uSize (auto-set by engine); 2..4 = uKeyColor; 5 = uSimilarity; 6 = uBlend.
+        shader.setFloat(2, r);
+        shader.setFloat(3, g);
+        shader.setFloat(4, b);
+        shader.setFloat(5, clip.chromaKeySimilarity);
+        shader.setFloat(6, clip.chromaKeyBlend);
+        media = ImageFiltered(
+          imageFilter: ui.ImageFilter.shader(shader),
+          child: media,
+        );
+      } catch (_) {
+        // Graceful fallback if shader invocation fails on an older GPU.
+      }
+    }
+    if (clip.hasCornerMask) {
+      final radiusPx = math.min(pipW, pipH) * clip.cornerRadiusRatio;
+      media = ClipRRect(
+        borderRadius: BorderRadius.circular(radiusPx),
         child: media,
       );
     }

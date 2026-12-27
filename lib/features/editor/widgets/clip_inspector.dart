@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/editor_constants.dart';
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
 import '../../../domain/models/aspect_ratio_preset.dart';
@@ -494,7 +496,20 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
               ),
               onChangeEnd: () => widget.controller.endGesture(),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
+            _buildAudioDspControls(
+              denoiseEnabled: clip.denoiseEnabled,
+              normalizeAudio: clip.normalizeAudio,
+              onToggleDenoise: () => widget.controller.updateVideoClip(
+                clip.id,
+                denoiseEnabled: !clip.denoiseEnabled,
+              ),
+              onToggleNormalize: () => widget.controller.updateVideoClip(
+                clip.id,
+                normalizeAudio: !clip.normalizeAudio,
+              ),
+            ),
+            const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
@@ -618,6 +633,8 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         const Divider(color: AppTheme.border),
         const SizedBox(height: 14),
         _buildColorSection(
+          clipId: clip.id,
+          isOverlay: false,
           adjustments: clip.colorAdjustments,
           onChanged: (next, {required bool recordUndo}) =>
               widget.controller.updateVideoClip(
@@ -1195,6 +1212,14 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         const SizedBox(height: 12),
         const Divider(color: AppTheme.border),
         const SizedBox(height: 14),
+        _buildOverlayMaskSection(clip),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildChromaKeySection(clip),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
         _buildTransformSection(
           transform: clip.transform,
           asset: asset,
@@ -1229,6 +1254,8 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         const Divider(color: AppTheme.border),
         const SizedBox(height: 14),
         _buildColorSection(
+          clipId: clip.id,
+          isOverlay: true,
           adjustments: clip.colorAdjustments,
           onChanged: (next, {required bool recordUndo}) =>
               widget.controller.updateOverlayClip(
@@ -1241,11 +1268,248 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
     );
   }
 
+  Widget _buildAudioDspControls({
+    required bool denoiseEnabled,
+    required bool normalizeAudio,
+    required VoidCallback onToggleDenoise,
+    required VoidCallback onToggleNormalize,
+  }) {
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        _sectionLabel(l10n.edAudioDsp),
+        const SizedBox(height: 7),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _presetChip(
+                l10n.edDenoise,
+                denoiseEnabled,
+                onToggleDenoise,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _presetChip(
+                l10n.edNormalize,
+                normalizeAudio,
+                onToggleNormalize,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOverlayMaskSection(OverlayClip clip) {
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _sectionLabel(l10n.edMaskTitle.toUpperCase()),
+            const Spacer(),
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: const Size(0, 24),
+              ),
+              onPressed: clip.hasCornerMask
+                  ? () => widget.controller.updateOverlayClip(
+                        clip.id,
+                        cornerRadiusRatio: 0.0,
+                      )
+                  : null,
+              child: Text(
+                l10n.actionReset,
+                style: const TextStyle(fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: <({String label, double ratio})>[
+            (label: l10n.edMaskSharp, ratio: 0.0),
+            (label: l10n.edMaskRounded, ratio: 0.14),
+            (label: l10n.edMaskCircle, ratio: 0.5),
+          ].map((preset) {
+            final active = (clip.cornerRadiusRatio - preset.ratio).abs() < 0.02;
+            return _presetChip(
+              preset.label,
+              active,
+              () => widget.controller.updateOverlayClip(
+                clip.id,
+                cornerRadiusRatio: preset.ratio,
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 8),
+        _labeledSlider(
+          label: l10n.edCornerRadius,
+          valueLabel: '${(clip.cornerRadiusRatio * 200).round()}%',
+          value: clip.cornerRadiusRatio,
+          min: 0.0,
+          max: 0.5,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateOverlayClip(
+            clip.id,
+            cornerRadiusRatio: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildChromaKeySection(OverlayClip clip) {
+    final l10n = context.l10n;
+    final presets = <({String label, int argb})>[
+      (label: l10n.edPresetGreen, argb: 0xFF00FF00),
+      (label: l10n.edPresetBlue, argb: 0xFF0000FF),
+      (label: l10n.edPresetBlack, argb: 0xFF000000),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            _sectionLabel(l10n.edChromaKeyTitle.toUpperCase()),
+            const Spacer(),
+            Switch(
+              value: clip.chromaKeyEnabled,
+              onChanged: (enabled) => widget.controller.updateOverlayClip(
+                clip.id,
+                chromaKeyEnabled: enabled,
+              ),
+            ),
+          ],
+        ),
+        if (clip.chromaKeyEnabled) ...<Widget>[
+          const SizedBox(height: 6),
+          Text(
+            l10n.edKeyColor,
+            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: presets.map((preset) {
+              final active =
+                  (clip.chromaKeyColorArgb & 0xFFFFFF) == (preset.argb & 0xFFFFFF);
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: preset == presets.last ? 0 : 6,
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => widget.controller.updateOverlayClip(
+                      clip.id,
+                      chromaKeyColorArgb: preset.argb,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: active ? AppTheme.accent : AppTheme.elevated,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: active ? AppTheme.accent : AppTheme.border,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: Color(preset.argb),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: active
+                                    ? AppTheme.onAccent
+                                    : AppTheme.borderStrong,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              preset.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: active
+                                    ? AppTheme.onAccent
+                                    : AppTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
+          _labeledSlider(
+            label: l10n.edSimilarity,
+            valueLabel: '${(clip.chromaKeySimilarity * 100).round()}%',
+            value: clip.chromaKeySimilarity,
+            min: 0.05,
+            max: 0.50,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => widget.controller.updateOverlayClip(
+              clip.id,
+              chromaKeySimilarity: v,
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+          _labeledSlider(
+            label: l10n.edEdgeBlend,
+            valueLabel: '${(clip.chromaKeyBlend * 100).round()}%',
+            value: clip.chromaKeyBlend,
+            min: 0.0,
+            max: 0.30,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => widget.controller.updateOverlayClip(
+              clip.id,
+              chromaKeyBlend: v,
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildColorSection({
+    required String clipId,
+    required bool isOverlay,
     required ColorAdjustments adjustments,
     required void Function(ColorAdjustments next, {required bool recordUndo})
         onChanged,
   }) {
+    final l10n = context.l10n;
+    final lutName =
+        adjustments.hasLut ? p.basename(adjustments.lutPath!) : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -1261,13 +1525,16 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
               onPressed: adjustments.isNeutral
                   ? null
                   : () => onChanged(ColorAdjustments.neutral, recordUndo: true),
-              child: const Text('Reset', style: TextStyle(fontSize: 11)),
+              child: Text(
+                l10n.actionReset,
+                style: const TextStyle(fontSize: 11),
+              ),
             ),
           ],
         ),
         const SizedBox(height: 6),
         _labeledSlider(
-          label: 'Brightness',
+          label: l10n.edBrightness,
           valueLabel: _signedPct(adjustments.brightness),
           value: adjustments.brightness,
           min: -1.0,
@@ -1278,7 +1545,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           onChangeEnd: () => widget.controller.endGesture(),
         ),
         _labeledSlider(
-          label: 'Contrast',
+          label: l10n.edContrast,
           valueLabel: '${(adjustments.contrast * 100).round()}%',
           value: adjustments.contrast,
           min: 0.2,
@@ -1289,7 +1556,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           onChangeEnd: () => widget.controller.endGesture(),
         ),
         _labeledSlider(
-          label: 'Saturation',
+          label: l10n.edSaturation,
           valueLabel: '${(adjustments.saturation * 100).round()}%',
           value: adjustments.saturation,
           min: 0.0,
@@ -1300,7 +1567,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           onChangeEnd: () => widget.controller.endGesture(),
         ),
         _labeledSlider(
-          label: 'Exposure',
+          label: l10n.edExposure,
           valueLabel:
               '${adjustments.exposure >= 0 ? '+' : ''}${adjustments.exposure.toStringAsFixed(2)} EV',
           value: adjustments.exposure,
@@ -1310,6 +1577,89 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           onChanged: (v) =>
               onChanged(adjustments.copyWith(exposure: v), recordUndo: false),
           onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: l10n.edTemperature,
+          valueLabel: _signedPct(adjustments.temperature),
+          value: adjustments.temperature,
+          min: -1.0,
+          max: 1.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => onChanged(
+            adjustments.copyWith(temperature: v),
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: l10n.edVignette,
+          valueLabel: '${(adjustments.vignette * 100).round()}%',
+          value: adjustments.vignette,
+          min: 0.0,
+          max: 1.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) =>
+              onChanged(adjustments.copyWith(vignette: v), recordUndo: false),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: l10n.edSharpen,
+          valueLabel: '${(adjustments.sharpen * 100).round()}%',
+          value: adjustments.sharpen,
+          min: 0.0,
+          max: 1.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) =>
+              onChanged(adjustments.copyWith(sharpen: v), recordUndo: false),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          l10n.edCubeLut,
+          style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  minimumSize: const Size(0, 34),
+                ),
+                onPressed: () => widget.controller.importCubeLutForClip(
+                  clipId: clipId,
+                  isOverlay: isOverlay,
+                ),
+                icon: const Icon(Icons.color_lens_outlined, size: 15),
+                label: Text(
+                  lutName ?? l10n.edImportLut,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+            ),
+            if (adjustments.hasLut) ...<Widget>[
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: l10n.edRemoveLut,
+                visualDensity: VisualDensity.compact,
+                onPressed: () => onChanged(
+                  adjustments.copyWith(clearLutPath: true),
+                  recordUndo: true,
+                ),
+                icon: const Icon(
+                  Icons.close,
+                  size: 16,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ],
+          ],
         ),
       ],
     );
@@ -1414,6 +1764,19 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             recordUndo: false,
           ),
           onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 10),
+        _buildAudioDspControls(
+          denoiseEnabled: clip.denoiseEnabled,
+          normalizeAudio: clip.normalizeAudio,
+          onToggleDenoise: () => widget.controller.updateAudioClip(
+            clip.id,
+            denoiseEnabled: !clip.denoiseEnabled,
+          ),
+          onToggleNormalize: () => widget.controller.updateAudioClip(
+            clip.id,
+            normalizeAudio: !clip.normalizeAudio,
+          ),
         ),
         const SizedBox(height: 16),
         _sectionLabel('SPEED (${_fmtSpeed(clip.clampedSpeed)}x)'),
