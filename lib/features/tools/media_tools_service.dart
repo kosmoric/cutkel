@@ -89,6 +89,7 @@ class MediaToolsService {
   final ProjectRepository repo;
   final TextOverlayRasterizer rasterizer;
   final Uuid _uuid = const Uuid();
+  int _stageSeq = 0;
 
   Future<String> stagePath(String baseName, String extension) async {
     final root = await repo.projectsRootPath();
@@ -101,7 +102,7 @@ class MediaToolsService {
     final safeBase = cleanBase.isEmpty ? 'cutkel_tool' : cleanBase;
     final ts = DateTime.now().millisecondsSinceEpoch;
     final cleanExt = extension.replaceFirst('.', '').toLowerCase();
-    return p.join(dir.path, '${safeBase}_$ts.$cleanExt');
+    return p.join(dir.path, '${safeBase}_${ts}_${_stageSeq++}.$cleanExt');
   }
 
   Future<String> stageWorkDir(String prefix) async {
@@ -140,20 +141,15 @@ class MediaToolsService {
     }
     final originalBytes = await srcFile.length();
     final baseName = '${p.basenameWithoutExtension(sourcePath)}_compressed';
-    final outPath = await stagePath(baseName, format.extension);
 
     if (targetSizeKb == null || targetSizeKb <= 0) {
       final quality = tier.qualityFor(format);
-      final args = MediaToolsLogic.buildImageCompressArgs(
-        inputPath: sourcePath,
+      final res = await _runVerifiedImageEncode(
+        sourcePath: sourcePath,
         format: format,
         qualityPercent: quality,
         maxLongEdgePx: tier.maxLongEdgePx,
-      );
-      final res = await ffmpeg.runCustomFfmpeg(
-        argsBeforeOutput: args,
-        outputPath: outPath,
-        expectedDurationMs: 1000,
+        baseName: baseName,
         activeStage: 'Compressing image...',
         cancelToken: cancelToken,
       );
@@ -168,6 +164,7 @@ class MediaToolsService {
     }
 
     // Target Size (KB) mode: iteratively find highest quality <= targetBytes.
+    final outPath = await stagePath(baseName, format.extension);
     final targetBytes = targetSizeKb * 1024;
     final edgeCandidates = <int?>[
       tier.maxLongEdgePx,
@@ -192,17 +189,12 @@ class MediaToolsService {
       var hi = 92;
       for (var iter = 0; iter < 5 && lo <= hi; iter++) {
         final mid = iter == 0 ? 82 : ((lo + hi) ~/ 2);
-        final tryPath = await stagePath('${baseName}_try_$iter', format.extension);
-        final args = MediaToolsLogic.buildImageCompressArgs(
-          inputPath: sourcePath,
+        final res = await _runVerifiedImageEncode(
+          sourcePath: sourcePath,
           format: format,
           qualityPercent: mid,
           maxLongEdgePx: edgeCap,
-        );
-        final res = await ffmpeg.runCustomFfmpeg(
-          argsBeforeOutput: args,
-          outputPath: tryPath,
-          expectedDurationMs: 1000,
+          baseName: '${baseName}_try_$iter',
           activeStage: 'Optimizing for $targetSizeKb KB...',
           cancelToken: cancelToken,
         );
@@ -944,6 +936,69 @@ class MediaToolsService {
         await Process.start('xdg-open', <String>[folder]);
       }
     } catch (_) {}
+  }
+
+  Future<ExportResult> _runVerifiedImageEncode({
+    required String sourcePath,
+    required ImageOutputFormat format,
+    required int qualityPercent,
+    required int? maxLongEdgePx,
+    required String baseName,
+    required String activeStage,
+    FfmpegCancelToken? cancelToken,
+  }) async {
+    Future<ExportResult> attempt({required bool forceRgbRoundtrip}) async {
+      final outPath = await stagePath(baseName, format.extension);
+      final args = MediaToolsLogic.buildImageCompressArgs(
+        inputPath: sourcePath,
+        format: format,
+        qualityPercent: qualityPercent,
+        maxLongEdgePx: maxLongEdgePx,
+        forceRgbRoundtrip: forceRgbRoundtrip,
+      );
+      return ffmpeg.runCustomFfmpeg(
+        argsBeforeOutput: args,
+        outputPath: outPath,
+        expectedDurationMs: 1000,
+        activeStage: activeStage,
+        cancelToken: cancelToken,
+      );
+    }
+
+    var res = await attempt(forceRgbRoundtrip: false);
+    if (format == ImageOutputFormat.jpg &&
+        !await _hasValidJpegMarkers(res.outputPath)) {
+      await _safeDelete(res.outputPath);
+      res = await attempt(forceRgbRoundtrip: true);
+      if (!await _hasValidJpegMarkers(res.outputPath)) {
+        await _safeDelete(res.outputPath);
+        throw const CutkelException(
+          CutkelErrorCode.ffmpegFailed,
+          'Compressed JPEG failed integrity check (missing SOI/EOI markers).',
+        );
+      }
+    }
+    return res;
+  }
+
+  Future<bool> _hasValidJpegMarkers(String path) async {
+    final file = File(path);
+    if (!await file.exists()) return false;
+    final length = await file.length();
+    if (length < 4) return false;
+    final raf = await file.open();
+    try {
+      final head = await raf.read(2);
+      await raf.setPosition(length - 2);
+      final tail = await raf.read(2);
+      if (head.length < 2 || tail.length < 2) return false;
+      return head[0] == 0xFF &&
+          head[1] == 0xD8 &&
+          tail[0] == 0xFF &&
+          tail[1] == 0xD9;
+    } finally {
+      await raf.close();
+    }
   }
 
   Future<void> _safeDelete(String path) async {

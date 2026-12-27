@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import '../../core/utils/atempo_chain.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
@@ -303,32 +304,91 @@ abstract final class MediaToolsLogic {
     return ((100 - q) / 3.0).round().clamp(2, 31);
   }
 
+  /// Returns true when [bytes] starts with JPEG SOI (`0xFF 0xD8`) and ends
+  /// with JPEG EOI (`0xFF 0xD9`).
+  static bool isValidJpegBytes(Uint8List bytes) {
+    if (bytes.length < 4) return false;
+    return bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[bytes.length - 2] == 0xFF &&
+        bytes[bytes.length - 1] == 0xD9;
+  }
+
   /// Builds FFmpeg CLI args (excluding `-y`, `-hide_banner`, and output path)
   /// to compress a single image cleanly while stripping metadata bloat.
+  ///
+  /// Safeguards against green bottom-edge MCU artifacts on Android camera
+  /// JPEGs (including UltraHDR/MPF files & odd-dimension images):
+  /// - `-map 0:v:0` selects only the primary image stream (ignoring gainmaps
+  ///   and embedded EXIF thumbnails).
+  /// - Explicit even-dimension Lanczos scaling (`trunc(.../2)*2`, minimum 2)
+  ///   on every tier (even when `maxLongEdgePx == null` or the image is below
+  ///   the cap) prevents odd-row YUV 4:2:0 chroma padding bars.
+  /// - Explicit `-frames:v 1 -update 1 -threads 1` and full-range `yuvj420p`
+  ///   (`-strict -1`) keep single-frame JPEG output deterministic across
+  ///   desktop FFmpeg and Android FFmpegKit.
   static List<String> buildImageCompressArgs({
     required String inputPath,
     required ImageOutputFormat format,
     required int qualityPercent,
     int? maxLongEdgePx,
+    bool forceRgbRoundtrip = false,
   }) {
-    final args = <String>['-i', inputPath];
+    final String scaleExpr;
     if (maxLongEdgePx != null && maxLongEdgePx > 0) {
-      final cap = maxLongEdgePx;
-      args.addAll(<String>[
-        '-vf',
-        "scale='if(gt(max(iw,ih),$cap),if(gte(iw,ih),$cap,-2),iw)':"
-            "'if(gt(max(iw,ih),$cap),if(gte(iw,ih),-2,$cap),ih)'",
-      ]);
+      final cap = math.max(2, (maxLongEdgePx ~/ 2) * 2);
+      scaleExpr =
+          "scale='max(2,if(gt(max(iw,ih),$cap),if(gte(iw,ih),$cap,trunc(iw*$cap/ih/2)*2),trunc(iw/2)*2))':"
+          "'max(2,if(gt(max(iw,ih),$cap),if(gte(iw,ih),trunc(ih*$cap/iw/2)*2,$cap),trunc(ih/2)*2))':out_range=full:flags=lanczos";
+    } else {
+      scaleExpr =
+          "scale='max(2,trunc(iw/2)*2)':'max(2,trunc(ih/2)*2)':out_range=full:flags=lanczos";
     }
-    args.addAll(<String>['-frames:v', '1', '-map_metadata', '-1']);
+
+    final args = <String>[
+      '-i',
+      inputPath,
+      '-map',
+      '0:v:0',
+    ];
+
     switch (format) {
       case ImageOutputFormat.jpg:
+        final vf = forceRgbRoundtrip
+            ? '$scaleExpr,format=rgb24,format=yuvj420p'
+            : '$scaleExpr,format=yuvj420p';
         args.addAll(<String>[
+          '-vf',
+          vf,
+          '-frames:v',
+          '1',
+          '-update',
+          '1',
+          '-map_metadata',
+          '-1',
+          '-threads',
+          '1',
+          '-c:v',
+          'mjpeg',
+          '-pix_fmt',
+          'yuvj420p',
+          '-strict',
+          '-1',
           '-q:v',
           '${jpgQscaleFromQuality(qualityPercent)}',
         ]);
       case ImageOutputFormat.webp:
         args.addAll(<String>[
+          '-vf',
+          '$scaleExpr,format=rgba',
+          '-frames:v',
+          '1',
+          '-update',
+          '1',
+          '-map_metadata',
+          '-1',
+          '-threads',
+          '1',
           '-c:v',
           'libwebp',
           '-quality',

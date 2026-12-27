@@ -106,9 +106,24 @@ class MediaPickerService {
     return uri.path;
   }
 
+  /// Maximum file size written atomically via `FilePicker.saveFile(bytes: ...)`.
+  /// Images, snapshots, `.srt` subtitles, and small clips (`<= 15 MB`) write
+  /// atomically in one buffer on Android so multi-chunk `saveFileFromStream`
+  /// hops cannot drop or truncate trailing bytes (such as a JPEG's final MCU
+  /// rows / `0xFF 0xD9` EOI marker). Larger files (`> 15 MB`, e.g. 1080p/4K
+  /// MP4 exports) stream chunk-by-chunk to avoid Android OOM crashes.
+  static const int maxAtomicSaveBytes = 15 * 1024 * 1024;
+
+  /// Returns `true` when [fileSizeBytes] exceeds [maxAtomicSaveBytes] and
+  /// should use chunked streaming saves instead of atomic byte-buffer saves.
+  static bool shouldUseStreamingSave(int fileSizeBytes) =>
+      fileSizeBytes > maxAtomicSaveBytes;
+
   /// Saves a local file at [sourcePath] via the system Save dialog.
-  /// Uses streamed chunked writes (`FilePicker.saveFileFromStream`) whenever
-  /// supported (including Android) so large 1080p/4K MP4s never load into RAM.
+  /// - Files `<= 15 MB` use atomic `FilePicker.saveFile(bytes: ...)` to avoid
+  ///   any Android SAF stream chunk truncation on JPEGs/WebPs/PNGs/SRTs.
+  /// - Files `> 15 MB` use streamed chunked writes (`saveFileFromStream`) when
+  ///   supported so large 1080p/4K MP4s never load into RAM.
   Future<Uri?> saveFileToDevice({
     required String sourcePath,
     required String fileName,
@@ -116,10 +131,10 @@ class MediaPickerService {
     String? dialogTitle,
   }) async {
     final file = File(sourcePath);
-    if (FilePicker.supportsSaveFileFromStream) {
-      final stream = file.openRead().map(
-            (chunk) => chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
-          );
+    final fileSize = await file.length();
+    if (shouldUseStreamingSave(fileSize) &&
+        FilePicker.supportsSaveFileFromStream) {
+      final stream = file.openRead().map(Uint8List.fromList);
       return FilePicker.saveFileFromStream(
         fileName: fileName,
         data: stream,

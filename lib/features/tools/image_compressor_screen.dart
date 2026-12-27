@@ -201,14 +201,21 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
     }
   }
 
+  ImageOutputFormat _formatForOutputPath(String path) {
+    return p.extension(path).toLowerCase() == '.webp'
+        ? ImageOutputFormat.webp
+        : ImageOutputFormat.jpg;
+  }
+
   Future<void> _saveSingle(ImageCompressionItemResult res) async {
     final service = ref.read(mediaToolsServiceProvider);
+    final fmt = _formatForOutputPath(res.outputPath);
     final name =
-        '${p.basenameWithoutExtension(res.sourcePath)}_compressed.${_format.extension}';
+        '${p.basenameWithoutExtension(res.sourcePath)}_compressed.${fmt.extension}';
     final saved = await service.picker.saveFileToDevice(
       sourcePath: res.outputPath,
       fileName: name,
-      mimeType: _format.mimeType,
+      mimeType: fmt.mimeType,
       dialogTitle: 'Save Compressed Image',
     );
     if (saved != null && mounted) {
@@ -224,8 +231,9 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
       if (dir == null || !mounted) return;
       var savedCount = 0;
       for (final item in _batchResults) {
+        final fmt = _formatForOutputPath(item.outputPath);
         final name =
-            '${p.basenameWithoutExtension(item.sourcePath)}_compressed.${_format.extension}';
+            '${p.basenameWithoutExtension(item.sourcePath)}_compressed.${fmt.extension}';
         await File(item.outputPath).copy(p.join(dir, name));
         savedCount++;
       }
@@ -236,12 +244,13 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
     }
     var savedCount = 0;
     for (final item in _batchResults) {
+      final fmt = _formatForOutputPath(item.outputPath);
       final name =
-          '${p.basenameWithoutExtension(item.sourcePath)}_compressed.${_format.extension}';
+          '${p.basenameWithoutExtension(item.sourcePath)}_compressed.${fmt.extension}';
       final uri = await service.picker.saveFileToDevice(
         sourcePath: item.outputPath,
         fileName: name,
-        mimeType: _format.mimeType,
+        mimeType: fmt.mimeType,
         dialogTitle: 'Save $name',
       );
       if (uri != null) savedCount++;
