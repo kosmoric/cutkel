@@ -250,6 +250,11 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
           ),
           if (sel.track == TrackKind.text) ...<MobileToolItem>[
             const MobileToolItem(
+              id: 'voice_tts',
+              icon: Icons.record_voice_over_outlined,
+              label: 'Voice',
+            ),
+            const MobileToolItem(
               id: 'animate',
               icon: Icons.animation_outlined,
               label: 'Animate',

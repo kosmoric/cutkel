@@ -21,6 +21,7 @@ import 'package:cutkel/features/projects/projects_controller.dart';
 import 'package:cutkel/features/settings/settings_screen.dart';
 import 'package:cutkel/features/shared/glass_widgets.dart';
 import 'package:cutkel/features/tools/media_tools_logic.dart';
+import 'package:cutkel/features/tools/text_to_speech_screen.dart';
 import 'package:cutkel/features/tools/tools_hub_view.dart';
 import 'package:cutkel/services/ffmpeg/cli_ffmpeg_executor.dart';
 import 'package:cutkel/services/ffmpeg/ffmpeg_locator.dart';
@@ -276,7 +277,7 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.3.2 · MIT License'), findsOneWidget);
+    expect(find.text('v1.4.0 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -500,6 +501,7 @@ void main() {
     expect(find.text('Edit'), findsOneWidget);
     expect(find.text('Style'), findsOneWidget);
     expect(find.text('Font'), findsOneWidget);
+    expect(find.text('Voice'), findsOneWidget);
     expect(find.text('Animate'), findsOneWidget);
   });
 
@@ -754,6 +756,7 @@ void main() {
     expect(find.text('Edit'), findsOneWidget);
     expect(find.text('Style'), findsOneWidget);
     expect(find.text('Font'), findsOneWidget);
+    expect(find.text('Voice'), findsNothing);
     expect(find.text('Animate'), findsNothing);
     expect(find.text('Keyframe'), findsNothing);
   });
@@ -1060,10 +1063,44 @@ void main() {
     expect(find.text('Compress Video'), findsOneWidget);
     expect(find.text('Compress Image'), findsOneWidget);
     expect(find.text('Quick Trim'), findsOneWidget);
+    expect(find.text('Text to Speech'), findsOneWidget);
     expect(find.text('Burn Subtitles'), findsOneWidget);
     expect(find.textContaining('Video to GIF'), findsNothing);
     expect(find.textContaining('GIF'), findsNothing);
-    expect(MediaToolKind.values.length, 11);
+    expect(MediaToolKind.values.length, 12);
+  });
+
+  testWidgets('TextToSpeechScreen shows male-only Piper voice catalog cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 840);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          projectRepositoryProvider.overrideWithValue(
+            LocalProjectRepository(
+              rootOverridePath: r'C:\Cutkel\build\test_tmp\tts_ui_empty',
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: TextToSpeechScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Text to Speech'), findsOneWidget);
+    expect(find.text('MALE VOICES'), findsOneWidget);
+    expect(find.text('Ryan'), findsOneWidget);
+    expect(find.text('Joe'), findsOneWidget);
+    expect(find.text('Alan'), findsOneWidget);
+    expect(find.text('Kareem'), findsOneWidget);
+    expect(find.text('Download'), findsNWidgets(4));
+    expect(find.textContaining('Female'), findsNothing);
   });
 
   testWidgets('SettingsScreen hides FFMPEG ENGINE card on Android mode',

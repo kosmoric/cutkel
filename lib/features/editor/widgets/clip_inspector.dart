@@ -28,6 +28,7 @@ class ClipInspectorPanel extends StatefulWidget {
     required this.editorState,
     required this.playheadMs,
     required this.onSeek,
+    this.onReadAloudTextClip,
     this.fullWidth = false,
   });
 
@@ -35,6 +36,7 @@ class ClipInspectorPanel extends StatefulWidget {
   final EditorState editorState;
   final int playheadMs;
   final ValueChanged<int> onSeek;
+  final void Function(TextClip clip)? onReadAloudTextClip;
   final bool fullWidth;
 
   @override
@@ -1467,6 +1469,24 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             recordUndo: false,
           ),
         ),
+        if (widget.onReadAloudTextClip != null) ...<Widget>[
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                minimumSize: const Size(0, 36),
+              ),
+              onPressed: () => widget.onReadAloudTextClip!(clip),
+              icon: const Icon(Icons.record_voice_over_outlined, size: 15),
+              label: const Text(
+                'Read Aloud (Male Voice)',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           children: <Widget>[

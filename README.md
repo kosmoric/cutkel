@@ -3,12 +3,12 @@
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
-  <p><strong>v1.3.2 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
+  <p><strong>v1.4.0 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
   <p>Clean, fast, minimalist video editor for Windows, Android, and Linux.</p>
   <p>
     <a href="https://kosmoric.github.io/cutkel/"><strong>Website &amp; Download</strong></a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.3.2 Release</strong></a>
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.4.0 Release</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
@@ -20,15 +20,15 @@
 
 ## Privacy & Principles
 
-- **100% offline** — zero internet requirements, zero login screens, zero accounts.
+- **100% offline editing** — zero login screens, zero accounts, zero telemetry; optional on-demand Piper voice packs download only when explicitly tapped and then run 100% offline forever.
 - **Zero clutter** — no ads, no watermarks, no analytics, no telemetry.
-- **Pure editing** — no built-in music library, no stock media, no templates, no AI features or filters.
+- **Pure editing** — no built-in music library, no stock media, no templates, no cloud AI.
 - **Strict monochrome UI** — matte black-and-white Kosmoric design system (`#09090B` / `#111113` / `#27272A` / `#FFFFFF`) with restrained subtle smoked-glass chrome, gliding liquid pill controls, and 60–120fps matte preview &amp; timeline surfaces.
 
-## Features (v1.3.2)
+## Features (v1.4.0)
 
 - **Unified 4-Tab Smoked-Glass Hub** — Seamless `Home | Projects | Tools | Settings` navigation with a floating expanding-pill smoked-glass dock on mobile and a collapsible floating smoked-glass sidebar on desktop.
-- **Offline Media Tools Suite (11 Standalone Tools)** — Flagship **Image Compressor** (single & batch, 4 quality tiers, JPG/WebP, target KB, pinch-to-zoom compare) and **Video Compressor** (4 quality tiers or exact target MB bitrate), plus **Quick Trim**, **Video to Audio (MP3/WAV)**, **Mute Video**, **Merge Videos**, **Speed & Reverse**, **Resize / Aspect Ratio**, **Format Converter**, **Extract Frame (PNG)**, and **Burn Subtitles (.srt with Kurdish/Arabic RTL shaping)**.
+- **Offline Media Tools Suite (12 Standalone Tools)** — Flagship **Image Compressor** (single & batch, 4 quality tiers, JPG/WebP, target KB, pinch-to-zoom compare) and **Video Compressor** (4 quality tiers or exact target MB bitrate), plus **Text to Speech (Male Voices Only)** (100% local Piper neural synthesis with on-demand male voice packs for English US/UK and Arabic), **Quick Trim**, **Video to Audio (MP3/WAV)**, **Mute Video**, **Merge Videos**, **Speed & Reverse**, **Resize / Aspect Ratio**, **Format Converter**, **Extract Frame (PNG)**, and **Burn Subtitles (.srt with Kurdish/Arabic RTL shaping)**.
 - **Project Manager** — Create, open, rename, duplicate, search, sort, switch Grid/List view, and delete local projects with atomic JSON persistence and 30-second auto-save.
 - **Local Media Import** — Import your own video, image, and audio files with FFprobe metadata inspection and filmstrip thumbnails.
 - **Multi-Track Timeline** — Text, Subtitle (`.srt`), PiP Overlay, Video (magnetic sequential), and Audio tracks with adaptive ruler, zoom/fit, magnetic snapping guide line, Duplicate Clip (`Ctrl+D`), Undo/Redo, and responsive Desktop & Mobile layouts.
@@ -37,7 +37,7 @@
 - **Crop, Rotate, Flip & Canvas Background** — Per-clip freeform/preset crop, 90° rotate + fine straightening, horizontal/vertical flip, and **Solid Black / Solid White / Blurred Video** canvas fill.
 - **Transitions & Color Adjustments** — Crossfade, Fade to Black, Slide Left/Right (`0.2s–2.0s`), plus per-clip Brightness, Contrast, Saturation, and Exposure sliders.
 - **Picture-in-Picture Overlays** — Secondary video/image track with drag-to-position, resize handle, opacity, transform, color grading, and keyframes.
-- **Pro Audio Tools (Local Mic & Media Only)** — Monochrome **audio waveforms** on both Video and Audio clips, **Detach Audio**, local **Voiceover Recorder** (3-2-1 countdown + real-time level meter), and per-clip **Fade In / Fade Out** (`0.0s–5.0s`).
+- **Pro Audio Tools (Local Mic, Media & Offline TTS)** — Monochrome **audio waveforms** on both Video and Audio clips, **Detach Audio**, local **Voiceover Recorder** (3-2-1 countdown + real-time level meter), **Offline Text to Speech (Male Voices Only)** directly from selected Text Clips or the Audio Drawer, and per-clip **Fade In / Fade Out** (`0.0s–5.0s`).
 - **Kurdish / Arabic RTL Text & Custom Fonts** — Full bidirectional shaping (Kurdish Sorani, Arabic, Persian, English) with alignment, line/letter spacing, outline/stroke, drop shadow, reusable local `.ttf` / `.otf` font importer, and Flutter HarfBuzz PNG rasterization for 100% WYSIWYG export (no broken FFmpeg `drawtext`).
 - **Manual `.srt` Subtitles & Text Animations** — UTF-8 `.srt` import/export, timeline editing, global subtitle styling (strictly manual, zero AI), and entrance/exit animations (`Fade`, `Slide Up`, `Slide Down`, `Scale Pop`).
 - **Freeze Frame, Snapshot & Reverse Clip** — Insert a resizable 3s freeze frame at the playhead, save high-res PNG snapshots, and reverse video + audio via cached FFmpeg clips.

@@ -23,6 +23,7 @@ import 'widgets/clip_inspector.dart';
 import 'widgets/media_bin_panel.dart';
 import 'widgets/preview_stage.dart';
 import 'widgets/shortcuts_dialog.dart';
+import 'widgets/tts_editor_sheet.dart';
 import 'widgets/voiceover_dialog.dart';
 
 class EditorScreen extends ConsumerStatefulWidget {
@@ -294,6 +295,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                 },
                 onOpenMediaSheet: _openMobileDrawerSheet,
                 onOpenVoiceover: _openVoiceoverRecorder,
+                onOpenTtsForTextClip: (clip) => unawaited(
+                  _openTtsSheet(
+                    initialText: clip.text,
+                    alignStartMs: clip.timelineStartMs,
+                    heading: 'Read Aloud (Male Voice)',
+                  ),
+                ),
               );
             }
 
@@ -362,6 +370,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         activeTab: _activeDrawerTab,
                         onAddText: _addTextAtPlayhead,
                         onOpenVoiceover: _openVoiceoverRecorder,
+                        onOpenTts: () => unawaited(_openTtsSheet()),
                         currentPlayheadMs: () => _previewEngine.playheadMs.value,
                       ),
                       const VerticalDivider(width: 1, color: AppTheme.border),
@@ -386,6 +395,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     playheadMs: ms,
                     onSeek: (target) =>
                         unawaited(_previewEngine.seekTo(target, exact: true)),
+                    onReadAloudTextClip: (clip) => unawaited(
+                      _openTtsSheet(
+                        initialText: clip.text,
+                        alignStartMs: clip.timelineStartMs,
+                        heading: 'Read Aloud (Male Voice)',
+                      ),
+                    ),
                   );
                 },
               ),
@@ -554,6 +570,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                   Navigator.of(ctx).pop();
                   unawaited(_openVoiceoverRecorder());
                 },
+                onOpenTts: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_openTtsSheet());
+                },
                 currentPlayheadMs: () => _previewEngine.playheadMs.value,
               );
             },
@@ -588,6 +608,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                   fullWidth: true,
                   onSeek: (target) =>
                       unawaited(_previewEngine.seekTo(target, exact: true)),
+                  onReadAloudTextClip: (clip) {
+                    Navigator.of(ctx).pop();
+                    unawaited(
+                      _openTtsSheet(
+                        initialText: clip.text,
+                        alignStartMs: clip.timelineStartMs,
+                        heading: 'Read Aloud (Male Voice)',
+                      ),
+                    );
+                  },
                 ),
               );
             },
@@ -1013,6 +1043,32 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       await _controller.importRecordedVoiceover(
         res.path,
         timelineStartMs: res.startMs,
+      );
+    }
+  }
+
+  Future<void> _openTtsSheet({
+    String? initialText,
+    int? alignStartMs,
+    String? heading,
+  }) async {
+    final s = _controller.state;
+    if (s == null) return;
+    await _previewEngine.pause();
+    final targetMs = alignStartMs ?? _previewEngine.playheadMs.value;
+    if (!mounted) return;
+    final res = await showEditorTtsSheet(
+      context: context,
+      projectDir: s.projectDir,
+      timelineStartMs: targetMs,
+      initialText: initialText,
+      heading: heading,
+    );
+    if (res != null && mounted) {
+      await _controller.importGeneratedTtsAudio(
+        res.path,
+        timelineStartMs: res.startMs,
+        voiceName: res.voiceName,
       );
     }
   }

@@ -17,6 +17,7 @@ class MediaBinPanel extends StatefulWidget {
     required this.activeTab,
     required this.onAddText,
     required this.onOpenVoiceover,
+    this.onOpenTts,
     required this.currentPlayheadMs,
     this.fullWidth = false,
   });
@@ -26,6 +27,7 @@ class MediaBinPanel extends StatefulWidget {
   final int activeTab; // 0 = Media, 1 = Text, 2 = Audio
   final VoidCallback onAddText;
   final VoidCallback onOpenVoiceover;
+  final VoidCallback? onOpenTts;
   final int Function() currentPlayheadMs;
   final bool fullWidth;
 
@@ -177,9 +179,17 @@ class _MediaBinPanelState extends State<MediaBinPanel> {
                 icon: const Icon(Icons.mic_none_outlined, size: 16),
                 label: const Text('Record Voiceover (Mic)'),
               ),
+              if (widget.onOpenTts != null) ...<Widget>[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: widget.onOpenTts,
+                  icon: const Icon(Icons.record_voice_over_outlined, size: 16),
+                  label: const Text('Text to Speech (Male Voice)'),
+                ),
+              ],
               const SizedBox(height: 10),
               const Text(
-                'Cutkel includes no built-in music or stock audio. Only your own local audio files and mic recordings are used.',
+                'Cutkel includes no built-in music or stock audio. Use your own local audio files, mic recordings, or optional offline male Piper voices.',
                 style: TextStyle(
                   fontSize: 11,
                   height: 1.45,

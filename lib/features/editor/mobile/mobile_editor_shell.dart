@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
 import '../../../domain/models/media_asset.dart';
 import '../../../domain/models/project.dart';
+import '../../../domain/models/text_clip.dart';
 import '../../../domain/timeline/timeline_ops.dart';
 import '../../../services/media_import/media_picker_service.dart';
 import '../../../services/preview/preview_engine.dart';
@@ -32,6 +33,7 @@ class MobileEditorShell extends StatefulWidget {
     required this.onExport,
     required this.onOpenMediaSheet,
     required this.onOpenVoiceover,
+    this.onOpenTtsForTextClip,
   });
 
   final EditorSessionController controller;
@@ -41,6 +43,7 @@ class MobileEditorShell extends StatefulWidget {
   final VoidCallback onExport;
   final void Function(int tab) onOpenMediaSheet;
   final VoidCallback onOpenVoiceover;
+  final void Function(TextClip clip)? onOpenTtsForTextClip;
 
   @override
   State<MobileEditorShell> createState() => _MobileEditorShellState();
@@ -139,6 +142,13 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
         widget.controller.deleteSelected();
       case 'edit_text':
         _openTool(MobileToolKind.editText);
+      case 'voice_tts':
+        if (sel != null && sel.track == TrackKind.text) {
+          final textClip = widget.editorState.project.textClipById(sel.clipId);
+          if (textClip != null) {
+            widget.onOpenTtsForTextClip?.call(textClip);
+          }
+        }
       case 'style':
         _openTool(MobileToolKind.textStyle);
       case 'font':

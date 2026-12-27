@@ -16,7 +16,7 @@ enum MediaToolCategory {
   final String label;
 }
 
-/// All 11 standalone offline media tools in Cutkel v1.3.0.
+/// All 12 standalone offline media tools in Cutkel v1.4.0.
 /// Note: Video-to-GIF intentionally stays inside the full Editor Export dialog
 /// only and is NOT listed in the Tools Hub.
 enum MediaToolKind {
@@ -42,6 +42,12 @@ enum MediaToolKind {
     title: 'Video to Audio',
     shortLabel: 'Video to Audio',
     description: 'Extract clean MP3 (128–320 kbps) or lossless 48 kHz WAV.',
+    category: MediaToolCategory.audioConvert,
+  ),
+  textToSpeech(
+    title: 'Text to Speech',
+    shortLabel: 'Text to Speech',
+    description: '100% offline male Piper voices with on-demand voice packs.',
     category: MediaToolCategory.audioConvert,
   ),
   mergeVideos(

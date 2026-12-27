@@ -14,6 +14,8 @@ import 'storage/cache_manager.dart';
 import 'storage/local_project_repository.dart';
 import 'storage/project_repository.dart';
 import 'storage/settings_models.dart';
+import 'tts/offline_tts_service.dart';
+import 'tts/tts_voice_manager.dart';
 
 final localLoggerProvider = Provider<LocalLogger>((ref) => LocalLogger());
 
@@ -32,6 +34,19 @@ final fontManagerProvider = Provider<FontManagerService>((ref) {
   final repo = ref.watch(projectRepositoryProvider);
   final logger = ref.watch(localLoggerProvider);
   return FontManagerService(repo: repo, logger: logger);
+});
+
+final ttsVoiceManagerProvider = Provider<TtsVoiceManager>((ref) {
+  final repo = ref.watch(projectRepositoryProvider);
+  final logger = ref.watch(localLoggerProvider);
+  final manager = TtsVoiceManager(repository: repo, logger: logger);
+  ref.onDispose(manager.dispose);
+  return manager;
+});
+
+final offlineTtsServiceProvider = Provider<OfflineTtsService>((ref) {
+  final logger = ref.watch(localLoggerProvider);
+  return OfflineTtsService(logger: logger);
 });
 
 final projectRepositoryProvider = Provider<ProjectRepository>((ref) {

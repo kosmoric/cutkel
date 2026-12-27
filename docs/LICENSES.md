@@ -9,6 +9,9 @@ Cutkel's source code is licensed under the **MIT License** (`Copyright (c) 2026 
   *Note: Windows release bundles redistribute unmodified FFmpeg binaries alongside Cutkel in `bin/`. Those binaries remain governed by their respective FFmpeg/x264 licenses.*
 - **media_kit / libmpv** — MIT (Flutter wrapper) + LGPL/GPL (`libmpv` native build).
   https://github.com/media-kit/media-kit
+- **sherpa-onnx & Piper Voice Models** — Apache-2.0 (`sherpa-onnx`), MIT (Piper models), GPL-3.0 (`espeak-ng` phonemizer used by Piper VITS models).
+  https://github.com/k2-fsa/sherpa-onnx
+- **archive** — BSD-3-Clause (pure-Dart `.tar.bz2` voice pack extraction).
 - **Flutter & Dart SDK** — BSD-3-Clause.
 - **flutter_riverpod** — MIT.
 - **file_picker** — MIT.
@@ -17,4 +20,4 @@ Cutkel's source code is licensed under the **MIT License** (`Copyright (c) 2026 
 
 ## Privacy Guarantee
 
-Cutkel includes **zero** ads, watermarks, analytics, telemetry, login screens, stock libraries, templates, AI features, or runtime internet requirements.
+Cutkel includes **zero** ads, watermarks, analytics, telemetry, login screens, stock libraries, templates, or cloud accounts. Video editing and speech synthesis run 100% offline on your device; internet access is used strictly when you explicitly tap Download on an optional voice pack.

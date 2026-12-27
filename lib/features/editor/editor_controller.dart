@@ -1490,6 +1490,35 @@ class EditorSessionController extends ChangeNotifier {
   Future<void> importRecordedVoiceover(
     String filePath, {
     required int timelineStartMs,
+  }) =>
+      _importGeneratedAudioFile(
+        filePath,
+        timelineStartMs: timelineStartMs,
+        successMessage: 'Voiceover added to Audio track.',
+        errorPrefix: 'Failed to add voiceover',
+      );
+
+  /// Probes and imports an offline-synthesized male TTS `.wav` onto the Audio
+  /// track aligned to [timelineStartMs].
+  Future<void> importGeneratedTtsAudio(
+    String filePath, {
+    required int timelineStartMs,
+    String? voiceName,
+  }) =>
+      _importGeneratedAudioFile(
+        filePath,
+        timelineStartMs: timelineStartMs,
+        successMessage: voiceName != null && voiceName.isNotEmpty
+            ? '$voiceName speech added to Audio track.'
+            : 'Speech added to Audio track.',
+        errorPrefix: 'Failed to add generated speech',
+      );
+
+  Future<void> _importGeneratedAudioFile(
+    String filePath, {
+    required int timelineStartMs,
+    required String successMessage,
+    required String errorPrefix,
   }) async {
     final s = _state;
     if (s == null) return;
@@ -1516,10 +1545,10 @@ class EditorSessionController extends ChangeNotifier {
         selection: SelectedClipRef(track: TrackKind.audio, clipId: clipId),
       );
       unawaited(_extractAssetCache(asset, generateCover: false));
-      _state = _state?.copyWith(statusMessage: 'Voiceover added to Audio track.');
+      _state = _state?.copyWith(statusMessage: successMessage);
       notifyListeners();
     } catch (e) {
-      _state = _state?.copyWith(errorMessage: 'Failed to add voiceover: $e');
+      _state = _state?.copyWith(errorMessage: '$errorPrefix: $e');
       notifyListeners();
     }
   }

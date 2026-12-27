@@ -1039,14 +1039,14 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
         onTap: () => openMediaTool(context, MediaToolKind.videoToAudio),
       ),
       (
+        icon: iconForMediaTool(MediaToolKind.textToSpeech),
+        label: 'Text to Speech',
+        onTap: () => openMediaTool(context, MediaToolKind.textToSpeech),
+      ),
+      (
         icon: iconForMediaTool(MediaToolKind.mergeVideos),
         label: 'Merge Videos',
         onTap: () => openMediaTool(context, MediaToolKind.mergeVideos),
-      ),
-      (
-        icon: iconForMediaTool(MediaToolKind.muteVideo),
-        label: 'Mute Video',
-        onTap: () => openMediaTool(context, MediaToolKind.muteVideo),
       ),
       (
         icon: Icons.apps_outlined,

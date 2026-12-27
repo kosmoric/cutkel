@@ -5,6 +5,7 @@ import '../shared/glass_widgets.dart';
 import 'image_compressor_screen.dart';
 import 'media_tools_logic.dart';
 import 'quick_tools_screens.dart';
+import 'text_to_speech_screen.dart';
 import 'video_compressor_screen.dart';
 
 /// Returns the crisp monochrome icon representing each offline media tool.
@@ -13,6 +14,7 @@ IconData iconForMediaTool(MediaToolKind kind) => switch (kind) {
       MediaToolKind.compressImage => Icons.compress_outlined,
       MediaToolKind.quickTrim => Icons.content_cut_outlined,
       MediaToolKind.videoToAudio => Icons.audiotrack_outlined,
+      MediaToolKind.textToSpeech => Icons.record_voice_over_outlined,
       MediaToolKind.mergeVideos => Icons.merge_type_outlined,
       MediaToolKind.muteVideo => Icons.volume_off_outlined,
       MediaToolKind.speedReverse => Icons.speed_outlined,
@@ -30,6 +32,7 @@ Future<void> openMediaTool(BuildContext context, MediaToolKind kind) {
     MediaToolKind.compressImage => const ImageCompressorScreen(),
     MediaToolKind.quickTrim => const QuickTrimScreen(),
     MediaToolKind.videoToAudio => const VideoToAudioScreen(),
+    MediaToolKind.textToSpeech => const TextToSpeechScreen(),
     MediaToolKind.mergeVideos => const MergeVideosScreen(),
     MediaToolKind.muteVideo => const MuteVideoScreen(),
     MediaToolKind.speedReverse => const SpeedReverseScreen(),
