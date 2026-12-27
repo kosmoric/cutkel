@@ -19,7 +19,7 @@ enum MediaToolCategory {
   String get label => sectionTitle;
 }
 
-/// All 12 standalone offline media tools in Cutkel v1.4.2.
+/// All 12 standalone offline media tools in Cutkel v1.5.1.
 /// Note: Video-to-GIF intentionally stays inside the full Editor Export dialog
 /// only and is NOT listed in the Tools Hub.
 enum MediaToolKind {

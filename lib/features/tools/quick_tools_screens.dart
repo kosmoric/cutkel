@@ -1809,9 +1809,17 @@ class _ExtractFrameScreenState extends ConsumerState<ExtractFrameScreen> {
   String? _error;
   Timer? _previewDebounce;
 
+  void _deleteTempFile(String? path) {
+    if (path == null || path.isEmpty) return;
+    unawaited(
+      File(path).delete().catchError((_) => File(path)),
+    );
+  }
+
   @override
   void dispose() {
     _previewDebounce?.cancel();
+    _deleteTempFile(_previewJpgPath);
     super.dispose();
   }
 
@@ -1819,6 +1827,7 @@ class _ExtractFrameScreenState extends ConsumerState<ExtractFrameScreen> {
     final service = ref.read(mediaToolsServiceProvider);
     final path = await service.picker.pickSingleVideo();
     if (path == null || !mounted) return;
+    _deleteTempFile(_previewJpgPath);
     setState(() {
       _probing = true;
       _error = null;
@@ -1869,10 +1878,16 @@ class _ExtractFrameScreenState extends ConsumerState<ExtractFrameScreen> {
           seekMs: _seekMs,
         );
         if (mounted) {
+          final previousPath = _previewJpgPath;
           setState(() {
             _previewJpgPath = outPath;
             _loadingPreview = false;
           });
+          if (previousPath != outPath) {
+            _deleteTempFile(previousPath);
+          }
+        } else {
+          _deleteTempFile(outPath);
         }
       } catch (_) {
         if (mounted) setState(() => _loadingPreview = false);

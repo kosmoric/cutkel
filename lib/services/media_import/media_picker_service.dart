@@ -128,11 +128,31 @@ class MediaPickerService {
   static bool shouldUseStreamingSave(int fileSizeBytes) =>
       fileSizeBytes > maxAtomicSaveBytes;
 
+  /// Streams [sourcePath] into [destinationPath] chunk-by-chunk without
+  /// buffering the full file into RAM.
+  static Future<void> streamCopyFile(
+    String sourcePath,
+    String destinationPath,
+  ) async {
+    final src = File(sourcePath);
+    final dst = File(destinationPath);
+    await dst.parent.create(recursive: true);
+    final sink = dst.openWrite();
+    try {
+      await sink.addStream(src.openRead());
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+  }
+
   /// Saves a local file at [sourcePath] via the system Save dialog.
-  /// - Files `<= 15 MB` use atomic `FilePicker.saveFile(bytes: ...)` to avoid
-  ///   any Android SAF stream chunk truncation on JPEGs/WebPs/PNGs/SRTs.
-  /// - Files `> 15 MB` use streamed chunked writes (`saveFileFromStream`) when
-  ///   supported so large 1080p/4K MP4s never load into RAM.
+  /// - On Windows & Linux: opens the native Save dialog with an empty byte
+  ///   placeholder to pick the destination path, then stream-copies chunk-by-
+  ///   chunk so large 1080p/4K videos are NEVER loaded into RAM.
+  /// - On Android (`<= 15 MB`): uses atomic `FilePicker.saveFile(bytes: ...)`
+  ///   to avoid SAF stream truncation on JPEGs/WebPs/PNGs/SRTs.
+  /// - On Android (`> 15 MB`): uses chunked `saveFileFromStream` to prevent OOM.
   Future<Uri?> saveFileToDevice({
     required String sourcePath,
     required String fileName,
@@ -140,6 +160,23 @@ class MediaPickerService {
     String? dialogTitle,
   }) async {
     final file = File(sourcePath);
+
+    if (Platform.isWindows || Platform.isLinux) {
+      final savedUri = await FilePicker.saveFile(
+        fileName: fileName,
+        bytes: Uint8List(0),
+        mimeType: mimeType,
+        dialogTitle: dialogTitle,
+      );
+      if (savedUri == null) return null;
+      final destPath =
+          savedUri.scheme == 'file' ? savedUri.toFilePath() : savedUri.path;
+      if (p.canonicalize(destPath) != p.canonicalize(sourcePath)) {
+        await streamCopyFile(sourcePath, destPath);
+      }
+      return savedUri;
+    }
+
     final fileSize = await file.length();
     if (shouldUseStreamingSave(fileSize) &&
         FilePicker.supportsSaveFileFromStream) {

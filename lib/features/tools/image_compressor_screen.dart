@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/errors/cutkel_exception.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/ffmpeg/ffmpeg_executor.dart';
 import '../../services/media_import/media_picker_service.dart';
@@ -46,10 +47,18 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
 
   bool get _isBatch => _sourcePaths.length > 1;
 
+  void _deleteTempOutput(String? path) {
+    if (path == null || path.isEmpty) return;
+    unawaited(
+      File(path).delete().catchError((_) => File(path)),
+    );
+  }
+
   @override
   void dispose() {
     _previewDebounce?.cancel();
     _cancelToken?.cancel();
+    _deleteTempOutput(_singleResult?.outputPath);
     _targetKbCtrl.dispose();
     super.dispose();
   }
@@ -68,6 +77,7 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
     );
     if (picked.isEmpty || !mounted) return;
     _cancelToken?.cancel();
+    _deleteTempOutput(_singleResult?.outputPath);
     setState(() {
       if (append) {
         final merged = <String>{..._sourcePaths, ...picked}.toList();
@@ -127,11 +137,18 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
             targetSizeKb: _parsedTargetKb,
             cancelToken: token,
           );
-      if (!mounted || token.isCancelled) return;
+      if (!mounted || token.isCancelled) {
+        _deleteTempOutput(res.outputPath);
+        return;
+      }
+      final prevPath = _singleResult?.outputPath;
       setState(() {
         _singleResult = res;
         _isWorking = false;
       });
+      if (prevPath != res.outputPath) {
+        _deleteTempOutput(prevPath);
+      }
     } on CutkelException catch (e) {
       if (!mounted || token.isCancelled) return;
       setState(() {
@@ -723,26 +740,26 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
           ),
           if (_useTargetKb) ...<Widget>[
             const SizedBox(height: 10),
-            Row(
+            TextField(
+              controller: _targetKbCtrl,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => _onSettingsChanged(),
+              decoration: const InputDecoration(
+                labelText: 'Max Size',
+                suffixText: 'KB',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _targetKbCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => _onSettingsChanged(),
-                    decoration: const InputDecoration(
-                      labelText: 'Max Size',
-                      suffixText: 'KB',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                for (final preset in const <int>[200, 500, 1000]) ...<Widget>[
+                for (final preset in const <int>[200, 500, 1000])
                   TactileScale(
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 34),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
                       onPressed: () {
                         _targetKbCtrl.text = '$preset';
@@ -754,8 +771,6 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                ],
               ],
             ),
           ],
@@ -766,6 +781,7 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
 
   Widget _buildSingleActions(ImageCompressionItemResult res) {
     final service = ref.read(mediaToolsServiceProvider);
+    final l10n = context.l10n;
     return Wrap(
       spacing: 10,
       runSpacing: 10,
@@ -774,7 +790,7 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
           child: FilledButton.icon(
             onPressed: _isWorking ? null : () => _saveSingle(res),
             icon: const Icon(Icons.download_outlined, size: 17),
-            label: const Text('Save to Device'),
+            label: Text(l10n.actionSaveToDevice),
           ),
         ),
         TactileScale(
@@ -783,7 +799,7 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
                 ? null
                 : () => service.picker.shareFile(res.outputPath),
             icon: const Icon(Icons.share_outlined, size: 17),
-            label: const Text('Share'),
+            label: Text(l10n.actionShare),
           ),
         ),
         if (!Platform.isAndroid && !Platform.isIOS)
@@ -791,7 +807,7 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
             child: OutlinedButton.icon(
               onPressed: () => service.openContainingFolder(res.outputPath),
               icon: const Icon(Icons.folder_outlined, size: 17),
-              label: const Text('Open Folder'),
+              label: Text(l10n.openFolder),
             ),
           ),
       ],

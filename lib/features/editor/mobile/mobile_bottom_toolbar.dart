@@ -189,6 +189,11 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
               label: l10n.edFreeze,
             ),
             MobileToolItem(
+              id: 'snapshot',
+              icon: Icons.camera_alt_outlined,
+              label: l10n.edSnapshot,
+            ),
+            MobileToolItem(
               id: 'reverse',
               icon: Icons.fast_rewind_outlined,
               label: isReversed ? l10n.edReversed : l10n.edReverse,
@@ -301,6 +306,8 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
     final items = _items(context.l10n);
     final hasSelection = widget.selection != null;
 
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+
     return KosmoricGlass(
       height: 62,
       borderRadius: BorderRadius.zero,
@@ -313,7 +320,7 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
           AnimatedSize(
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             child: hasSelection
                 ? TactileScale(
                     child: InkWell(
@@ -325,12 +332,12 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
                         width: 44,
                         height: 62,
                         decoration: const BoxDecoration(
-                          border: Border(
-                            right: BorderSide(color: AppTheme.glassBorderTop),
+                          border: BorderDirectional(
+                            end: BorderSide(color: AppTheme.glassBorderTop),
                           ),
                         ),
-                        child: const Icon(
-                          Icons.chevron_left,
+                        child: Icon(
+                          isRtl ? Icons.chevron_right : Icons.chevron_left,
                           size: 22,
                           color: AppTheme.textPrimary,
                         ),

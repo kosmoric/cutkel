@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -87,68 +88,208 @@ class ColorAdjustments {
     );
   }
 
-  /// Lightweight cached LUT preview tint derived from a local `.cube` file
-  /// so importing a LUT gives immediate 60fps preview feedback while FFmpeg
-  /// renders the exact trilinear `lut3d` on export.
-  static final Map<String, ({double rGain, double gGain, double bGain, double contrast})>
-      _lutPreviewCache =
-      <String, ({double rGain, double gGain, double bGain, double contrast})>{};
+  /// Cached lightweight LUT preview parameters derived asynchronously from a
+  /// local `.cube` file (never blocking the UI thread with sync disk reads).
+  static final Map<
+      String,
+      ({
+        double rGain,
+        double gGain,
+        double bGain,
+        double contrast,
+        double saturation,
+      })> _lutPreviewCache = <String,
+      ({
+        double rGain,
+        double gGain,
+        double bGain,
+        double contrast,
+        double saturation,
+      })>{};
+  static final Set<String> _loadingLutPaths = <String>{};
+  static final List<void Function()> _lutCacheListeners = <void Function()>[];
 
-  static ({double rGain, double gGain, double bGain, double contrast})?
-      _readLutPreviewApproximation(String? path) {
-    if (path == null || path.trim().isEmpty) return null;
-    if (_lutPreviewCache.containsKey(path)) return _lutPreviewCache[path];
-    try {
-      final file = File(path);
-      if (!file.existsSync()) return null;
-      final lines = file.readAsLinesSync();
-      final samples = <List<double>>[];
-      for (final raw in lines) {
-        final line = raw.trim();
-        if (line.isEmpty ||
-            line.startsWith('#') ||
-            line.startsWith('TITLE') ||
-            line.startsWith('LUT_') ||
-            line.startsWith('DOMAIN_')) {
-          continue;
-        }
-        final parts = line.split(RegExp(r'\s+'));
-        if (parts.length < 3) continue;
-        final r = double.tryParse(parts[0]);
-        final g = double.tryParse(parts[1]);
-        final b = double.tryParse(parts[2]);
-        if (r != null && g != null && b != null) {
-          samples.add(<double>[r, g, b]);
-        }
-      }
-      if (samples.length < 8) return null;
-      final mid = samples[samples.length ~/ 2];
-      final rGain = (mid[0] / 0.5).clamp(0.65, 1.45);
-      final gGain = (mid[1] / 0.5).clamp(0.65, 1.45);
-      final bGain = (mid[2] / 0.5).clamp(0.65, 1.45);
-      final hi = samples[(samples.length * 0.85).floor()];
-      final lo = samples[(samples.length * 0.15).floor()];
-      final span =
-          (((hi[0] + hi[1] + hi[2]) - (lo[0] + lo[1] + lo[2])) / 3.0)
-              .clamp(0.35, 1.2);
-      final approx = (
-        rGain: rGain,
-        gGain: gGain,
-        bGain: bGain,
-        contrast: (span / 0.7).clamp(0.85, 1.25),
-      );
-      _lutPreviewCache[path] = approx;
-      return approx;
-    } catch (_) {
-      return null;
+  static void addLutCacheListener(void Function() listener) {
+    if (!_lutCacheListeners.contains(listener)) {
+      _lutCacheListeners.add(listener);
     }
+  }
+
+  static void removeLutCacheListener(void Function() listener) {
+    _lutCacheListeners.remove(listener);
+  }
+
+  static void _notifyLutCacheListeners() {
+    for (final listener in List<void Function()>.from(_lutCacheListeners)) {
+      listener();
+    }
+  }
+
+  /// Parses a `.cube` file's 3D neutral gray diagonal `(i, i, i)` and primary
+  /// RGB corners `(N-1,0,0)`, `(0,N-1,0)`, `(0,0,N-1)` so preview accurately
+  /// reflects tonal contrast, white-balance tint, and monochrome/desaturated
+  /// LUTs (falling back cleanly for 1D LUTs).
+  static ({
+    double rGain,
+    double gGain,
+    double bGain,
+    double contrast,
+    double saturation,
+  })? parseCubeLutLines(List<String> lines) {
+    int? lut3dSize;
+    int? lut1dSize;
+    final samples = <List<double>>[];
+
+    for (final raw in lines) {
+      final line = raw.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      if (line.startsWith('LUT_3D_SIZE')) {
+        final parts = line.split(RegExp(r'\s+'));
+        if (parts.length >= 2) lut3dSize = int.tryParse(parts[1]);
+        continue;
+      }
+      if (line.startsWith('LUT_1D_SIZE')) {
+        final parts = line.split(RegExp(r'\s+'));
+        if (parts.length >= 2) lut1dSize = int.tryParse(parts[1]);
+        continue;
+      }
+      if (line.startsWith('TITLE') || line.startsWith('DOMAIN_')) {
+        continue;
+      }
+      final parts = line.split(RegExp(r'\s+'));
+      if (parts.length < 3) continue;
+      final r = double.tryParse(parts[0]);
+      final g = double.tryParse(parts[1]);
+      final b = double.tryParse(parts[2]);
+      if (r != null && g != null && b != null) {
+        samples.add(<double>[r, g, b]);
+      }
+    }
+
+    if (samples.length < 2) return null;
+
+    // Infer 3D cube size if header omitted it.
+    if (lut3dSize == null && lut1dSize == null) {
+      final cube = math.pow(samples.length, 1 / 3).round();
+      if (cube >= 2 && cube * cube * cube == samples.length) {
+        lut3dSize = cube;
+      }
+    }
+
+    if (lut3dSize != null &&
+        lut3dSize >= 2 &&
+        samples.length >= lut3dSize * lut3dSize * lut3dSize) {
+      final n = lut3dSize;
+      List<double> at3d(int r, int g, int b) => samples[r + g * n + b * n * n];
+
+      // Neutral diagonal (i, i, i) from shadows -> midtones -> highlights.
+      final midIdx = (n - 1) ~/ 2;
+      final mid = (n.isOdd)
+          ? at3d(midIdx, midIdx, midIdx)
+          : <double>[
+              (at3d(midIdx, midIdx, midIdx)[0] +
+                      at3d(midIdx + 1, midIdx + 1, midIdx + 1)[0]) *
+                  0.5,
+              (at3d(midIdx, midIdx, midIdx)[1] +
+                      at3d(midIdx + 1, midIdx + 1, midIdx + 1)[1]) *
+                  0.5,
+              (at3d(midIdx, midIdx, midIdx)[2] +
+                      at3d(midIdx + 1, midIdx + 1, midIdx + 1)[2]) *
+                  0.5,
+            ];
+      final loIdx = ((n - 1) * 0.15).round().clamp(0, n - 1);
+      final hiIdx = ((n - 1) * 0.85).round().clamp(0, n - 1);
+      final lo = at3d(loIdx, loIdx, loIdx);
+      final hi = at3d(hiIdx, hiIdx, hiIdx);
+      final expectedSpan = math.max(0.05, (hiIdx - loIdx) / (n - 1));
+      final actualSpan =
+          (((hi[0] + hi[1] + hi[2]) - (lo[0] + lo[1] + lo[2])) / 3.0)
+              .clamp(0.05, 1.5);
+
+      // Measure saturation retention from the 3 RGB cube primaries.
+      final redCorner = at3d(n - 1, 0, 0);
+      final greenCorner = at3d(0, n - 1, 0);
+      final blueCorner = at3d(0, 0, n - 1);
+      double chroma(List<double> rgb) {
+        final mx = math.max(rgb[0], math.max(rgb[1], rgb[2]));
+        final mn = math.min(rgb[0], math.min(rgb[1], rgb[2]));
+        return (mx - mn).clamp(0.0, 1.5);
+      }
+
+      final avgChroma =
+          (chroma(redCorner) + chroma(greenCorner) + chroma(blueCorner)) / 3.0;
+
+      return (
+        rGain: (mid[0] / 0.5).clamp(0.55, 1.55),
+        gGain: (mid[1] / 0.5).clamp(0.55, 1.55),
+        bGain: (mid[2] / 0.5).clamp(0.55, 1.55),
+        contrast: (actualSpan / expectedSpan).clamp(0.75, 1.35),
+        saturation: avgChroma.clamp(0.0, 1.6),
+      );
+    }
+
+    // 1D LUT fallback along index ramp.
+    final mid = samples[samples.length ~/ 2];
+    final lo = samples[((samples.length - 1) * 0.15).round()];
+    final hi = samples[((samples.length - 1) * 0.85).round()];
+    final span = (((hi[0] + hi[1] + hi[2]) - (lo[0] + lo[1] + lo[2])) / 3.0)
+        .clamp(0.05, 1.5);
+    return (
+      rGain: (mid[0] / 0.5).clamp(0.55, 1.55),
+      gGain: (mid[1] / 0.5).clamp(0.55, 1.55),
+      bGain: (mid[2] / 0.5).clamp(0.55, 1.55),
+      contrast: (span / 0.7).clamp(0.75, 1.35),
+      saturation: 1.0,
+    );
+  }
+
+  /// Asynchronously parses and caches a `.cube` LUT's preview approximation
+  /// without ever blocking the Flutter UI thread.
+  static Future<void> preloadLutPreview(String? path) async {
+    final trimmed = path?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    if (_lutPreviewCache.containsKey(trimmed) ||
+        _loadingLutPaths.contains(trimmed)) {
+      return;
+    }
+    _loadingLutPaths.add(trimmed);
+    try {
+      final file = File(trimmed);
+      if (!await file.exists()) return;
+      final lines = await file.readAsLines();
+      final parsed = parseCubeLutLines(lines);
+      if (parsed != null) {
+        _lutPreviewCache[trimmed] = parsed;
+        _notifyLutCacheListeners();
+      }
+    } catch (_) {
+      // Ignore unreadable or malformed LUT files for preview; FFmpeg reports errors on export.
+    } finally {
+      _loadingLutPaths.remove(trimmed);
+    }
+  }
+
+  static ({
+    double rGain,
+    double gGain,
+    double bGain,
+    double contrast,
+    double saturation,
+  })? _getCachedLutPreviewApproximation(String? path) {
+    final trimmed = path?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    final cached = _lutPreviewCache[trimmed];
+    if (cached != null) return cached;
+    // Trigger background load without blocking the UI frame.
+    unawaited(preloadLutPreview(trimmed));
+    return null;
   }
 
   /// Generates a 4×5 RGBA `ColorFilter.matrix` matching FFmpeg's `exposure`,
   /// `eq`, `colorbalance` (temperature), subtle `unsharp` clarity, and `.cube`
   /// LUT preview approximation closely for 60 fps live preview.
   List<double> toColorMatrix() {
-    final lutApprox = _readLutPreviewApproximation(lutPath);
+    final lutApprox = _getCachedLutPreviewApproximation(lutPath);
     final expGain = math.pow(2.0, exposure.clamp(-2.0, 2.0)).toDouble();
     final sharpBoost = 1.0 + (sharpen.clamp(0.0, 1.0) * 0.08);
     final baseContrast =
@@ -156,7 +297,8 @@ class ColorAdjustments {
     final c = baseContrast * expGain;
     final bOffset = brightness.clamp(-1.0, 1.0) * 255.0;
     final t = (1.0 - baseContrast) * 127.5 + bOffset;
-    final s = saturation.clamp(0.0, 3.0);
+    final s =
+        (saturation.clamp(0.0, 3.0) * (lutApprox?.saturation ?? 1.0)).clamp(0.0, 3.0);
 
     final temp = temperature.clamp(-1.0, 1.0);
     final rScale = (1.0 + temp * 0.16) * (lutApprox?.rGain ?? 1.0);
@@ -179,11 +321,16 @@ class ColorAdjustments {
 
   /// Escapes a local file path safely for FFmpeg `lut3d=file='...'` syntax
   /// across Windows (`C:\...`), Linux, and Android.
+  ///
+  /// FFmpeg parses filtergraph strings in two `av_get_token` levels (filterchain
+  /// level then option-value level). Inside single quotes `file='...'`, a single
+  /// apostrophe must be encoded as `'\\\''` so level 1 produces `\'` and level 2
+  /// decodes a literal `'`, while `:` is escaped as `\:` for level 2.
   static String escapeFfmpegFilterPath(String rawPath) {
     return rawPath
         .replaceAll('\\', '/')
-        .replaceAll("'", r"\'")
-        .replaceAll(':', r'\:');
+        .replaceAll(':', r'\:')
+        .replaceAll("'", r"'\\\''");
   }
 
   /// Builds the FFmpeg filter fragment (or empty string when neutral).

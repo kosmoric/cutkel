@@ -220,85 +220,87 @@ class _MediaBinPanelState extends State<MediaBinPanel> {
     return Column(
       children: <Widget>[
         _buildHeader('Text Overlay', const SizedBox.shrink()),
-        Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              FilledButton.icon(
-                onPressed: widget.onAddText,
-                icon: const Icon(Icons.add, size: 17),
-                label: const Text('Add Text at Playhead'),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'After adding text, drag it directly on the preview canvas or fine-tune font size, color, background box, position, and duration in the Inspector on the right.',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  height: 1.5,
-                  color: AppTheme.textSecondary,
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                FilledButton.icon(
+                  onPressed: widget.onAddText,
+                  icon: const Icon(Icons.add, size: 17),
+                  label: const Text('Add Text at Playhead'),
                 ),
-              ),
-              const SizedBox(height: 20),
-              _subLabel('QUICK ADD'),
-              const SizedBox(height: 8),
-              _quickTextButton('Title Heading', 'Your Title', 0.085, 0.50),
-              const SizedBox(height: 8),
-              _quickTextButton('Lower Third', 'Caption text', 0.055, 0.84),
-              const SizedBox(height: 8),
-              _quickTextButton('Top Label', 'Note', 0.048, 0.14),
-              const SizedBox(height: 18),
-              const Divider(color: AppTheme.border),
-              const SizedBox(height: 14),
-              _subLabel('FONTS & SUBTITLES (.SRT)'),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: widget.controller.importCustomFont,
-                icon: const Icon(Icons.font_download_outlined, size: 15),
-                label: const Text('Import Font (.ttf / .otf)'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () => widget.controller.addSubtitleEntry(
-                  atMs: widget.currentPlayheadMs(),
+                const SizedBox(height: 14),
+                const Text(
+                  'After adding text, drag it directly on the preview canvas or fine-tune font size, color, background box, position, and duration in the Inspector on the right.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.5,
+                    color: AppTheme.textSecondary,
+                  ),
                 ),
-                icon: const Icon(Icons.subtitles_outlined, size: 15),
-                label: const Text('Add Subtitle Entry'),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: widget.controller.importSrtFile,
-                      child: const Text(
-                        'Import .srt',
-                        style: TextStyle(fontSize: 11.5),
+                const SizedBox(height: 20),
+                _subLabel('QUICK ADD'),
+                const SizedBox(height: 8),
+                _quickTextButton('Title Heading', 'Your Title', 0.085, 0.50),
+                const SizedBox(height: 8),
+                _quickTextButton('Lower Third', 'Caption text', 0.055, 0.84),
+                const SizedBox(height: 8),
+                _quickTextButton('Top Label', 'Note', 0.048, 0.14),
+                const SizedBox(height: 18),
+                const Divider(color: AppTheme.border),
+                const SizedBox(height: 14),
+                _subLabel('FONTS & SUBTITLES (.SRT)'),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: widget.controller.importCustomFont,
+                  icon: const Icon(Icons.font_download_outlined, size: 15),
+                  label: const Text('Import Font (.ttf / .otf)'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => widget.controller.addSubtitleEntry(
+                    atMs: widget.currentPlayheadMs(),
+                  ),
+                  icon: const Icon(Icons.subtitles_outlined, size: 15),
+                  label: const Text('Add Subtitle Entry'),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: widget.controller.importSrtFile,
+                        child: const Text(
+                          'Import .srt',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: widget.controller.exportSrtFile,
-                      child: const Text(
-                        'Export .srt',
-                        style: TextStyle(fontSize: 11.5),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: widget.controller.exportSrtFile,
+                        child: const Text(
+                          'Export .srt',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Full RTL support (Kurdish Sorani, Arabic, Persian) via native shaping — zero AI auto-captions.',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  height: 1.4,
-                  color: AppTheme.textMuted,
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                const Text(
+                  'Full RTL support (Kurdish Sorani, Arabic, Persian) via native shaping — zero AI auto-captions.',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    height: 1.4,
+                    color: AppTheme.textMuted,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],

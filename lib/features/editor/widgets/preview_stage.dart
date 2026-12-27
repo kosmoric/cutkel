@@ -492,7 +492,7 @@ class _PreviewStageState extends State<PreviewStage> {
         );
       } else {
         final nextScale =
-            isMulti ? (_basePipScale * details.scale).clamp(0.12, 1.8) : null;
+            isMulti ? (_basePipScale * details.scale).clamp(0.1, 1.0) : null;
         ClipTransform? nextTransform;
         if (snappedAngle != null) {
           final decomp = _decomposeClipAngle(snappedAngle);
@@ -609,7 +609,7 @@ class _PreviewStageState extends State<PreviewStage> {
         final decomp = _decomposeClipAngle(snapped.angle);
         widget.controller.updateOverlayClip(
           ref.clipId,
-          scale: (_basePipScale * scaleFactor).clamp(0.12, 1.8),
+          scale: (_basePipScale * scaleFactor).clamp(0.1, 1.0),
           transform: cur.transform.copyWith(
             rotationSteps90: decomp.steps90,
             fineRotationDeg: decomp.fineDeg,

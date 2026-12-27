@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/timecode_formatter.dart';
 import '../../domain/models/export_settings.dart';
@@ -10,7 +11,7 @@ import '../shared/glass_widgets.dart';
 import 'media_tools_logic.dart';
 import 'media_tools_service.dart';
 
-/// Shared monochrome smoked-glass screen shell for all 11 standalone offline
+/// Shared monochrome smoked-glass screen shell for all 12 standalone offline
 /// Media Tools screens. Keeps top bar, spacing, progress cards, and streaming
 /// Save/Share/Open Folder actions uniform across Windows, Linux, and Android.
 class OfflineToolScaffold extends StatelessWidget {
@@ -280,7 +281,10 @@ class ToolSourceInfoCard extends StatelessWidget {
                 minimumSize: const Size(0, 32),
               ),
               onPressed: onChangeFile,
-              child: const Text('Change', style: TextStyle(fontSize: 11.5)),
+              child: Text(
+                context.l10n.toolChange,
+                style: const TextStyle(fontSize: 11.5),
+              ),
             ),
           ),
         ],
@@ -369,7 +373,10 @@ class ToolProgressCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
                 onPressed: onCancel,
-                child: const Text('Cancel', style: TextStyle(fontSize: 11.5)),
+                child: Text(
+                  context.l10n.actionCancel,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
               ),
             ],
           ),
@@ -416,7 +423,7 @@ class _ToolResultCardState extends State<ToolResultCard> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _savedNote = saved != null ? 'Saved to device' : null;
+          _savedNote = saved != null ? context.l10n.toolSavedToDevice : null;
         });
       }
     } catch (e) {
@@ -453,9 +460,9 @@ class _ToolResultCardState extends State<ToolResultCard> {
                 color: AppTheme.accent,
               ),
               const SizedBox(width: 8),
-              const Text(
-                'Ready',
-                style: TextStyle(
+              Text(
+                context.l10n.toolReady,
+                style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
                   color: AppTheme.textPrimary,
@@ -547,7 +554,7 @@ class _ToolResultCardState extends State<ToolResultCard> {
                           ),
                         )
                       : const Icon(Icons.download_outlined, size: 16),
-                  label: const Text('Save to Device'),
+                  label: Text(context.l10n.actionSaveToDevice),
                 ),
               ),
               TactileScale(
@@ -555,7 +562,7 @@ class _ToolResultCardState extends State<ToolResultCard> {
                   onPressed: () =>
                       widget.service.picker.shareFile(res.outputPath),
                   icon: const Icon(Icons.share_outlined, size: 16),
-                  label: const Text('Share'),
+                  label: Text(context.l10n.actionShare),
                 ),
               ),
               if (!Platform.isAndroid && !Platform.isIOS)
@@ -564,7 +571,7 @@ class _ToolResultCardState extends State<ToolResultCard> {
                     onPressed: () =>
                         widget.service.openContainingFolder(res.outputPath),
                     icon: const Icon(Icons.folder_outlined, size: 16),
-                    label: const Text('Open Folder'),
+                    label: Text(context.l10n.openFolder),
                   ),
                 ),
             ],

@@ -582,8 +582,8 @@ LUT_3D_SIZE 2
         await tester.tap(find.text('پڕۆژەی نوێ').first);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
-        expect(find.text('Cancel'), findsOneWidget);
-        await tester.tap(find.text('Cancel'));
+        expect(find.text('پاشگەزبوونەوە'), findsOneWidget);
+        await tester.tap(find.text('پاشگەزبوونەوە'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
 

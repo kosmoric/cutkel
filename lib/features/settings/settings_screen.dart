@@ -25,6 +25,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({
     super.key,
     this.embedded = false,
+    this.isActive = true,
     this.bottomClearance = 24,
     this.showFfmpegEngineOverride,
   });
@@ -32,6 +33,10 @@ class SettingsScreen extends ConsumerStatefulWidget {
   /// When true, Settings is embedded as Tab 3 inside Cutkel's 4-tab shell
   /// (hides the back arrow and respects floating dock clearance).
   final bool embedded;
+
+  /// Whether this tab is currently active inside the shell stack (triggers a
+  /// fresh local storage calculation whenever the user switches to Settings).
+  final bool isActive;
   final double bottomClearance;
 
   /// Optional test/layout override for desktop-only FFmpeg Engine diagnostics.
@@ -53,6 +58,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void initState() {
     super.initState();
     _refreshStorage();
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _refreshStorage();
+    }
   }
 
   Future<void> _refreshStorage() async {
@@ -94,7 +107,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _copyLink(String url) async {
     await Clipboard.setData(ClipboardData(text: url));
-    if (mounted) _showToast('Copied $url');
+    if (mounted) _showToast(context.l10n.copiedLink(url));
   }
 
   Future<void> _openExternalUrl(String url) async {
@@ -436,7 +449,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Recalculate storage',
+                  tooltip: context.l10n.recalculateStorageTooltip,
                   onPressed: _calculatingStorage ? null : _refreshStorage,
                   icon: _calculatingStorage
                       ? const SizedBox(
@@ -606,7 +619,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required String url,
   }) {
     return InkWell(
-      onTap: () => _copyLink(url),
+      onTap: () => _openExternalUrl(url),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
         child: Row(
@@ -637,7 +650,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             IconButton(
-              tooltip: 'Copy link',
+              tooltip: context.l10n.copyLinkTooltip,
               visualDensity: VisualDensity.compact,
               onPressed: () => _copyLink(url),
               icon: const Icon(
@@ -718,7 +731,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(width: 8),
             IconButton(
-              tooltip: 'Copy link',
+              tooltip: context.l10n.copyLinkTooltip,
               visualDensity: VisualDensity.compact,
               onPressed: () => _copyLink(url),
               icon: const Icon(

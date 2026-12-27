@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
 import '../../domain/models/project.dart';
@@ -139,7 +140,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   @override
   void dispose() {
     _controller.removeListener(_onControllerChanged);
-    unawaited(_controller.saveNow());
+    if (_controller.isDirty) {
+      unawaited(_controller.saveNow(notify: false));
+    }
     unawaited(_previewEngine.dispose());
     _controller.dispose();
     _shortcutFocus.dispose();
@@ -307,7 +310,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                   );
                 },
                 onOpenMediaSheet: _openMobileDrawerSheet,
-                onOpenVoiceover: _openVoiceoverRecorder,
                 onOpenTtsForTextClip: (clip) => unawaited(
                   _openTtsSheet(
                     initialText: clip.text,
@@ -1104,35 +1106,65 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   Future<void> _promptRename(String currentName) async {
-    final ctrl = TextEditingController(text: currentName);
-    final ok = await showKosmoricDialog<bool>(
+    final nextName = await showKosmoricDialog<String>(
       context: context,
-      builder: (ctx) => KosmoricGlassDialog(
-        maxWidth: 360,
-        title: const Text('Rename Project'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          onSubmitted: (_) => Navigator.of(ctx).pop(true),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TactileScale(
-            child: FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Save'),
-            ),
-          ),
-        ],
-      ),
+      builder: (_) => _RenameEditorProjectDialog(initialName: currentName),
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
-      _controller.renameProject(ctrl.text.trim());
+    if (nextName != null && nextName.trim().isNotEmpty && mounted) {
+      _controller.renameProject(nextName.trim());
     }
-    ctrl.dispose();
+  }
+}
+
+class _RenameEditorProjectDialog extends StatefulWidget {
+  const _RenameEditorProjectDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_RenameEditorProjectDialog> createState() =>
+      _RenameEditorProjectDialogState();
+}
+
+class _RenameEditorProjectDialogState
+    extends State<_RenameEditorProjectDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialName);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.of(context).pop(_ctrl.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return KosmoricGlassDialog(
+      maxWidth: 360,
+      title: Text(l10n.renameProjectTitle),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.actionCancel),
+        ),
+        TactileScale(
+          child: FilledButton(
+            onPressed: _submit,
+            child: Text(l10n.actionSave),
+          ),
+        ),
+      ],
+    );
   }
 }
 

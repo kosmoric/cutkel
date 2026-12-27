@@ -20,7 +20,7 @@ class ResolvedFfmpegPaths {
 /// 1. App-bundled `<exe_dir>/bin/`
 /// 2. User-configured custom path in Settings
 /// 3. System `PATH`
-/// 4. Well-known local dev path (`D:\dev\ffmpeg\...`) if present on Windows
+/// 4. Standard Windows install directories (`C:\ffmpeg\bin`, Program Files)
 class FfmpegLocator {
   const FfmpegLocator();
 
@@ -74,12 +74,11 @@ class FfmpegLocator {
       }
     }
 
-    // 4. Windows fallback scan for portable winget / D:\dev\ffmpeg installs.
+    // 4. Standard Windows install directory fallback scan.
     if (Platform.isWindows) {
       final candidateDirs = <String>[
-        r'D:\dev\ffmpeg',
-        r'D:\dev\ffmpeg\bin',
         r'C:\ffmpeg\bin',
+        r'C:\Program Files\ffmpeg\bin',
       ];
       for (final base in candidateDirs) {
         final found = await _findInDirShallow(base, _ffmpegName);

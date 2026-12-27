@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -69,11 +72,37 @@ class MobileToolPanel extends StatefulWidget {
 class _MobileToolPanelState extends State<MobileToolPanel> {
   final TextEditingController _textCtrl = TextEditingController();
   String? _boundId;
+  String? _textUndoSessionId;
+  Timer? _textUndoCooldown;
 
   @override
   void dispose() {
+    _textUndoCooldown?.cancel();
     _textCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncText(String modelText) {
+    if (_textCtrl.text == modelText) return;
+    _textCtrl.value = TextEditingValue(
+      text: modelText,
+      selection: TextSelection.collapsed(offset: modelText.length),
+    );
+  }
+
+  Future<void> _promptCustomChromaColor(String clipId, int currentArgb) async {
+    final initialHex =
+        (currentArgb & 0x00FFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
+    final chosen = await showKosmoricDialog<int>(
+      context: context,
+      builder: (_) => _MobileChromaHexDialog(initialHex: initialHex),
+    );
+    if (chosen != null && mounted) {
+      widget.controller.updateOverlayClip(
+        clipId,
+        chromaKeyColorArgb: chosen,
+      );
+    }
   }
 
   String _title(CutkelLocalizations l10n) => switch (widget.kind) {
@@ -517,6 +546,9 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
     }
     final c = project.overlayClipById(sel!.clipId);
     if (c == null) return _hint('Overlay clip not found.');
+    if (c.keyframes.isNotEmpty) {
+      return _hint('Opacity is controlled by Keyframes on this clip.');
+    }
     return _slider(
       label: context.l10n.edOpacity,
       valueLabel: '${(c.opacity * 100).round()}%',
@@ -568,22 +600,49 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           ],
         ),
         if (c.chromaKeyEnabled) ...<Widget>[
+          if (!ui.ImageFilter.isShaderFilterSupported) ...<Widget>[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: AppTheme.elevated,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: const Text(
+                'Live preview requires Impeller; applies accurately on Export.',
+                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: presets.map((preset) {
-              final active =
-                  (c.chromaKeyColorArgb & 0xFFFFFF) == (preset.argb & 0xFFFFFF);
-              return _chip(
-                preset.label,
-                active,
-                () => widget.controller.updateOverlayClip(
-                  c.id,
-                  chromaKeyColorArgb: preset.argb,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              ...presets.map((preset) {
+                final active = (c.chromaKeyColorArgb & 0xFFFFFF) ==
+                    (preset.argb & 0xFFFFFF);
+                return _chip(
+                  preset.label,
+                  active,
+                  () => widget.controller.updateOverlayClip(
+                    c.id,
+                    chromaKeyColorArgb: preset.argb,
+                  ),
+                );
+              }),
+              _chip(
+                '#${(c.chromaKeyColorArgb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+                !presets.any(
+                  (p) => (p.argb & 0xFFFFFF) == (c.chromaKeyColorArgb & 0xFFFFFF),
                 ),
-              );
-            }).toList(),
+                () => unawaited(
+                  _promptCustomChromaColor(c.id, c.chromaKeyColorArgb),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           _slider(
@@ -733,7 +792,7 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
 
     TransformKeyframe? near;
     for (final k in sorted) {
-      if ((k.timeOffsetMs - localMs).abs() <= 60) {
+      if ((k.timeOffsetMs - localMs).abs() <= 80) {
         near = k;
         break;
       }
@@ -742,8 +801,8 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
     TransformKeyframe? prevKf;
     TransformKeyframe? nextKf;
     for (final k in sorted) {
-      if (k.timeOffsetMs < localMs - 60) prevKf = k;
-      if (nextKf == null && k.timeOffsetMs > localMs + 60) nextKf = k;
+      if (k.timeOffsetMs < localMs - 80) prevKf = k;
+      if (nextKf == null && k.timeOffsetMs > localMs + 80) nextKf = k;
     }
 
     void mutateActive(
@@ -977,11 +1036,11 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
   }
 
   Widget _buildAdjust(CutkelProject project, SelectedClipRef? sel) {
-    final targetId = sel?.track == TrackKind.video ||
-            sel?.track == TrackKind.overlay
-        ? sel!.clipId
-        : (project.videoClips.isNotEmpty ? project.videoClips.first.id : null);
     final isOverlay = sel?.track == TrackKind.overlay;
+    final targetId = sel?.track == TrackKind.video || isOverlay
+        ? sel!.clipId
+        : (TimelineOps.resolveAt(project, widget.playheadMs).videoSlot?.clip.id ??
+            (project.videoClips.isNotEmpty ? project.videoClips.first.id : null));
     if (targetId == null) return _hint('Add a video or image clip first.');
 
     final adj = isOverlay
@@ -1342,28 +1401,38 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
     if (sel?.track == TrackKind.text) {
       final c = project.textClipById(sel!.clipId);
       if (c == null) return _hint('Select a text clip.');
-      if (_boundId != c.id) {
+      if (_boundId != c.id || _textCtrl.text != c.text) {
         _boundId = c.id;
-        _textCtrl.text = c.text;
+        _textUndoSessionId = null;
+        _syncText(c.text);
       }
       return TextField(
         controller: _textCtrl,
         minLines: 2,
         maxLines: 4,
         textDirection: c.effectiveIsRtl ? TextDirection.rtl : TextDirection.ltr,
-        onChanged: (v) => widget.controller.updateTextClip(
-          c.id,
-          text: v,
-          recordUndo: false,
-        ),
+        onChanged: (v) {
+          final shouldRecord = _textUndoSessionId != c.id;
+          _textUndoSessionId = c.id;
+          _textUndoCooldown?.cancel();
+          _textUndoCooldown = Timer(const Duration(milliseconds: 1400), () {
+            _textUndoSessionId = null;
+          });
+          widget.controller.updateTextClip(
+            c.id,
+            text: v,
+            recordUndo: shouldRecord,
+          );
+        },
       );
     }
     if (sel?.track == TrackKind.subtitle) {
       final s = project.subtitleById(sel!.clipId);
       if (s == null) return _hint('Select a subtitle entry.');
-      if (_boundId != s.id) {
+      if (_boundId != s.id || _textCtrl.text != s.text) {
         _boundId = s.id;
-        _textCtrl.text = s.text;
+        _textUndoSessionId = null;
+        _syncText(s.text);
       }
       return TextField(
         controller: _textCtrl,
@@ -1372,11 +1441,19 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
         textDirection: containsRtlCharacters(s.text)
             ? TextDirection.rtl
             : TextDirection.ltr,
-        onChanged: (v) => widget.controller.updateSubtitleEntry(
-          s.id,
-          text: v,
-          recordUndo: false,
-        ),
+        onChanged: (v) {
+          final shouldRecord = _textUndoSessionId != s.id;
+          _textUndoSessionId = s.id;
+          _textUndoCooldown?.cancel();
+          _textUndoCooldown = Timer(const Duration(milliseconds: 1400), () {
+            _textUndoSessionId = null;
+          });
+          widget.controller.updateSubtitleEntry(
+            s.id,
+            text: v,
+            recordUndo: shouldRecord,
+          );
+        },
       );
     }
     return _hint('Select a text or subtitle clip.');
@@ -1733,6 +1810,9 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
     }
     final c = project.textClipById(sel!.clipId);
     if (c == null) return _hint('Select a text clip.');
+    if (c.keyframes.isNotEmpty) {
+      return _hint('Animations are controlled by Keyframes on this clip.');
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -1854,4 +1934,88 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           ),
         ),
       );
+}
+
+class _MobileChromaHexDialog extends StatefulWidget {
+  const _MobileChromaHexDialog({required this.initialHex});
+
+  final String initialHex;
+
+  @override
+  State<_MobileChromaHexDialog> createState() => _MobileChromaHexDialogState();
+}
+
+class _MobileChromaHexDialogState extends State<_MobileChromaHexDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialHex);
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  int? _parseHex(String raw) {
+    final cleaned = raw.trim().replaceFirst('#', '').replaceFirst('0x', '');
+    if (cleaned.length != 6) return null;
+    final val = int.tryParse(cleaned, radix: 16);
+    if (val == null) return null;
+    return 0xFF000000 | val;
+  }
+
+  void _submit() {
+    final parsed = _parseHex(_ctrl.text);
+    if (parsed == null) {
+      setState(() => _error = 'Enter 6 hex digits (e.g. 00FF00)');
+      return;
+    }
+    Navigator.of(context).pop(parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final previewArgb = _parseHex(_ctrl.text);
+    return KosmoricGlassDialog(
+      maxWidth: 340,
+      title: Text(context.l10n.edKeyColor),
+      content: Row(
+        children: <Widget>[
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: previewArgb != null ? Color(previewArgb) : AppTheme.elevated,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppTheme.borderStrong),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              controller: _ctrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                prefixText: '#',
+                hintText: '00FF00',
+                errorText: _error,
+              ),
+              onChanged: (_) => setState(() => _error = null),
+              onSubmitted: (_) => _submit(),
+            ),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.l10n.actionCancel),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(context.l10n.actionSave),
+        ),
+      ],
+    );
+  }
 }

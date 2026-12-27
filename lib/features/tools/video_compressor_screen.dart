@@ -294,27 +294,27 @@ class _VideoCompressorScreenState extends ConsumerState<VideoCompressorScreen> {
           ),
           if (_useTargetMb) ...<Widget>[
             const SizedBox(height: 10),
-            Row(
+            TextField(
+              controller: _targetMbCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Target Size',
+                suffixText: 'MB',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _targetMbCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Target Size',
-                      suffixText: 'MB',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                for (final mb in const <int>[10, 25, 50]) ...<Widget>[
+                for (final mb in const <int>[10, 25, 50])
                   TactileScale(
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 34),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
                       onPressed: () {
                         _targetMbCtrl.text = '$mb';
@@ -326,8 +326,6 @@ class _VideoCompressorScreenState extends ConsumerState<VideoCompressorScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                ],
               ],
             ),
             if (targetPlan != null && targetPlan.wasClampedToMinimum) ...<Widget>[
@@ -347,17 +345,21 @@ class _VideoCompressorScreenState extends ConsumerState<VideoCompressorScreen> {
               border: Border.all(color: AppTheme.border),
             ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
-                Text(
-                  targetPlan != null
-                      ? '${(targetPlan.videoBitrateKbps / 1000).toStringAsFixed(2)} Mbps video · ${targetPlan.audioBitrateKbps}k audio'
-                      : 'CRF ${_tier.crf} · ${_tier.maxHeight != null ? '≤${_tier.maxHeight}p' : 'Original res'}',
-                  style: AppTheme.monoStyle.copyWith(
-                    fontSize: 10.5,
-                    color: AppTheme.textSecondary,
+                Expanded(
+                  child: Text(
+                    targetPlan != null
+                        ? '${(targetPlan.videoBitrateKbps / 1000).toStringAsFixed(2)} Mbps video · ${targetPlan.audioBitrateKbps}k audio'
+                        : 'CRF ${_tier.crf} · ${_tier.maxHeight != null ? '≤${_tier.maxHeight}p' : 'Original res'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 10.5,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Text(
                   'Est. ~${MediaToolsLogic.formatBytes(estBytes)}',
                   style: AppTheme.monoStyle.copyWith(

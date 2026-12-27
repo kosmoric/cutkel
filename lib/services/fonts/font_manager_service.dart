@@ -93,6 +93,17 @@ class FontManagerService {
     }
   }
 
+  /// Sanitizes a font filename stem while preserving Unicode letters & digits
+  /// (e.g. Kurdish Sorani / Arabic / Persian font names) and replacing only
+  /// filesystem-unsafe characters.
+  static String sanitizeFontFamilyName(String rawStem) {
+    final cleaned = rawStem
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return cleaned.isEmpty ? 'CustomFont' : cleaned;
+  }
+
   /// Copies [sourcePath] (`.ttf` / `.otf`) into Cutkel's local fonts folder,
   /// registers it immediately with Flutter's HarfBuzz text shaper, and persists
   /// it for reuse across all projects.
@@ -100,19 +111,33 @@ class FontManagerService {
     await initialize();
     final ext = p.extension(sourcePath).toLowerCase();
     if (ext != '.ttf' && ext != '.otf') {
-      throw FormatException('Unsupported font format "$ext". Select .ttf or .otf.');
+      throw FormatException(
+        'Unsupported font format "$ext". Select .ttf or .otf.',
+      );
     }
 
-    final baseName = p.basenameWithoutExtension(sourcePath)
-        .replaceAll(RegExp(r'[^a-zA-Z0-9_\- ]'), '')
-        .trim();
-    final familyName = baseName.isEmpty ? 'CustomFont' : baseName;
-
+    final rawStem = p.basenameWithoutExtension(sourcePath);
+    final baseFamily = sanitizeFontFamilyName(rawStem);
     final fontsDir = await _fontsDirPath();
-    final destFileName = '${familyName.replaceAll(' ', '_')}$ext';
-    final destPath = p.join(fontsDir, destFileName);
+
+    // Reuse familyName only when overwriting the exact same sanitized stem;
+    // avoid silent collisions when two distinct files collapse to the same name.
+    var familyName = baseFamily;
+    var suffix = 2;
+    while (builtInFonts.any((f) => f.familyName == familyName)) {
+      familyName = '$baseFamily $suffix';
+      suffix++;
+    }
+
+    final safeFileStem = familyName
+        .replaceAll(RegExp(r'\s+'), '_')
+        .replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
+    final destPath = p.join(fontsDir, '$safeFileStem$ext');
     await File(sourcePath).copy(destPath);
-    await _loadIntoEngine(familyName, destPath);
+
+    // Always force reload so replacing or re-importing a removed font updates
+    // Flutter's FontLoader cleanly.
+    await _loadIntoEngine(familyName, destPath, forceReload: true);
 
     final installed = InstalledFont(familyName: familyName, filePath: destPath);
     _customFonts.removeWhere((f) => f.familyName == familyName);
@@ -127,6 +152,7 @@ class FontManagerService {
     final idx = _customFonts.indexWhere((f) => f.familyName == familyName);
     if (idx < 0) return;
     final removed = _customFonts.removeAt(idx);
+    _loadedFamilies.remove(familyName);
     final file = File(removed.filePath);
     if (await file.exists()) {
       await file.delete();
@@ -141,8 +167,12 @@ class FontManagerService {
     await writeFileAtomic(path, encoded);
   }
 
-  Future<void> _loadIntoEngine(String familyName, String filePath) async {
-    if (_loadedFamilies.contains(familyName)) return;
+  Future<void> _loadIntoEngine(
+    String familyName,
+    String filePath, {
+    bool forceReload = false,
+  }) async {
+    if (!forceReload && _loadedFamilies.contains(familyName)) return;
     final bytes = await File(filePath).readAsBytes();
     final loader = FontLoader(familyName)
       ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));

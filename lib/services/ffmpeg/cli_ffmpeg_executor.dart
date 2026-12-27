@@ -31,22 +31,33 @@ class CliFfmpegExecutor implements FfmpegExecutor {
   final FfmpegLocator _locator;
   final CutkelSettings Function() _settingsReader;
   final LocalLogger _logger;
-  final Map<String, int> _majorVersionCache = <String, int>{};
+  final Map<String, ({int major, int minor})> _versionCache =
+      <String, ({int major, int minor})>{};
 
-  /// Parses the FFmpeg major version integer from `ffmpeg -version` stdout.
+  /// Parses the FFmpeg `(major, minor)` version integers from `ffmpeg -version`.
   /// Returns `null` for git-hash/unrecognized builds.
-  static int? parseFfmpegMajorVersion(String versionOutput) {
+  static ({int major, int minor})? parseFfmpegVersion(String versionOutput) {
     final firstLine = versionOutput.split(RegExp(r'\r?\n')).first;
     final match = RegExp(
-      r'ffmpeg\s+version\s+[nN]?(\d+)\.',
+      r'ffmpeg\s+version\s+[nN]?(\d+)\.(\d+)',
       caseSensitive: false,
     ).firstMatch(firstLine);
     if (match == null) return null;
-    return int.tryParse(match.group(1)!);
+    final major = int.tryParse(match.group(1)!);
+    final minor = int.tryParse(match.group(2)!);
+    if (major == null || minor == null) return null;
+    return (major: major, minor: minor);
   }
 
-  Future<int?> _detectFfmpegMajorVersion(String ffmpegPath) async {
-    final cached = _majorVersionCache[ffmpegPath];
+  /// Parses the FFmpeg major version integer from `ffmpeg -version` stdout.
+  /// Returns `null` for git-hash/unrecognized builds.
+  static int? parseFfmpegMajorVersion(String versionOutput) =>
+      parseFfmpegVersion(versionOutput)?.major;
+
+  Future<({int major, int minor})?> _detectFfmpegVersion(
+    String ffmpegPath,
+  ) async {
+    final cached = _versionCache[ffmpegPath];
     if (cached != null) return cached;
     try {
       final res = await Process.run(
@@ -54,9 +65,9 @@ class CliFfmpegExecutor implements FfmpegExecutor {
         const <String>['-version'],
         runInShell: false,
       );
-      final parsed = parseFfmpegMajorVersion(res.stdout.toString());
+      final parsed = parseFfmpegVersion(res.stdout.toString());
       if (parsed != null) {
-        _majorVersionCache[ffmpegPath] = parsed;
+        _versionCache[ffmpegPath] = parsed;
       }
       return parsed;
     } catch (_) {
@@ -541,11 +552,19 @@ class CliFfmpegExecutor implements FfmpegExecutor {
     final paths = await _requirePaths();
     await Directory(tempWorkDir).create(recursive: true);
 
+    final version = await _detectFfmpegVersion(paths.ffmpegPath);
+    // Safely default unrecognized/git builds to `-filter_complex_script` unless
+    // FFmpeg >= 7.0 is positively detected.
+    final useLegacyFilterScript = version == null || version.major < 7;
+    final useScaleRef =
+        version != null && (version.major > 7 || (version.major == 7 && version.minor >= 1));
+
     final plan = FfmpegFiltergraphBuilder.build(
       project: project,
       settings: settings,
       textOverlays: textOverlays,
       overlayMasks: overlayMasks,
+      useScaleRef: useScaleRef,
     );
 
     final filterScriptPath = p.join(tempWorkDir, 'filtergraph.txt');
@@ -559,9 +578,6 @@ class CliFfmpegExecutor implements FfmpegExecutor {
     if (await partFile.exists()) {
       await partFile.delete();
     }
-
-    final majorVersion = await _detectFfmpegMajorVersion(paths.ffmpegPath);
-    final useLegacyFilterScript = majorVersion != null && majorVersion < 7;
 
     final cliArgs = plan.buildCliArgs(
       filterScriptPath: filterScriptPath,

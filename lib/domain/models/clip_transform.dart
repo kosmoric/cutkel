@@ -119,8 +119,24 @@ class ClipTransform {
     }
   }
 
-  /// Emits FFmpeg video filters for crop, flip, 90° transpose, and fine angle.
-  String toFfmpegFilter() {
+  /// Returns the post-crop and post-90°-transpose aspect ratio (`width / height`)
+  /// given original source pixel dimensions.
+  double postTransformAspectRatio(double sourceWidth, double sourceHeight) {
+    if (sourceWidth <= 0 || sourceHeight <= 0) return 16.0 / 9.0;
+    final keepW = (1.0 - cropLeft - cropRight).clamp(0.1, 1.0);
+    final keepH = (1.0 - cropTop - cropBottom).clamp(0.1, 1.0);
+    final croppedW = sourceWidth * keepW;
+    final croppedH = sourceHeight * keepH;
+    final swapped = (rotationSteps90 % 2) == 1;
+    final outW = swapped ? croppedH : croppedW;
+    final outH = swapped ? croppedW : croppedH;
+    return outH > 0 ? (outW / outH) : (16.0 / 9.0);
+  }
+
+  /// Rectangular spatial filters (`crop`, `hflip`, `vflip`, `transpose`) that
+  /// run before color grading / corner masking so vignette and rounded masks
+  /// align with the cropped & 90°-rotated rectangle without losing alpha.
+  String toPreMaskFfmpegFilter() {
     if (isIdentity) return '';
     final filters = <String>[];
 
@@ -143,14 +159,27 @@ class ClipTransform {
       filters.add('transpose=2');
     }
 
-    if (fineRotationDeg.abs() >= 0.05) {
-      final rad = fineRotationDeg * 3.141592653589793 / 180.0;
-      filters.add(
-        'format=rgba,rotate=${_fmt(rad)}:ow=rotw(${_fmt(rad)}):oh=roth(${_fmt(rad)}):fillcolor=none',
-      );
-    }
-
     return filters.join(',');
+  }
+
+  /// Fine straightening rotation (`-45°..+45°`) preserving transparent corners
+  /// via `format=rgba` + `fillcolor=none`. Must run AFTER `vignette` and
+  /// overlay corner masks so transparent corners are never stripped or blackened.
+  String toFineRotationFfmpegFilter() {
+    if (fineRotationDeg.abs() < 0.05) return '';
+    final rad = fineRotationDeg * 3.141592653589793 / 180.0;
+    return 'format=rgba,rotate=${_fmt(rad)}:ow=rotw(${_fmt(rad)}):oh=roth(${_fmt(rad)}):fillcolor=none';
+  }
+
+  /// Emits FFmpeg video filters for crop, flip, 90° transpose, and fine angle.
+  String toFfmpegFilter() {
+    if (isIdentity) return '';
+    final pre = toPreMaskFfmpegFilter();
+    final fine = toFineRotationFfmpegFilter();
+    return <String>[
+      if (pre.isNotEmpty) pre,
+      if (fine.isNotEmpty) fine,
+    ].join(',');
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{

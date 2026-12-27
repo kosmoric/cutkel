@@ -103,6 +103,7 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
             ToolsHubView(isDesktop: isDesktop),
             SettingsScreen(
               embedded: true,
+              isActive: _tabIndex == 3,
               bottomClearance: isDesktop ? 36 : 124,
             ),
           ];
@@ -587,11 +588,13 @@ class _DesktopGlassSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final l10n = context.l10n;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOutCubic,
       width: expanded ? 232 : 72,
-      margin: const EdgeInsets.fromLTRB(12, 12, 0, 12),
+      margin: const EdgeInsetsDirectional.fromSTEB(12, 12, 0, 12),
       child: KosmoricGlass(
         borderRadius: BorderRadius.circular(16),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
@@ -614,11 +617,13 @@ class _DesktopGlassSidebar extends StatelessWidget {
                             const Spacer(),
                             TactileScale(
                               child: IconButton(
-                                tooltip: 'Collapse sidebar',
+                                tooltip: l10n.collapseSidebar,
                                 visualDensity: VisualDensity.compact,
                                 onPressed: onToggleExpanded,
-                                icon: const Icon(
-                                  Icons.chevron_left,
+                                icon: Icon(
+                                  isRtl
+                                      ? Icons.chevron_right
+                                      : Icons.chevron_left,
                                   size: 18,
                                   color: AppTheme.textSecondary,
                                 ),
@@ -631,9 +636,9 @@ class _DesktopGlassSidebar extends StatelessWidget {
                             child: InkWell(
                               borderRadius: BorderRadius.circular(8),
                               onTap: onToggleExpanded,
-                              child: const Tooltip(
-                                message: 'Expand sidebar',
-                                child: CutkelLogo(
+                              child: Tooltip(
+                                message: l10n.expandSidebar,
+                                child: const CutkelLogo(
                                   size: 28,
                                   showWordmark: false,
                                 ),
@@ -802,11 +807,11 @@ class _DesktopGlassSidebar extends StatelessWidget {
                   Center(
                     child: TactileScale(
                       child: IconButton(
-                        tooltip: 'Expand sidebar',
+                        tooltip: l10n.expandSidebar,
                         visualDensity: VisualDensity.compact,
                         onPressed: onToggleExpanded,
-                        icon: const Icon(
-                          Icons.chevron_right,
+                        icon: Icon(
+                          isRtl ? Icons.chevron_left : Icons.chevron_right,
                           size: 18,
                           color: AppTheme.textSecondary,
                         ),
@@ -929,8 +934,11 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                                         ),
                                       ),
                                       const SizedBox(width: 2),
-                                      const Icon(
-                                        Icons.chevron_right,
+                                      Icon(
+                                        Directionality.of(context) ==
+                                                TextDirection.rtl
+                                            ? Icons.chevron_left
+                                            : Icons.chevron_right,
                                         size: 16,
                                         color: AppTheme.textSecondary,
                                       ),
@@ -990,7 +998,9 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                                       vertical: 32,
                                     ),
                                     child: Text(
-                                      'No projects match "${_searchCtrl.text.trim()}"',
+                                      context.l10n.noProjectsMatch(
+                                        _searchCtrl.text.trim(),
+                                      ),
                                       style:
                                           Theme.of(context).textTheme.bodySmall,
                                     ),

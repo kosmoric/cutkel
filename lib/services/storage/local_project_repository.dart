@@ -211,17 +211,44 @@ class LocalProjectRepository implements ProjectRepository {
       }
     }
 
+    // Clone project-local 3D LUTs (`luts/`) so duplicated projects stay 100%
+    // independent if the original project is later deleted.
+    final srcLutsDir = Directory(p.join(srcDir, 'luts'));
+    if (await srcLutsDir.exists()) {
+      final dstLutsDir = Directory(p.join(dstDir, 'luts'));
+      await dstLutsDir.create(recursive: true);
+      await for (final entity
+          in srcLutsDir.list(recursive: true, followLinks: false)) {
+        final rel = p.relative(entity.path, from: srcLutsDir.path);
+        final target = p.join(dstLutsDir.path, rel);
+        if (entity is Directory) {
+          await Directory(target).create(recursive: true);
+        } else if (entity is File) {
+          await File(target).parent.create(recursive: true);
+          await entity.copy(target);
+        }
+      }
+    }
+
     // Copy cover thumbnail so the duplicated project card renders immediately.
     final srcCover = File(p.join(srcDir, 'cache', 'cover.jpg'));
     if (await srcCover.exists()) {
       await srcCover.copy(p.join(dstDir, 'cache', 'cover.jpg'));
     }
 
-    final rewrittenAssets = original.assets.map((asset) {
-      final normPath = p.normalize(asset.path);
+    String? rewriteProjectPath(String? rawPath) {
+      if (rawPath == null || rawPath.trim().isEmpty) return rawPath;
+      final normPath = p.normalize(rawPath);
       if (p.isWithin(srcDir, normPath)) {
         final rel = p.relative(normPath, from: srcDir);
-        final nextPath = p.join(dstDir, rel);
+        return p.join(dstDir, rel);
+      }
+      return rawPath;
+    }
+
+    final rewrittenAssets = original.assets.map((asset) {
+      final nextPath = rewriteProjectPath(asset.path) ?? asset.path;
+      if (nextPath != asset.path) {
         return asset.copyWith(
           path: nextPath,
           isMissing: !File(nextPath).existsSync(),
@@ -230,9 +257,24 @@ class LocalProjectRepository implements ProjectRepository {
       return asset;
     }).toList();
 
-    final cleanedVideos = original.videoClips
-        .map((c) => c.copyWith(clearReversedCache: true))
-        .toList();
+    final cleanedVideos = original.videoClips.map((c) {
+      final nextLut = rewriteProjectPath(c.colorAdjustments.lutPath);
+      return c.copyWith(
+        clearReversedCache: true,
+        colorAdjustments: nextLut != c.colorAdjustments.lutPath
+            ? c.colorAdjustments.copyWith(lutPath: nextLut)
+            : null,
+      );
+    }).toList();
+
+    final rewrittenOverlays = original.overlayClips.map((o) {
+      final nextLut = rewriteProjectPath(o.colorAdjustments.lutPath);
+      return nextLut != o.colorAdjustments.lutPath
+          ? o.copyWith(
+              colorAdjustments: o.colorAdjustments.copyWith(lutPath: nextLut),
+            )
+          : o;
+    }).toList();
 
     final copyName = original.name.endsWith(' Copy')
         ? '${original.name} 2'
@@ -245,6 +287,7 @@ class LocalProjectRepository implements ProjectRepository {
       updatedAtMs: now,
       assets: rewrittenAssets,
       videoClips: cleanedVideos,
+      overlayClips: rewrittenOverlays,
     );
     await saveProject(duplicated);
     _logger.info('Storage', 'Duplicated project "${original.name}" -> "$copyName" ($newId)');

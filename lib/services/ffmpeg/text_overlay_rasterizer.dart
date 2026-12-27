@@ -259,12 +259,13 @@ class TextOverlayRasterizer {
       final clip = masked[i];
       final asset = assetResolver(clip.assetId);
       final baseW = (((canvasWidth * clip.scale) / 2).round() * 2).clamp(16, 4096);
-      final aspect = (asset != null &&
-              asset.width != null &&
-              asset.height != null &&
-              asset.height! > 0)
-          ? (asset.width! / asset.height!)
-          : (16.0 / 9.0);
+      final rawW = (asset?.width != null && asset!.width! > 0)
+          ? asset.width!.toDouble()
+          : 16.0;
+      final rawH = (asset?.height != null && asset!.height! > 0)
+          ? asset.height!.toDouble()
+          : 9.0;
+      final aspect = clip.transform.postTransformAspectRatio(rawW, rawH);
       final baseH = (((baseW / aspect) / 2).round() * 2).clamp(16, 4096);
       final outPath = p.join(outputDir, 'overlay_mask_$i.png');
       await renderRoundedMaskPng(

@@ -98,6 +98,7 @@ abstract final class FfmpegFiltergraphBuilder {
     required ExportSettings settings,
     List<RasterizedTextOverlay> textOverlays = const <RasterizedTextOverlay>[],
     List<RasterizedOverlayMask> overlayMasks = const <RasterizedOverlayMask>[],
+    bool useScaleRef = false,
   }) {
     final isAudioOnly = settings.format.isAudioOnly;
     final hasVideoClips = project.videoClips.isNotEmpty;
@@ -171,11 +172,15 @@ abstract final class FfmpegFiltergraphBuilder {
             TimecodeFormatter.formatFfmpegSeconds(slot.timelineDurationMs);
         final speed = clip.clampedSpeed;
 
-        final transformFrag = clip.transform.toFfmpegFilter();
+        final preMaskTransform = clip.transform.toPreMaskFfmpegFilter();
         final colorFrag = clip.colorAdjustments.toFfmpegFilter();
+        final fineRotFrag = clip.transform.toFineRotationFfmpegFilter();
+        // Run color grading (including vignette) BEFORE fine rotation so
+        // vignette never strips alpha from transparent rotated corners.
         final preChain = <String>[
-          if (transformFrag.isNotEmpty) transformFrag,
+          if (preMaskTransform.isNotEmpty) preMaskTransform,
           if (colorFrag.isNotEmpty) colorFrag,
+          if (fineRotFrag.isNotEmpty) fineRotFrag,
         ].join(',');
         final prePrefix = preChain.isEmpty ? '' : '$preChain,';
 
@@ -525,10 +530,11 @@ abstract final class FfmpegFiltergraphBuilder {
       final baseW = ((width * pip.scale) / 2).round() * 2;
       final safeBaseW = baseW < 16 ? 16 : baseW;
 
-      final transformFrag = pip.transform.toFfmpegFilter();
+      final preMaskTransform = pip.transform.toPreMaskFfmpegFilter();
       final colorFrag = pip.colorAdjustments.toFfmpegFilter();
+      final fineRotFrag = pip.transform.toFineRotationFfmpegFilter();
       final extras = <String>[
-        if (transformFrag.isNotEmpty) transformFrag,
+        if (preMaskTransform.isNotEmpty) preMaskTransform,
         if (colorFrag.isNotEmpty) colorFrag,
       ].join(',');
       final extrasChain = extras.isEmpty ? '' : ',$extras';
@@ -584,7 +590,9 @@ abstract final class FfmpegFiltergraphBuilder {
       }
 
       // Fast rounded-rect / circle mask via rasterized mask PNG + `alphamerge`
-      // (zero slow `geq`, preserves existing chroma key / PNG alpha cleanly).
+      // (zero slow `geq`, ALWAYS multiplies with existing alpha so transparent
+      // PNGs and Chroma Key alpha are preserved cleanly, and runs before fine
+      // straightening rotation so rounded corners rotate cleanly with the clip).
       final maskOverlay = pip.hasCornerMask ? maskByOverlayId[pip.id] : null;
       String prePostLabel;
       if (maskOverlay != null) {
@@ -600,29 +608,45 @@ abstract final class FfmpegFiltergraphBuilder {
         final preLabel = 'ovpre$ovIdx';
         final mRawLabel = 'ovmr$ovIdx';
         final mScaledLabel = 'ovms$ovIdx';
-        final pScaledLabel = 'ovps$ovIdx';
         final maskedLabel = 'ovmk$ovIdx';
         filters.add('$chainParts[$preLabel]');
         filters.add(
           '[$maskInputIdx:v]fps=$fps,setpts=PTS-STARTPTS+$startSec/TB,format=gray[$mRawLabel]',
         );
-        filters.add(
-          '[$mRawLabel][$preLabel]scale2ref[$mScaledLabel][$pScaledLabel]',
-        );
-        if (pip.chromaKeyEnabled) {
+        if (useScaleRef) {
+          // FFmpeg >= 7.1 native multi-input `scale=rw:rh` (no deprecation warnings).
+          filters.add(
+            '[$preLabel]split=3[ovref$ovIdx][ovc$ovIdx][ovaIn$ovIdx]',
+          );
+          filters.add(
+            '[$mRawLabel][ovref$ovIdx]scale=rw:rh[$mScaledLabel]',
+          );
+        } else {
+          // FFmpeg 4.x–7.0 / Android FFmpegKit compatibility (`scale2ref`).
+          final pScaledLabel = 'ovps$ovIdx';
+          filters.add(
+            '[$mRawLabel][$preLabel]scale2ref[$mScaledLabel][$pScaledLabel]',
+          );
           filters.add(
             '[$pScaledLabel]split[ovc$ovIdx][ovaIn$ovIdx]',
           );
-          filters.add('[ovaIn$ovIdx]alphaextract[ova$ovIdx]');
-          filters.add(
-            '[ova$ovIdx][$mScaledLabel]blend=all_mode=multiply[ovma$ovIdx]',
-          );
-          filters.add('[ovc$ovIdx][ovma$ovIdx]alphamerge[$maskedLabel]');
-        } else {
-          filters.add('[$pScaledLabel][$mScaledLabel]alphamerge[$maskedLabel]');
         }
-        prePostLabel = '[$maskedLabel]';
+        filters.add('[ovaIn$ovIdx]alphaextract[ova$ovIdx]');
+        filters.add(
+          '[ova$ovIdx][$mScaledLabel]blend=all_mode=multiply[ovma$ovIdx]',
+        );
+        filters.add('[ovc$ovIdx][ovma$ovIdx]alphamerge[$maskedLabel]');
+        if (fineRotFrag.isNotEmpty) {
+          final rotLabel = 'ovrt$ovIdx';
+          filters.add('[$maskedLabel]$fineRotFrag[$rotLabel]');
+          prePostLabel = '[$rotLabel]';
+        } else {
+          prePostLabel = '[$maskedLabel]';
+        }
       } else {
+        if (fineRotFrag.isNotEmpty) {
+          chainParts.write(',$fineRotFrag');
+        }
         prePostLabel = chainParts.toString();
       }
 
@@ -1039,7 +1063,7 @@ abstract final class FfmpegFiltergraphBuilder {
         timeVar: timeVar,
       );
       stages.add(
-        "rotate='($rotExpr)*PI/180':ow=iw:oh=ih:fillcolor=none",
+        "rotate='($rotExpr)*PI/180':ow='ceil(hypot(iw,ih)/2)*2':oh='ceil(hypot(iw,ih)/2)*2':fillcolor=none",
       );
     }
 

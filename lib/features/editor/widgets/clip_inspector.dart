@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
@@ -21,6 +24,7 @@ import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/models/video_clip.dart';
 import '../../../domain/timeline/timeline_ops.dart';
 import '../../shared/custom_ratio_dialog.dart';
+import '../../shared/glass_widgets.dart';
 import '../editor_controller.dart';
 
 class ClipInspectorPanel extends StatefulWidget {
@@ -51,12 +55,41 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
   final Uuid _uuid = const Uuid();
   String? _boundTextClipId;
   String? _boundSubId;
+  String? _textUndoSessionId;
+  String? _subUndoSessionId;
+  Timer? _textUndoCooldown;
+  Timer? _subUndoCooldown;
 
   @override
   void dispose() {
+    _textUndoCooldown?.cancel();
+    _subUndoCooldown?.cancel();
     _textCtrl.dispose();
     _subTextCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncControllerText(TextEditingController ctrl, String modelText) {
+    if (ctrl.text == modelText) return;
+    ctrl.value = TextEditingValue(
+      text: modelText,
+      selection: TextSelection.collapsed(offset: modelText.length),
+    );
+  }
+
+  Future<void> _promptCustomChromaColor(OverlayClip clip) async {
+    final initialHex =
+        (clip.chromaKeyColorArgb & 0x00FFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
+    final chosen = await showKosmoricDialog<int>(
+      context: context,
+      builder: (_) => _CustomChromaHexDialog(initialHex: initialHex),
+    );
+    if (chosen != null && mounted) {
+      widget.controller.updateOverlayClip(
+        clip.id,
+        chromaKeyColorArgb: chosen,
+      );
+    }
   }
 
   @override
@@ -1195,20 +1228,27 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           ),
           onChangeEnd: () => widget.controller.endGesture(),
         ),
-        _labeledSlider(
-          label: 'Opacity',
-          valueLabel: '${(clip.opacity * 100).round()}%',
-          value: clip.opacity,
-          min: 0.0,
-          max: 1.0,
-          onChangeStart: () => widget.controller.beginGesture(),
-          onChanged: (v) => widget.controller.updateOverlayClip(
-            clip.id,
-            opacity: v,
-            recordUndo: false,
+        if (clip.keyframes.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 6),
+          const Text(
+            'Opacity is controlled by Keyframes below.',
+            style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
           ),
-          onChangeEnd: () => widget.controller.endGesture(),
-        ),
+        ] else
+          _labeledSlider(
+            label: 'Opacity',
+            valueLabel: '${(clip.opacity * 100).round()}%',
+            value: clip.opacity,
+            min: 0.0,
+            max: 1.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) => widget.controller.updateOverlayClip(
+              clip.id,
+              opacity: v,
+              recordUndo: false,
+            ),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
         const SizedBox(height: 12),
         const Divider(color: AppTheme.border),
         const SizedBox(height: 14),
@@ -1394,10 +1434,45 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           ],
         ),
         if (clip.chromaKeyEnabled) ...<Widget>[
+          if (!ui.ImageFilter.isShaderFilterSupported) ...<Widget>[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+              decoration: BoxDecoration(
+                color: AppTheme.elevated,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: const Text(
+                'Live preview requires Impeller; applies accurately on Export.',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  height: 1.35,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
-          Text(
-            l10n.edKeyColor,
-            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+          Row(
+            children: <Widget>[
+              Text(
+                l10n.edKeyColor,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '#${(clip.chromaKeyColorArgb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+                style: AppTheme.monoStyle.copyWith(
+                  fontSize: 10.5,
+                  color: AppTheme.textMuted,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           Row(
@@ -1465,6 +1540,58 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
                 ),
               );
             }).toList(),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              for (final hex in const <int>[
+                0xFFFFFFFF,
+                0xFF00FFFF,
+                0xFFFF00FF,
+                0xFFFFFF00,
+                0xFFFF0000,
+              ]) ...<Widget>[
+                InkWell(
+                  borderRadius: BorderRadius.circular(99),
+                  onTap: () => widget.controller.updateOverlayClip(
+                    clip.id,
+                    chromaKeyColorArgb: hex,
+                  ),
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: Color(hex),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: (clip.chromaKeyColorArgb & 0xFFFFFF) ==
+                                (hex & 0xFFFFFF)
+                            ? AppTheme.accent
+                            : AppTheme.borderStrong,
+                        width: (clip.chromaKeyColorArgb & 0xFFFFFF) ==
+                                (hex & 0xFFFFFF)
+                            ? 2
+                            : 1,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              const Spacer(),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: const Size(0, 26),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => unawaited(_promptCustomChromaColor(clip)),
+                child: Text(
+                  'Custom Hex',
+                  style: AppTheme.monoStyle.copyWith(fontSize: 10.5),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           _labeledSlider(
@@ -1811,7 +1938,12 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
   Widget _buildTextInspector(TextClip clip) {
     if (_boundTextClipId != clip.id) {
       _boundTextClipId = clip.id;
-      _textCtrl.text = clip.text;
+      _textUndoSessionId = null;
+      _syncControllerText(_textCtrl, clip.text);
+    } else if (_textCtrl.text != clip.text) {
+      // Model changed externally (e.g. Undo/Redo) — sync field immediately.
+      _textUndoSessionId = null;
+      _syncControllerText(_textCtrl, clip.text);
     }
     final fonts = widget.controller.availableFonts;
 
@@ -1826,11 +1958,19 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           maxLines: 4,
           textDirection:
               clip.effectiveIsRtl ? TextDirection.rtl : TextDirection.ltr,
-          onChanged: (v) => widget.controller.updateTextClip(
-            clip.id,
-            text: v,
-            recordUndo: false,
-          ),
+          onChanged: (v) {
+            final shouldRecord = _textUndoSessionId != clip.id;
+            _textUndoSessionId = clip.id;
+            _textUndoCooldown?.cancel();
+            _textUndoCooldown = Timer(const Duration(milliseconds: 1400), () {
+              _textUndoSessionId = null;
+            });
+            widget.controller.updateTextClip(
+              clip.id,
+              text: v,
+              recordUndo: shouldRecord,
+            );
+          },
         ),
         if (widget.onReadAloudTextClip != null) ...<Widget>[
           const SizedBox(height: 10),
@@ -2072,139 +2212,157 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           ),
         ],
         const SizedBox(height: 12),
-        Row(
-          children: <Widget>[
-            _sectionLabel('ROTATION (${clip.rotationDeg.round()}°)'),
-            const Spacer(),
-            if (clip.rotationDeg.abs() >= 0.1)
-              TextButton(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  minimumSize: const Size(0, 24),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () => widget.controller.updateTextClip(
-                  clip.id,
-                  rotationDeg: 0.0,
-                ),
-                child: const Text('0° Reset', style: TextStyle(fontSize: 11)),
-              ),
-          ],
-        ),
-        Slider(
-          value: clip.rotationDeg.clamp(-180.0, 180.0),
-          min: -180.0,
-          max: 180.0,
-          onChangeStart: (_) => widget.controller.beginGesture(),
-          onChanged: (v) => widget.controller.updateTextClip(
-            clip.id,
-            rotationDeg: v,
-            recordUndo: false,
+        if (clip.keyframes.isNotEmpty) ...<Widget>[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.elevated,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: const Text(
+              'Position, Rotation & Animations are controlled by Keyframes below.',
+              style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+            ),
           ),
-          onChangeEnd: (_) => widget.controller.endGesture(),
-        ),
-        const SizedBox(height: 12),
-        _sectionLabel('POSITION PRESETS (OR DRAG ON PREVIEW)'),
-        const SizedBox(height: 7),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: _presetChip(
-                'Top',
-                clip.positionY < 0.25,
-                () => widget.controller.updateTextClip(
-                  clip.id,
-                  positionX: 0.5,
-                  positionY: 0.14,
+        ] else ...<Widget>[
+          Row(
+            children: <Widget>[
+              _sectionLabel('ROTATION (${clip.rotationDeg.round()}°)'),
+              const Spacer(),
+              if (clip.rotationDeg.abs() >= 0.1)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    minimumSize: const Size(0, 24),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => widget.controller.updateTextClip(
+                    clip.id,
+                    rotationDeg: 0.0,
+                  ),
+                  child: const Text('0° Reset', style: TextStyle(fontSize: 11)),
                 ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _presetChip(
-                'Center',
-                clip.positionY >= 0.35 && clip.positionY <= 0.65,
-                () => widget.controller.updateTextClip(
-                  clip.id,
-                  positionX: 0.5,
-                  positionY: 0.5,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _presetChip(
-                'Bottom',
-                clip.positionY > 0.72,
-                () => widget.controller.updateTextClip(
-                  clip.id,
-                  positionX: 0.5,
-                  positionY: 0.84,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        const Divider(color: AppTheme.border),
-        const SizedBox(height: 14),
-        _sectionLabel('ENTRANCE / EXIT ANIMATIONS'),
-        const SizedBox(height: 8),
-        const Text(
-          'Enter',
-          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 5,
-          runSpacing: 5,
-          children: TextAnimationType.values.map((t) {
-            return _presetChip(
-              t.label,
-              clip.enterAnimation == t,
-              () => widget.controller.updateTextClip(
-                clip.id,
-                enterAnimation: t,
-              ),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 10),
-        const Text(
-          'Exit',
-          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 5,
-          runSpacing: 5,
-          children: TextAnimationType.values.map((t) {
-            return _presetChip(
-              t.label,
-              clip.exitAnimation == t,
-              () => widget.controller.updateTextClip(
-                clip.id,
-                exitAnimation: t,
-              ),
-            );
-          }).toList(),
-        ),
-        if (clip.hasAnimation) ...<Widget>[
-          const SizedBox(height: 8),
-          _labeledSlider(
-            label: 'Animation duration',
-            valueLabel: '${(clip.animationDurationMs / 1000).toStringAsFixed(2)}s',
-            value: clip.animationDurationMs / 1000.0,
-            min: 0.2,
-            max: 1.5,
-            onChangeStart: () => widget.controller.beginGesture(),
+            ],
+          ),
+          Slider(
+            value: clip.rotationDeg.clamp(-180.0, 180.0),
+            min: -180.0,
+            max: 180.0,
+            onChangeStart: (_) => widget.controller.beginGesture(),
             onChanged: (v) => widget.controller.updateTextClip(
               clip.id,
-              animationDurationMs: (v * 1000).round(),
+              rotationDeg: v,
               recordUndo: false,
             ),
-            onChangeEnd: () => widget.controller.endGesture(),
+            onChangeEnd: (_) => widget.controller.endGesture(),
           ),
+          const SizedBox(height: 12),
+          _sectionLabel('POSITION PRESETS (OR DRAG ON PREVIEW)'),
+          const SizedBox(height: 7),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _presetChip(
+                  'Top',
+                  clip.positionY < 0.25,
+                  () => widget.controller.updateTextClip(
+                    clip.id,
+                    positionX: 0.5,
+                    positionY: 0.14,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _presetChip(
+                  'Center',
+                  clip.positionY >= 0.35 && clip.positionY <= 0.65,
+                  () => widget.controller.updateTextClip(
+                    clip.id,
+                    positionX: 0.5,
+                    positionY: 0.5,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _presetChip(
+                  'Bottom',
+                  clip.positionY > 0.72,
+                  () => widget.controller.updateTextClip(
+                    clip.id,
+                    positionX: 0.5,
+                    positionY: 0.84,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const Divider(color: AppTheme.border),
+          const SizedBox(height: 14),
+          _sectionLabel('ENTRANCE / EXIT ANIMATIONS'),
+          const SizedBox(height: 8),
+          const Text(
+            'Enter',
+            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: TextAnimationType.values.map((t) {
+              return _presetChip(
+                t.label,
+                clip.enterAnimation == t,
+                () => widget.controller.updateTextClip(
+                  clip.id,
+                  enterAnimation: t,
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Exit',
+            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: TextAnimationType.values.map((t) {
+              return _presetChip(
+                t.label,
+                clip.exitAnimation == t,
+                () => widget.controller.updateTextClip(
+                  clip.id,
+                  exitAnimation: t,
+                ),
+              );
+            }).toList(),
+          ),
+          if (clip.hasAnimation) ...<Widget>[
+            const SizedBox(height: 8),
+            _labeledSlider(
+              label: 'Animation duration',
+              valueLabel:
+                  '${(clip.animationDurationMs / 1000).toStringAsFixed(2)}s',
+              value: clip.animationDurationMs / 1000.0,
+              min: 0.2,
+              max: 1.5,
+              onChangeStart: () => widget.controller.beginGesture(),
+              onChanged: (v) => widget.controller.updateTextClip(
+                clip.id,
+                animationDurationMs: (v * 1000).round(),
+                recordUndo: false,
+              ),
+              onChangeEnd: () => widget.controller.endGesture(),
+            ),
+          ],
         ],
         const SizedBox(height: 14),
         const Divider(color: AppTheme.border),
@@ -2234,7 +2392,11 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
   Widget _buildSubtitleInspector(CutkelProject project, SubtitleEntry sub) {
     if (_boundSubId != sub.id) {
       _boundSubId = sub.id;
-      _subTextCtrl.text = sub.text;
+      _subUndoSessionId = null;
+      _syncControllerText(_subTextCtrl, sub.text);
+    } else if (_subTextCtrl.text != sub.text) {
+      _subUndoSessionId = null;
+      _syncControllerText(_subTextCtrl, sub.text);
     }
     final style = project.subtitleStyle;
     final fonts = widget.controller.availableFonts;
@@ -2251,11 +2413,19 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
           textDirection: (style.isRtl ?? containsRtlCharacters(sub.text))
               ? TextDirection.rtl
               : TextDirection.ltr,
-          onChanged: (v) => widget.controller.updateSubtitleEntry(
-            sub.id,
-            text: v,
-            recordUndo: false,
-          ),
+          onChanged: (v) {
+            final shouldRecord = _subUndoSessionId != sub.id;
+            _subUndoSessionId = sub.id;
+            _subUndoCooldown?.cancel();
+            _subUndoCooldown = Timer(const Duration(milliseconds: 1400), () {
+              _subUndoSessionId = null;
+            });
+            widget.controller.updateSubtitleEntry(
+              sub.id,
+              text: v,
+              recordUndo: shouldRecord,
+            );
+          },
         ),
         const SizedBox(height: 12),
         Row(
@@ -2800,5 +2970,97 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
     return fixed
         .replaceFirst(RegExp(r'0+$'), '')
         .replaceFirst(RegExp(r'\.$'), '');
+  }
+}
+
+class _CustomChromaHexDialog extends StatefulWidget {
+  const _CustomChromaHexDialog({required this.initialHex});
+
+  final String initialHex;
+
+  @override
+  State<_CustomChromaHexDialog> createState() => _CustomChromaHexDialogState();
+}
+
+class _CustomChromaHexDialogState extends State<_CustomChromaHexDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialHex);
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  int? _parseHex(String raw) {
+    final cleaned = raw.trim().replaceFirst('#', '').replaceFirst('0x', '');
+    if (cleaned.length != 6) return null;
+    final val = int.tryParse(cleaned, radix: 16);
+    if (val == null) return null;
+    return 0xFF000000 | val;
+  }
+
+  void _submit() {
+    final parsed = _parseHex(_ctrl.text);
+    if (parsed == null) {
+      setState(() => _error = 'Enter 6 hex digits (e.g. 00FF00)');
+      return;
+    }
+    Navigator.of(context).pop(parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final previewArgb = _parseHex(_ctrl.text);
+    return KosmoricGlassDialog(
+      maxWidth: 340,
+      title: Text(context.l10n.edKeyColor),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: previewArgb != null
+                      ? Color(previewArgb)
+                      : AppTheme.elevated,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppTheme.borderStrong),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _ctrl,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    prefixText: '#',
+                    hintText: '00FF00',
+                    errorText: _error,
+                  ),
+                  onChanged: (_) => setState(() => _error = null),
+                  onSubmitted: (_) => _submit(),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.l10n.actionCancel),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(context.l10n.actionSave),
+        ),
+      ],
+    );
   }
 }

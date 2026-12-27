@@ -93,10 +93,19 @@ class CacheManager {
     return bytes;
   }
 
-  /// Computes total cache bytes across all projects and standalone tools cache.
+  /// Computes total clearable cache bytes across all projects and standalone
+  /// tools cache (excludes preserved `cache/cover.jpg` thumbnails so the
+  /// reported cache drops to `0 B` after [clearAllCaches]).
   Future<int> computeTotalCacheBytes(String projectsRoot) async {
     final rootDir = Directory(projectsRoot);
     if (!await rootDir.exists()) return 0;
+    const clearableSubdirs = <String>[
+      'thumbnails',
+      'waveforms',
+      'reversed',
+      'export_tmp',
+      'exports',
+    ];
     var bytes = 0;
     await for (final entry in rootDir.list(followLinks: false)) {
       if (entry is! Directory) continue;
@@ -109,9 +118,14 @@ class CacheManager {
       }
       final cacheDir = Directory(p.join(entry.path, 'cache'));
       if (!await cacheDir.exists()) continue;
-      await for (final f in cacheDir.list(recursive: true, followLinks: false)) {
-        if (f is File) {
-          bytes += await f.length();
+      for (final sub in clearableSubdirs) {
+        final subDir = Directory(p.join(cacheDir.path, sub));
+        if (!await subDir.exists()) continue;
+        await for (final f
+            in subDir.list(recursive: true, followLinks: false)) {
+          if (f is File) {
+            bytes += await f.length();
+          }
         }
       }
     }

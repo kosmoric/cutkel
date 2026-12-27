@@ -146,8 +146,55 @@ class CutkelLocalizations {
       _pick(en: 'Duration', ckb: 'ماوە', ar: 'المدة');
   String get deleteProjectTitle =>
       _pick(en: 'Delete Project?', ckb: 'سڕینەوەی پڕۆژە؟', ar: 'حذف المشروع؟');
+  String deleteProjectConfirm(String name) => _pick(
+        en: 'Remove "$name" and its local thumbnails/waveforms? Your original media files will NOT be deleted.',
+        ckb: 'سڕینەوەی "$name" و کاشە ناوخۆییەکانی؟ فایلە سەرەکییەکانت ناسڕێنەوە.',
+        ar: 'إزالة "$name" وملفات الذاكرة المؤقتة المحلية؟ لن يتم حذف ملفاتك الأصلية.',
+      );
   String get renameProjectTitle =>
       _pick(en: 'Rename Project', ckb: 'گۆڕینی ناوی پڕۆژە', ar: 'إعادة تسمية المشروع');
+  String get projectNameLabel =>
+      _pick(en: 'Project name', ckb: 'ناوی پڕۆژە', ar: 'اسم المشروع');
+  String get aspectRatioLabel =>
+      _pick(en: 'Aspect ratio', ckb: 'ڕێژەی شاشە', ar: 'نسبة العرض');
+  String get actionCreate =>
+      _pick(en: 'Create', ckb: 'دروستکردن', ar: 'إنشاء');
+  String get openFolder =>
+      _pick(en: 'Open Folder', ckb: 'کردنەوەی فۆڵدەر', ar: 'فتح المجلد');
+  String get cancelExport =>
+      _pick(en: 'Cancel Export', ckb: 'وەستاندنی هەناردەکردن', ar: 'إلغاء التصدير');
+  String get exportCompleteTitle =>
+      _pick(en: 'Export Complete', ckb: 'هەناردەکردن تەواوبوو', ar: 'اكتمل التصدير');
+  String get exportFormatLabel =>
+      _pick(en: 'Format', ckb: 'فۆرمات', ar: 'الصيغة');
+  String get toolReady => _pick(en: 'Ready', ckb: 'ئامادەیە', ar: 'جاهز');
+  String get toolChange => _pick(en: 'Change', ckb: 'گۆڕین', ar: 'تغيير');
+  String get toolSavedToDevice => _pick(
+        en: 'Saved to device',
+        ckb: 'پاشەکەوتکرا لە ئامێرەکە',
+        ar: 'تم الحفظ على الجهاز',
+      );
+  String copiedLink(String url) => _pick(
+        en: 'Copied $url',
+        ckb: 'کۆپیکرا: $url',
+        ar: 'تم النسخ: $url',
+      );
+  String get copyLinkTooltip =>
+      _pick(en: 'Copy link', ckb: 'کۆپیکردنی بەستەر', ar: 'نسخ الرابط');
+  String get recalculateStorageTooltip => _pick(
+        en: 'Recalculate storage',
+        ckb: 'هەژمارکردنەوەی بیرگە',
+        ar: 'إعادة حساب التخزين',
+      );
+  String get collapseSidebar =>
+      _pick(en: 'Collapse sidebar', ckb: 'بچووککردنەوەی پەڕەکە', ar: 'طي الشريط الجانبي');
+  String get expandSidebar =>
+      _pick(en: 'Expand sidebar', ckb: 'فراوانکردنی پەڕەکە', ar: 'توسيع الشريط الجانبي');
+  String noProjectsMatch(String query) => _pick(
+        en: 'No projects match "$query"',
+        ckb: 'هیچ پڕۆژەیەک نەدۆزرایەوە بۆ "$query"',
+        ar: 'لا توجد مشاريع تطابق "$query"',
+      );
 
   // Home Quick Tools Short Labels
   String get quickTrimShort => _pick(en: 'Quick Trim', ckb: 'بڕینی خێرا', ar: 'قص سريع');
@@ -247,6 +294,7 @@ class CutkelLocalizations {
   String get edReorder => _pick(en: 'Reorder', ckb: 'ڕیزکردن', ar: 'ترتيب');
   String get edKeyframe => _pick(en: 'Keyframe', ckb: 'کیفرەیم', ar: 'إطار مفتاحي');
   String get edFreeze => _pick(en: 'Freeze', ckb: 'وەستاندن', ar: 'تجميد');
+  String get edSnapshot => _pick(en: 'Snapshot', ckb: 'وێنەگرتن', ar: 'لقطة');
   String get edReverse => _pick(en: 'Reverse', ckb: 'پێچەوانە', ar: 'عكس');
   String get edReversed => _pick(en: 'Reversed', ckb: 'پێچەوانەکراو', ar: 'معكوس');
   String get edDetach => _pick(en: 'Detach', ckb: 'جیاکردنەوە', ar: 'فصل الصوت');

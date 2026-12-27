@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -33,7 +34,6 @@ class MobileEditorShell extends StatefulWidget {
     required this.onBack,
     required this.onExport,
     required this.onOpenMediaSheet,
-    required this.onOpenVoiceover,
     this.onOpenTtsForTextClip,
   });
 
@@ -43,7 +43,6 @@ class MobileEditorShell extends StatefulWidget {
   final VoidCallback onBack;
   final VoidCallback onExport;
   final void Function(int tab) onOpenMediaSheet;
-  final VoidCallback onOpenVoiceover;
   final void Function(TextClip clip)? onOpenTtsForTextClip;
 
   @override
@@ -54,7 +53,28 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
   MobileToolKind? _activeTool;
   String? _transitionClipId;
   bool _fullscreen = false;
-  final String _resPill = '1080p';
+
+  bool _requiresSelection(MobileToolKind kind) => switch (kind) {
+        MobileToolKind.ratio ||
+        MobileToolKind.canvas ||
+        MobileToolKind.adjust ||
+        MobileToolKind.subtitles ||
+        MobileToolKind.transition =>
+          false,
+        _ => true,
+      };
+
+  @override
+  void didUpdateWidget(covariant MobileEditorShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.editorState.selection != null &&
+        widget.editorState.selection == null &&
+        _activeTool != null &&
+        _requiresSelection(_activeTool!)) {
+      _activeTool = null;
+      _transitionClipId = null;
+    }
+  }
 
   void _openTool(MobileToolKind kind, {String? transitionClipId}) {
     setState(() {
@@ -132,6 +152,8 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
         _openTool(MobileToolKind.keyframe);
       case 'freeze':
         unawaited(widget.controller.freezeFrameAtPlayhead(playhead));
+      case 'snapshot':
+        unawaited(widget.controller.saveSnapshotAtPlayhead(playhead));
       case 'reverse':
         if (sel != null && sel.track == TrackKind.video) {
           unawaited(widget.controller.toggleReverseVideoClip(sel.clipId));
@@ -187,7 +209,7 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
             color: AppTheme.background,
             child: SafeArea(
               bottom: false,
-              child: _buildTopBar(),
+              child: _buildTopBar(project),
             ),
           ),
 
@@ -349,7 +371,7 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
     );
   }
 
-  Widget _buildTopBar() {
+  Widget _buildTopBar(CutkelProject project) {
     return SizedBox(
       height: 48,
       child: Padding(
@@ -376,12 +398,12 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                 tint: AppTheme.glassSurface,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(7),
-                  onTap: widget.onExport,
+                  onTap: () => _openTool(MobileToolKind.ratio),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     child: Center(
                       child: Text(
-                        _resPill,
+                        project.aspectRatioLabel,
                         style: AppTheme.monoStyle.copyWith(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -424,7 +446,7 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
     CutkelProject project,
     SelectedClipRef? sel,
   ) {
-    final totalMs = project.videoDurationMs;
+    final totalMs = math.max(project.videoDurationMs, project.timelineExtentMs);
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 12),

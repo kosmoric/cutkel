@@ -310,6 +310,14 @@ class MediaToolsService {
     );
   }
 
+  static String _videoMimeForExt(String ext) => switch (ext.toLowerCase()) {
+        'mov' => 'video/quicktime',
+        'mkv' => 'video/x-matroska',
+        'webm' => 'video/webm',
+        'avi' => 'video/x-msvideo',
+        _ => 'video/mp4',
+      };
+
   // ---------------------------------------------------------------------------
   // C1) Quick Trim (Fast Lossless `-c copy` OR Frame-Exact Re-encode)
   // ---------------------------------------------------------------------------
@@ -388,7 +396,7 @@ class MediaToolsService {
     return ToolOutputResult(
       outputPath: res.outputPath,
       fileName: '$baseName.$safeExt',
-      mimeType: 'video/mp4',
+      mimeType: _videoMimeForExt(safeExt),
       outputBytes: res.fileSizeBytes,
       originalBytes: originalBytes,
       durationMs: spanMs,
@@ -497,7 +505,7 @@ class MediaToolsService {
     return ToolOutputResult(
       outputPath: res.outputPath,
       fileName: '$baseName.$ext',
-      mimeType: 'video/mp4',
+      mimeType: _videoMimeForExt(ext),
       outputBytes: res.fileSizeBytes,
       originalBytes: originalBytes,
       durationMs: asset.durationMs,

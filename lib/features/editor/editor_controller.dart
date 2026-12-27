@@ -148,9 +148,17 @@ class EditorSessionController extends ChangeNotifier {
 
   Timer? _saveDebounce;
   Timer? _periodicAutoSave;
+  Future<void>? _pendingSave;
   bool _isDirty = false;
+  bool get isDirty => _isDirty;
   bool _gestureUndoPushed = false;
   bool _disposed = false;
+
+  void _onLutCacheUpdated() {
+    if (!_disposed && _state != null) {
+      notifyListeners();
+    }
+  }
 
   Future<void> load() async {
     _loading = true;
@@ -158,6 +166,7 @@ class EditorSessionController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      ColorAdjustments.addLutCacheListener(_onLutCacheUpdated);
       await _fontManager.initialize();
       final project = await _repo.loadProject(projectId);
       final dir = await _repo.projectDirectoryPath(projectId);
@@ -202,6 +211,20 @@ class EditorSessionController extends ChangeNotifier {
         if (shouldMakeCover) coverScheduled = true;
         if (needsThumbs || needsWave || shouldMakeCover) {
           unawaited(_extractAssetCache(asset, generateCover: shouldMakeCover));
+        }
+      }
+      for (final clip in project.videoClips) {
+        if (clip.colorAdjustments.hasLut) {
+          unawaited(
+            ColorAdjustments.preloadLutPreview(clip.colorAdjustments.lutPath),
+          );
+        }
+      }
+      for (final clip in project.overlayClips) {
+        if (clip.colorAdjustments.hasLut) {
+          unawaited(
+            ColorAdjustments.preloadLutPreview(clip.colorAdjustments.lutPath),
+          );
         }
       }
       unawaited(_ensureReversedCachesForProject());
@@ -277,29 +300,38 @@ class EditorSessionController extends ChangeNotifier {
     });
   }
 
-  Future<void> saveNow() async {
+  Future<void> saveNow({bool notify = true}) {
     _saveDebounce?.cancel();
-    final s = _state;
-    if (s == null || _disposed) return;
-    _state = s.copyWith(isSaving: true);
-    notifyListeners();
-    try {
-      await _repo.saveProject(s.project);
-      _isDirty = false;
-      if (!_disposed && _state != null) {
-        _state = _state!.copyWith(
-          isSaving: false,
-          lastSavedAt: DateTime.now(),
-        );
+    final snapshot = _state?.project;
+    if (snapshot == null) return Future<void>.value();
+
+    final prev = _pendingSave ?? Future<void>.value();
+    final next = prev.catchError((_) {}).then((_) async {
+      final currentProject = _state?.project ?? snapshot;
+      if (notify && !_disposed && _state != null) {
+        _state = _state!.copyWith(isSaving: true);
         notifyListeners();
       }
-    } catch (e) {
-      _logger.error('Editor', 'Autosave failed: $e');
-      if (!_disposed && _state != null) {
-        _state = _state!.copyWith(isSaving: false);
-        notifyListeners();
+      try {
+        await _repo.saveProject(currentProject);
+        _isDirty = false;
+        if (notify && !_disposed && _state != null) {
+          _state = _state!.copyWith(
+            isSaving: false,
+            lastSavedAt: DateTime.now(),
+          );
+          notifyListeners();
+        }
+      } catch (e) {
+        _logger.error('Editor', 'Autosave failed: $e');
+        if (notify && !_disposed && _state != null) {
+          _state = _state!.copyWith(isSaving: false);
+          notifyListeners();
+        }
       }
-    }
+    });
+    _pendingSave = next;
+    return next;
   }
 
   void clearMessages() {
@@ -1070,13 +1102,16 @@ class EditorSessionController extends ChangeNotifier {
       final lutsDir = Directory(p.join(s.projectDir, 'luts'));
       await lutsDir.create(recursive: true);
       final rawName = p.basename(pickedPath);
-      final cleanName = rawName.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_').trim();
+      final cleanName = rawName
+          .replaceAll(RegExp(r'''[<>:"/\\|?*';,\[\]]'''), '_')
+          .trim();
       final shortId = _uuid.v4().substring(0, 8);
       final destPath = p.join(
         lutsDir.path,
         '${shortId}_${cleanName.isEmpty ? 'lut.cube' : cleanName}',
       );
       await srcFile.copy(destPath);
+      await ColorAdjustments.preloadLutPreview(destPath);
 
       final current = _state;
       if (current == null || _disposed) return;
@@ -1272,7 +1307,10 @@ class EditorSessionController extends ChangeNotifier {
         final seekMs = useRev
             ? (rawSeek - slot.clip.sourceInMs)
                 .clamp(0, slot.clip.sourceDurationMs)
-            : rawSeek;
+            : (slot.clip.isReversed
+                ? (slot.clip.sourceOutMs - (rawSeek - slot.clip.sourceInMs))
+                    .clamp(slot.clip.sourceInMs, slot.clip.sourceOutMs)
+                : rawSeek);
         final mediaDir = Directory(p.join(s.projectDir, 'media'));
         await mediaDir.create(recursive: true);
         final outPath = p.join(
@@ -1362,12 +1400,15 @@ class EditorSessionController extends ChangeNotifier {
       final seekMs = useRev
           ? (rawSeek - slot.clip.sourceInMs)
               .clamp(0, slot.clip.sourceDurationMs)
-          : rawSeek;
+          : (slot.clip.isReversed
+              ? (slot.clip.sourceOutMs - (rawSeek - slot.clip.sourceInMs))
+                  .clamp(slot.clip.sourceInMs, slot.clip.sourceOutMs)
+              : rawSeek);
 
       final vfParts = <String>[
-        if (!slot.clip.transform.isIdentity) slot.clip.transform.toFfmpegFilter(),
         if (!slot.clip.colorAdjustments.isNeutral)
           slot.clip.colorAdjustments.toFfmpegFilter(),
+        if (!slot.clip.transform.isIdentity) slot.clip.transform.toFfmpegFilter(),
       ].where((x) => x.isNotEmpty).join(',');
 
       await _ffmpeg.extractFullFramePng(
@@ -1963,6 +2004,7 @@ class EditorSessionController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    ColorAdjustments.removeLutCacheListener(_onLutCacheUpdated);
     _saveDebounce?.cancel();
     _periodicAutoSave?.cancel();
     super.dispose();

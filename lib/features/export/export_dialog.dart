@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/errors/cutkel_exception.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/timecode_formatter.dart';
 import '../../domain/ffmpeg/ffmpeg_filtergraph_builder.dart';
@@ -16,6 +17,22 @@ import '../../services/ffmpeg/ffmpeg_executor.dart';
 import '../../services/providers.dart';
 import '../../services/storage/settings_models.dart';
 import '../shared/glass_widgets.dart';
+
+/// Sanitizes a user-entered export filename stem so invalid path separators
+/// or reserved characters never break export paths on Windows/Linux/Android.
+String sanitizeExportFileBaseName(String rawName) {
+  var baseName = rawName.trim();
+  for (final oldExt in const <String>['.mp4', '.gif', '.mp3', '.wav']) {
+    if (baseName.toLowerCase().endsWith(oldExt)) {
+      baseName = baseName.substring(0, baseName.length - oldExt.length);
+    }
+  }
+  baseName = baseName
+      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+      .replaceAll(RegExp(r'^\.+|\.+$'), '')
+      .trim();
+  return baseName.isEmpty ? 'cutkel_export' : baseName;
+}
 
 Future<void> showExportDialog({
   required BuildContext context,
@@ -132,7 +149,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
           const SizedBox(width: 9),
           Flexible(
             child: Text(
-              'Export ${_settings.format.label}',
+              '${context.l10n.actionExport} ${_settings.format.label}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -200,7 +217,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
           ),
 
         // Format Selector (Gliding Glass Pill)
-        _label('Format'),
+        _label(context.l10n.exportFormatLabel),
         const SizedBox(height: 7),
         GlidingGlassSegmentedControl<ExportFormat>(
           enableBlur: false,
@@ -567,17 +584,17 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        const Row(
+        Row(
           children: <Widget>[
-            Icon(
+            const Icon(
               Icons.check_circle_outline,
               color: AppTheme.textPrimary,
               size: 22,
             ),
-            SizedBox(width: 9),
+            const SizedBox(width: 9),
             Text(
-              'Export Complete',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              context.l10n.exportCompleteTitle,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -637,17 +654,18 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
   }
 
   List<Widget> _buildActions(bool canExport) {
+    final l10n = context.l10n;
     if (_result != null) {
       if (Platform.isAndroid) {
         return <Widget>[
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Done'),
+            child: Text(l10n.actionDone),
           ),
           OutlinedButton.icon(
             onPressed: () => _shareExport(_result!),
             icon: const Icon(Icons.share_outlined, size: 16),
-            label: const Text('Share'),
+            label: Text(l10n.actionShare),
           ),
           FilledButton.icon(
             onPressed:
@@ -662,7 +680,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
                     ),
                   )
                 : const Icon(Icons.download_outlined, size: 16),
-            label: const Text('Save to Device'),
+            label: Text(l10n.actionSaveToDevice),
           ),
         ];
       }
@@ -670,11 +688,11 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
         OutlinedButton.icon(
           onPressed: () => _openFolder(p.dirname(_result!.outputPath)),
           icon: const Icon(Icons.folder_outlined, size: 16),
-          label: const Text('Open Folder'),
+          label: Text(l10n.openFolder),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Done'),
+          child: Text(l10n.actionDone),
         ),
       ];
     }
@@ -683,7 +701,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
       return <Widget>[
         OutlinedButton(
           onPressed: () => _cancelToken?.cancel(),
-          child: const Text('Cancel Export'),
+          child: Text(l10n.cancelExport),
         ),
       ];
     }
@@ -691,14 +709,14 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
     return <Widget>[
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
+        child: Text(l10n.actionCancel),
       ),
       TactileScale(
         enabled: canExport && _outputDir != null,
         child: FilledButton.icon(
           onPressed: canExport && _outputDir != null ? _startExport : null,
           icon: const Icon(Icons.ios_share, size: 16),
-          label: Text('Export ${_settings.format.label}'),
+          label: Text('${l10n.actionExport} ${_settings.format.label}'),
         ),
       ),
     ];
@@ -731,13 +749,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
     if (dir == null) return;
 
     final ext = _settings.format.extension;
-    final rawName = _fileNameCtrl.text.trim();
-    var baseName = rawName.isEmpty ? 'cutkel_export' : rawName;
-    for (final oldExt in <String>['.mp4', '.gif', '.mp3', '.wav']) {
-      if (baseName.toLowerCase().endsWith(oldExt)) {
-        baseName = baseName.substring(0, baseName.length - oldExt.length);
-      }
-    }
+    final baseName = sanitizeExportFileBaseName(_fileNameCtrl.text);
     final safeName = '$baseName.$ext';
     await Directory(dir).create(recursive: true);
     final outputPath = p.join(dir, safeName);
@@ -808,6 +820,7 @@ class _ExportDialogState extends ConsumerState<_ExportDialog> {
                   sourceInMs: clip.sourceInMs,
                   sourceOutMs: clip.sourceOutMs,
                   hasAudio: asset.hasAudio,
+                  cancelToken: cancelToken,
                 );
           final idx = updatedClips.indexWhere((c) => c.id == clip.id);
           if (idx >= 0) {

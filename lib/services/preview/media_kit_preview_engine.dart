@@ -36,6 +36,7 @@ class _VideoSlotPlayer {
   String? loadedClipId;
   String? loadedPath;
   bool configured = false;
+  String _lastAf = '';
 
   Future<void> ensureConfigured() async {
     if (configured) return;
@@ -44,6 +45,23 @@ class _VideoSlotPlayer {
     if (platform is NativePlayer) {
       await platform.setProperty('volume-max', '200');
       await platform.setProperty('keep-open', 'yes');
+    }
+  }
+
+  Future<void> applyAudioDsp({
+    required bool denoiseEnabled,
+    required bool normalizeAudio,
+  }) async {
+    await ensureConfigured();
+    final af = MediaKitPreviewEngine.buildPreviewAudioFilter(
+      denoiseEnabled: denoiseEnabled,
+      normalizeAudio: normalizeAudio,
+    );
+    if (af == _lastAf) return;
+    _lastAf = af;
+    final platform = player.platform;
+    if (platform is NativePlayer) {
+      await platform.setProperty('af', af);
     }
   }
 
@@ -116,6 +134,7 @@ class _AudioTrackPlayer {
   final Player player;
   String? loadedPath;
   bool configured = false;
+  String _lastAf = '';
 
   Future<void> ensureConfigured() async {
     if (configured) return;
@@ -125,6 +144,23 @@ class _AudioTrackPlayer {
       await platform.setProperty('vid', 'no');
       await platform.setProperty('vo', 'null');
       await platform.setProperty('volume-max', '200');
+    }
+  }
+
+  Future<void> applyAudioDsp({
+    required bool denoiseEnabled,
+    required bool normalizeAudio,
+  }) async {
+    await ensureConfigured();
+    final af = MediaKitPreviewEngine.buildPreviewAudioFilter(
+      denoiseEnabled: denoiseEnabled,
+      normalizeAudio: normalizeAudio,
+    );
+    if (af == _lastAf) return;
+    _lastAf = af;
+    final platform = player.platform;
+    if (platform is NativePlayer) {
+      await platform.setProperty('af', af);
     }
   }
 
@@ -175,6 +211,28 @@ class _NormalizedCropClipper extends CustomClipper<Rect> {
 class MediaKitPreviewEngine implements PreviewEngine {
   MediaKitPreviewEngine({LocalLogger? logger})
       : _logger = logger ?? LocalLogger();
+
+  /// Effective playable timeline duration (supports audio-only projects where
+  /// `videoClips` is empty so users can still scrub & preview Audio/TTS tracks).
+  static int effectiveDurationMs(CutkelProject project) =>
+      math.max(project.videoDurationMs, project.timelineExtentMs);
+
+  /// Builds the libmpv `af` filter chain matching FFmpeg Export's Audio DSP
+  /// (`denoiseEnabled` -> `highpass=f=80,afftdn=nf=-25`,
+  /// `normalizeAudio` -> `dynaudnorm=f=150:g=15`).
+  static String buildPreviewAudioFilter({
+    required bool denoiseEnabled,
+    required bool normalizeAudio,
+  }) {
+    final parts = <String>[];
+    if (denoiseEnabled) {
+      parts.add('lavfi=[highpass=f=80,afftdn=nf=-25]');
+    }
+    if (normalizeAudio) {
+      parts.add('lavfi=[dynaudnorm=f=150:g=15]');
+    }
+    return parts.join(',');
+  }
 
   final LocalLogger _logger;
 
@@ -460,7 +518,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
       await _overlayPool.remove(id)?.dispose();
     }
 
-    final maxMs = project.videoDurationMs;
+    final maxMs = effectiveDurationMs(project);
     if (maxMs > 0 && playheadMs.value > maxMs) {
       playheadMs.value = maxMs;
     }
@@ -487,7 +545,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
     final project = _project;
     final clamped = project == null
         ? (timelineMs < 0 ? 0 : timelineMs)
-        : timelineMs.clamp(0, project.videoDurationMs);
+        : timelineMs.clamp(0, effectiveDurationMs(project));
 
     playheadMs.value = clamped;
     if (project == null) return;
@@ -516,9 +574,11 @@ class MediaKitPreviewEngine implements PreviewEngine {
   Future<void> play() async {
     if (_disposed) return;
     final project = _project;
-    if (project == null || project.videoClips.isEmpty) return;
+    if (project == null) return;
+    final durationMs = effectiveDurationMs(project);
+    if (durationMs <= 0) return;
 
-    if (playheadMs.value >= project.videoDurationMs) {
+    if (playheadMs.value >= durationMs) {
       playheadMs.value = 0;
     }
 
@@ -558,7 +618,8 @@ class MediaKitPreviewEngine implements PreviewEngine {
   void _onTick(Duration elapsed) {
     if (_disposed || !isPlaying.value) return;
     final project = _project;
-    if (project == null || project.videoDurationMs <= 0) {
+    final durationMs = project == null ? 0 : effectiveDurationMs(project);
+    if (project == null || durationMs <= 0) {
       unawaited(pause());
       return;
     }
@@ -570,8 +631,8 @@ class MediaKitPreviewEngine implements PreviewEngine {
     if (deltaMs <= 0) return;
 
     final nextMs = playheadMs.value + deltaMs;
-    if (nextMs >= project.videoDurationMs) {
-      playheadMs.value = project.videoDurationMs;
+    if (nextMs >= durationMs) {
+      playheadMs.value = durationMs;
       unawaited(pause());
       return;
     }
@@ -593,7 +654,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
       return;
     }
     final project = _project;
-    if (project == null || project.videoClips.isEmpty) {
+    if (project == null || effectiveDurationMs(project) <= 0) {
       visualState.value = PreviewVisualState(
         hasContent: false,
         canvasBackground:
@@ -670,6 +731,10 @@ class MediaKitPreviewEngine implements PreviewEngine {
                   ? 0.0
                   : videoSlot.clip.effectiveVolume * fadeGain;
           await currentSlot.applyVolume(vol);
+          await currentSlot.applyAudioDsp(
+            denoiseEnabled: videoSlot.clip.denoiseEnabled,
+            normalizeAudio: videoSlot.clip.normalizeAudio,
+          );
 
           final rawSourceMs =
               frame.videoSourceTimeMs ?? videoSlot.clip.sourceInMs;
@@ -716,15 +781,21 @@ class MediaKitPreviewEngine implements PreviewEngine {
                 nextAsset.type == MediaAssetType.video &&
                 !nextAsset.isMissing &&
                 File(nextAsset.path).existsSync()) {
+              final nextUseRev = nextSlot.clip.hasValidReversedCache &&
+                  File(nextSlot.clip.reversedCachePath!).existsSync();
+              final nextPath =
+                  nextUseRev ? nextSlot.clip.reversedCachePath! : nextAsset.path;
+              final nextSeekMs = nextUseRev ? 0 : nextSlot.clip.sourceInMs;
               _preloadedNextClipId = nextSlot.clip.id;
               unawaited(
                 standbySlot
-                    .openIfNeeded(nextSlot.clip.id, nextAsset.path)
-                    .then(
-                      (_) => standbySlot.player.seek(
-                        Duration(milliseconds: nextSlot.clip.sourceInMs),
-                      ),
-                    ),
+                    .openIfNeeded(nextSlot.clip.id, nextPath)
+                    .then((_) {
+                  if (_disposed) return null;
+                  return standbySlot.player.seek(
+                    Duration(milliseconds: nextSeekMs),
+                  );
+                }).catchError((_) {}),
               );
             }
           }
@@ -805,6 +876,10 @@ class MediaKitPreviewEngine implements PreviewEngine {
             ? 0.0
             : activeAudio.clip.effectiveVolume * audioFadeGain;
         await playerWrap.applyVolume(vol);
+        await playerWrap.applyAudioDsp(
+          denoiseEnabled: activeAudio.clip.denoiseEnabled,
+          normalizeAudio: activeAudio.clip.normalizeAudio,
+        );
 
         final driftMs = (playerWrap.player.state.position.inMilliseconds -
                 activeAudio.sourceTimeMs)

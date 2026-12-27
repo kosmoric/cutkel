@@ -100,38 +100,67 @@ Future<void> promptRenameProject(
   WidgetRef ref,
   ProjectSummary summary,
 ) async {
-  final ctrl = TextEditingController(text: summary.name);
-  final confirmed = await showKosmoricDialog<bool>(
+  final nextName = await showKosmoricDialog<String>(
     context: context,
-    builder: (dialogCtx) => KosmoricGlassDialog(
+    builder: (_) => _RenameHubProjectDialog(initialName: summary.name),
+  );
+
+  if (nextName != null && nextName.trim().isNotEmpty && context.mounted) {
+    await ref
+        .read(projectListProvider.notifier)
+        .renameProject(summary.id, nextName.trim());
+  }
+}
+
+class _RenameHubProjectDialog extends StatefulWidget {
+  const _RenameHubProjectDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_RenameHubProjectDialog> createState() =>
+      _RenameHubProjectDialogState();
+}
+
+class _RenameHubProjectDialogState extends State<_RenameHubProjectDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialName);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.of(context).pop(_ctrl.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return KosmoricGlassDialog(
       maxWidth: 380,
-      title: const Text('Rename Project'),
+      title: Text(l10n.renameProjectTitle),
       content: TextField(
-        controller: ctrl,
+        controller: _ctrl,
         autofocus: true,
-        onSubmitted: (_) => Navigator.of(dialogCtx).pop(true),
+        onSubmitted: (_) => _submit(),
       ),
       actions: <Widget>[
         TextButton(
-          onPressed: () => Navigator.of(dialogCtx).pop(false),
-          child: const Text('Cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.actionCancel),
         ),
         TactileScale(
           child: FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Rename'),
+            onPressed: _submit,
+            child: Text(l10n.actionRename),
           ),
         ),
       ],
-    ),
-  );
-
-  if (confirmed == true && ctrl.text.trim().isNotEmpty && context.mounted) {
-    await ref
-        .read(projectListProvider.notifier)
-        .renameProject(summary.id, ctrl.text.trim());
+    );
   }
-  ctrl.dispose();
 }
 
 Future<void> promptDuplicateProject(
@@ -160,26 +189,29 @@ Future<void> promptDeleteProject(
 ) async {
   final confirmed = await showKosmoricDialog<bool>(
     context: context,
-    builder: (dialogCtx) => KosmoricGlassDialog(
-      maxWidth: 390,
-      title: const Text('Delete Project?'),
-      content: Text(
-        'Remove "${summary.name}" and its local thumbnails/waveforms? Your original media files will NOT be deleted.',
-        style: Theme.of(dialogCtx).textTheme.bodySmall,
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(dialogCtx).pop(false),
-          child: const Text('Cancel'),
+    builder: (dialogCtx) {
+      final l10n = dialogCtx.l10n;
+      return KosmoricGlassDialog(
+        maxWidth: 390,
+        title: Text(l10n.deleteProjectTitle),
+        content: Text(
+          l10n.deleteProjectConfirm(summary.name),
+          style: Theme.of(dialogCtx).textTheme.bodySmall,
         ),
-        TactileScale(
-          child: FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Delete'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(l10n.actionCancel),
           ),
-        ),
-      ],
-    ),
+          TactileScale(
+            child: FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: Text(l10n.actionDelete),
+            ),
+          ),
+        ],
+      );
+    },
   );
 
   if (confirmed == true && context.mounted) {
@@ -1093,13 +1125,16 @@ Widget _projectMenu({
       if (value == 'duplicate') onDuplicate();
       if (value == 'delete') onDelete();
     },
-    itemBuilder: (context) => const <PopupMenuEntry<String>>[
-      PopupMenuItem(value: 'open', child: Text('Open')),
-      PopupMenuItem(value: 'rename', child: Text('Rename')),
-      PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
-      PopupMenuDivider(),
-      PopupMenuItem(value: 'delete', child: Text('Delete')),
-    ],
+    itemBuilder: (context) {
+      final l10n = context.l10n;
+      return <PopupMenuEntry<String>>[
+        PopupMenuItem(value: 'open', child: Text(l10n.actionOpen)),
+        PopupMenuItem(value: 'rename', child: Text(l10n.actionRename)),
+        PopupMenuItem(value: 'duplicate', child: Text(l10n.actionDuplicate)),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: 'delete', child: Text(l10n.actionDelete)),
+      ];
+    },
   );
 }
 
@@ -1152,17 +1187,18 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
     final customValid = cw >= 1 && ch >= 1;
     final canCreate = _selectedRatio != AspectRatioPreset.custom || customValid;
 
+    final l10n = context.l10n;
     return KosmoricGlassDialog(
       maxWidth: 430,
       insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
-      title: const Text('New Project'),
+      title: Text(l10n.actionNewProject),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              'Project name',
+              l10n.projectNameLabel,
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -1179,7 +1215,7 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
                 Text(
-                  'Aspect ratio',
+                  l10n.aspectRatioLabel,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 Text(
@@ -1314,13 +1350,13 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(null),
-          child: const Text('Cancel'),
+          child: Text(l10n.actionCancel),
         ),
         TactileScale(
           enabled: canCreate,
           child: FilledButton(
             onPressed: canCreate ? _submit : null,
-            child: const Text('Create'),
+            child: Text(l10n.actionCreate),
           ),
         ),
       ],
