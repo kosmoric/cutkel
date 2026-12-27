@@ -107,6 +107,44 @@ class KosmoricGlass extends StatelessWidget {
   }
 }
 
+/// Subtle dark frosted-glass inner highlight pill (`white 10%` fill + crisp
+/// `1px` specular gradient border from `white 24%` top to `white 8%` bottom)
+/// matching Scankel's calm monochrome glass aesthetic without solid white glare.
+class KosmoricFrostedPill extends StatelessWidget {
+  const KosmoricFrostedPill({
+    super.key,
+    this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(999)),
+    this.padding,
+  });
+
+  final Widget? child;
+  final BorderRadius borderRadius;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: CustomPaint(
+        foregroundPainter: _SpecularGlassBorderPainter(
+          borderRadius: borderRadius,
+          topColor: AppTheme.glassPillBorderTop,
+          bottomColor: AppTheme.glassPillBorderBottom,
+          strokeWidth: 1.0,
+          topEdgeOnly: false,
+          bottomEdgeOnly: false,
+        ),
+        child: Container(
+          padding: padding,
+          color: AppTheme.glassPillFill,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 class _SpecularGlassBorderPainter extends CustomPainter {
   const _SpecularGlassBorderPainter({
     required this.borderRadius,
@@ -283,6 +321,7 @@ class GlidingGlassSegmentedControl<T> extends StatefulWidget {
     this.fontSize = 11.5,
     this.subtitleFontSize = 9.5,
     this.enableBlur = true,
+    this.frostedThumb = false,
   });
 
   final List<GlidingSegment<T>> segments;
@@ -296,6 +335,7 @@ class GlidingGlassSegmentedControl<T> extends StatefulWidget {
   final double fontSize;
   final double subtitleFontSize;
   final bool enableBlur;
+  final bool frostedThumb;
 
   @override
   State<GlidingGlassSegmentedControl<T>> createState() =>
@@ -362,7 +402,13 @@ class _GlidingGlassSegmentedControlState<T>
     if (count == 0) return const SizedBox.shrink();
 
     final selectedIdx = _resolveSelectedIndex();
-    final innerRadius = math.max(4.0, widget.borderRadius - 2.5);
+    final innerRadius = widget.borderRadius >= 100
+        ? 999.0
+        : math.max(4.0, widget.borderRadius - 2.5);
+    final activeFg =
+        widget.frostedThumb ? AppTheme.textPrimary : AppTheme.onAccent;
+    final inactiveFg =
+        widget.frostedThumb ? AppTheme.glassInactiveIcon : AppTheme.textPrimary;
 
     return KosmoricGlass(
       borderRadius: BorderRadius.circular(widget.borderRadius),
@@ -400,19 +446,23 @@ class _GlidingGlassSegmentedControlState<T>
                   ),
                 );
               },
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: AppTheme.accent,
-                  borderRadius: BorderRadius.circular(innerRadius),
-                  boxShadow: const <BoxShadow>[
-                    BoxShadow(
-                      color: Color(0x38000000),
-                      blurRadius: 8,
-                      offset: Offset(0, 2),
+              child: widget.frostedThumb
+                  ? KosmoricFrostedPill(
+                      borderRadius: BorderRadius.circular(innerRadius),
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: AppTheme.accent,
+                        borderRadius: BorderRadius.circular(innerRadius),
+                        boxShadow: const <BoxShadow>[
+                          BoxShadow(
+                            color: Color(0x38000000),
+                            blurRadius: 8,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
-                ),
-              ),
             ),
           ),
 
@@ -445,20 +495,20 @@ class _GlidingGlassSegmentedControlState<T>
                               fontWeight: isSelected
                                   ? FontWeight.w600
                                   : FontWeight.w500,
-                              color: isSelected
-                                  ? AppTheme.onAccent
-                                  : AppTheme.textPrimary,
+                              color: isSelected ? activeFg : inactiveFg,
                             ),
-                            child: Text(seg.label, maxLines: 1),
+                            child: Text(
+                              seg.label,
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
                           ),
                           if (seg.trailingIcon != null) ...<Widget>[
                             const SizedBox(width: 2),
                             Icon(
                               seg.trailingIcon,
                               size: 14,
-                              color: isSelected
-                                  ? AppTheme.onAccent
-                                  : AppTheme.textMuted,
+                              color: isSelected ? activeFg : AppTheme.textMuted,
                             ),
                           ],
                         ],
@@ -476,7 +526,7 @@ class _GlidingGlassSegmentedControlState<T>
                             fontSize: widget.subtitleFontSize,
                             fontWeight: FontWeight.w400,
                             color: isSelected
-                                ? AppTheme.onAccent.withValues(alpha: 0.82)
+                                ? activeFg.withValues(alpha: 0.82)
                                 : AppTheme.textMuted,
                           ),
                           child: Text(seg.subtitle!, maxLines: 1),

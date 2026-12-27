@@ -18,6 +18,7 @@ import 'package:cutkel/features/editor/mobile/mobile_tool_panel.dart';
 import 'package:cutkel/features/editor/widgets/clip_inspector.dart';
 import 'package:cutkel/features/export/export_dialog.dart';
 import 'package:cutkel/features/projects/projects_controller.dart';
+import 'package:cutkel/features/settings/settings_screen.dart';
 import 'package:cutkel/features/shared/glass_widgets.dart';
 import 'package:cutkel/features/tools/media_tools_logic.dart';
 import 'package:cutkel/features/tools/tools_hub_view.dart';
@@ -275,7 +276,7 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.3.0 · MIT License'), findsOneWidget);
+    expect(find.text('v1.3.1 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -1034,7 +1035,7 @@ void main() {
 
   testWidgets('Tools Hub lists flagship compressors & quick tools without Video to GIF',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -1048,6 +1049,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('Tools'), findsOneWidget);
+    expect(find.text('Offline Tools'), findsNothing);
+    expect(find.text('LOCAL FFMPEG'), findsNothing);
+    expect(find.text('All'), findsOneWidget);
+    expect(find.text('Compress'), findsOneWidget);
+    expect(find.text('Quick Edit'), findsOneWidget);
+    expect(find.text('Audio'), findsOneWidget);
+    expect(find.text('Audio & Conv'), findsNothing);
     expect(find.text('Compress Video'), findsOneWidget);
     expect(find.text('Compress Image'), findsOneWidget);
     expect(find.text('Quick Trim'), findsOneWidget);
@@ -1055,6 +1064,43 @@ void main() {
     expect(find.textContaining('Video to GIF'), findsNothing);
     expect(find.textContaining('GIF'), findsNothing);
     expect(MediaToolKind.values.length, 11);
+  });
+
+  testWidgets('SettingsScreen hides FFMPEG ENGINE card on Android mode',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          projectRepositoryProvider.overrideWithValue(
+            LocalProjectRepository(
+              rootOverridePath: r'C:\Cutkel\build\test_tmp',
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(
+              embedded: true,
+              bottomClearance: 108,
+              showFfmpegEngineOverride: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
+    expect(find.text('ABOUT'), findsOneWidget);
+    expect(find.text('MORE BY KOSMORIC'), findsOneWidget);
+    expect(find.text('FFMPEG ENGINE'), findsNothing);
+    expect(find.text('Select ffmpeg Binary'), findsNothing);
   });
 
   test('Image Compressor & Video Compressor tier and target-size logic are deterministic',

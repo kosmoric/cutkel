@@ -24,12 +24,17 @@ class SettingsScreen extends ConsumerStatefulWidget {
     super.key,
     this.embedded = false,
     this.bottomClearance = 24,
+    this.showFfmpegEngineOverride,
   });
 
   /// When true, Settings is embedded as Tab 3 inside Cutkel's 4-tab shell
   /// (hides the back arrow and respects floating dock clearance).
   final bool embedded;
   final double bottomClearance;
+
+  /// Optional test/layout override for desktop-only FFmpeg Engine diagnostics.
+  /// Defaults to `Platform.isWindows || Platform.isLinux` (hidden on Android).
+  final bool? showFfmpegEngineOverride;
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -135,9 +140,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final showFfmpegEngine = widget.showFfmpegEngineOverride ??
+        (Platform.isWindows || Platform.isLinux);
     final settingsAsync = ref.watch(settingsProvider);
-    final ffmpegAsync = ref.watch(ffmpegStatusProvider);
+    final ffmpegAsync =
+        showFfmpegEngine ? ref.watch(ffmpegStatusProvider) : null;
     final settings = settingsAsync.asData?.value ?? const CutkelSettings();
+    final safeBottom = widget.embedded ? MediaQuery.paddingOf(context).bottom : 0.0;
 
     final body = Column(
       children: <Widget>[
@@ -151,7 +160,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
                 24,
                 MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
-                widget.bottomClearance,
+                widget.bottomClearance + safeBottom,
               ),
               child: Center(
                 child: ConstrainedBox(
@@ -175,45 +184,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       _sectionHeader('MORE BY KOSMORIC'),
                       const SizedBox(height: 10),
                       _buildMoreByKosmoricCard(),
-                      const SizedBox(height: 28),
 
-                      // 4. FFMPEG ENGINE (local diagnostics)
-                      _sectionHeader('FFMPEG ENGINE'),
-                      const SizedBox(height: 10),
-                      ffmpegAsync.when(
-                        loading: () => _cardContainer(
-                          child: const Row(
-                            children: <Widget>[
-                              SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: AppTheme.accent,
+                      // 4. FFMPEG ENGINE (Desktop only — hidden on Android where FFmpegKit is embedded)
+                      if (showFfmpegEngine && ffmpegAsync != null) ...<Widget>[
+                        const SizedBox(height: 28),
+                        _sectionHeader('FFMPEG ENGINE'),
+                        const SizedBox(height: 10),
+                        ffmpegAsync.when(
+                          loading: () => _cardContainer(
+                            child: const Row(
+                              children: <Widget>[
+                                SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppTheme.accent,
+                                  ),
                                 ),
-                              ),
-                              SizedBox(width: 12),
-                              Text(
-                                'Checking local FFmpeg binaries...',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: AppTheme.textSecondary,
+                                SizedBox(width: 12),
+                                Text(
+                                  'Checking local FFmpeg binaries...',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: AppTheme.textSecondary,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        error: (e, _) => _cardContainer(
-                          child: Text(
-                            e.toString(),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textSecondary,
+                              ],
                             ),
                           ),
+                          error: (e, _) => _cardContainer(
+                            child: Text(
+                              e.toString(),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          ),
+                          data: (status) => _buildFfmpegCard(status, settings),
                         ),
-                        data: (status) => _buildFfmpegCard(status, settings),
-                      ),
+                      ],
                     ],
                   ),
                 ),

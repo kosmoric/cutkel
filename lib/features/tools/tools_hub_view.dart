@@ -106,43 +106,16 @@ class _ToolsHubViewState extends State<ToolsHubView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      const Flexible(
-                        child: Text(
-                          'Offline Tools',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: -0.4,
-                            color: AppTheme.textPrimary,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2.5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.elevated,
-                          borderRadius: BorderRadius.circular(5),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        child: const Text(
-                          'LOCAL FFMPEG',
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.7,
-                            color: AppTheme.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const Text(
+                    'Tools',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.4,
+                      color: AppTheme.textPrimary,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   SizedBox(
@@ -151,7 +124,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                       controller: _searchCtrl,
                       onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
-                        hintText: 'Search offline tools...',
+                        hintText: 'Search tools...',
                         prefixIcon: const Icon(
                           Icons.search,
                           size: 17,
@@ -174,35 +147,53 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  GlidingGlassSegmentedControl<MediaToolCategory>(
-                    enableBlur: false,
-                    borderRadius: 9,
-                    padding: const EdgeInsets.all(3),
-                    segmentPadding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 7,
-                    ),
-                    fontSize: 11,
-                    selectedValue: _category,
-                    onSelected: (cat) => setState(() => _category = cat),
-                    segments: const <GlidingSegment<MediaToolCategory>>[
-                      GlidingSegment<MediaToolCategory>(
-                        value: MediaToolCategory.all,
-                        label: 'All',
-                      ),
-                      GlidingSegment<MediaToolCategory>(
-                        value: MediaToolCategory.compress,
-                        label: 'Compress',
-                      ),
-                      GlidingSegment<MediaToolCategory>(
-                        value: MediaToolCategory.quickEdit,
-                        label: 'Quick Edit',
-                      ),
-                      GlidingSegment<MediaToolCategory>(
-                        value: MediaToolCategory.audioConvert,
-                        label: 'Audio & Conv',
-                      ),
-                    ],
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minWidth: constraints.maxWidth,
+                          ),
+                          child: IntrinsicWidth(
+                            child: GlidingGlassSegmentedControl<
+                                MediaToolCategory>(
+                              enableBlur: false,
+                              frostedThumb: true,
+                              borderRadius: 999,
+                              padding: const EdgeInsets.all(4),
+                              segmentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              fontSize: 12,
+                              selectedValue: _category,
+                              onSelected: (cat) =>
+                                  setState(() => _category = cat),
+                              segments: const <GlidingSegment<
+                                  MediaToolCategory>>[
+                                GlidingSegment<MediaToolCategory>(
+                                  value: MediaToolCategory.all,
+                                  label: 'All',
+                                ),
+                                GlidingSegment<MediaToolCategory>(
+                                  value: MediaToolCategory.compress,
+                                  label: 'Compress',
+                                ),
+                                GlidingSegment<MediaToolCategory>(
+                                  value: MediaToolCategory.quickEdit,
+                                  label: 'Quick Edit',
+                                ),
+                                GlidingSegment<MediaToolCategory>(
+                                  value: MediaToolCategory.audioConvert,
+                                  label: 'Audio',
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -415,13 +406,14 @@ class _FlagshipToolCardState extends State<_FlagshipToolCard> {
                         width: 42,
                         height: 42,
                         decoration: BoxDecoration(
-                          color: AppTheme.accent,
+                          color: AppTheme.quickCircleBg,
                           borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: AppTheme.glassBorderTop),
                         ),
                         child: Icon(
                           iconForMediaTool(widget.kind),
                           size: 21,
-                          color: AppTheme.onAccent,
+                          color: AppTheme.textPrimary,
                         ),
                       ),
                       const Spacer(),

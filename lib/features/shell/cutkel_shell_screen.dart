@@ -241,10 +241,11 @@ class _MobileFloatingGlassDock extends StatefulWidget {
 
 class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
     with SingleTickerProviderStateMixin {
-  static const double _activeWeight = 2.15;
+  static const double _activeWeight = 2.25;
   static const double _inactiveWeight = 1.0;
 
   late final AnimationController _ctrl;
+  late final Animation<double> _labelFade;
   int _fromIndex = 0;
   int _toIndex = 0;
 
@@ -257,6 +258,10 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
       vsync: this,
       duration: const Duration(milliseconds: 260),
       value: 1.0,
+    );
+    _labelFade = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Interval(0.22, 0.88, curve: Curves.easeOut),
     );
   }
 
@@ -282,8 +287,10 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
       height: 60,
       borderRadius: BorderRadius.circular(999),
       padding: const EdgeInsets.all(5),
-      sigma: 14,
-      tint: AppTheme.glassSurface,
+      sigma: 16,
+      tint: AppTheme.glassDockSurface,
+      topBorderColor: AppTheme.glassBorderTop,
+      bottomBorderColor: AppTheme.glassBorderBottom,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final innerW = constraints.maxWidth;
@@ -295,7 +302,7 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
               final t = Curves.easeOutCubic.transform(_ctrl.value);
 
               // Compute smooth per-tab slot weights & exact pixel bounds so
-              // the active frosted pill glides seamlessly with zero overflow.
+              // the active frosted inner pill glides seamlessly with zero overflow.
               final weights = List<double>.generate(_kShellTabs.length, (i) {
                 final startW =
                     i == _fromIndex ? _activeWeight : _inactiveWeight;
@@ -314,7 +321,6 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                 acc += w;
               }
 
-              // Compute start & end pill rects for smooth continuous glide.
               double staticLeft(int activeIdx, int targetIdx) {
                 var sum = 0.0;
                 const staticTotal = _activeWeight + (_inactiveWeight * 3);
@@ -335,24 +341,14 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
 
               return Stack(
                 children: <Widget>[
-                  // Gliding pure-white monochrome active capsule pill
+                  // Gliding subtle dark frosted-glass inner pill (Scankel parity)
                   Positioned(
                     left: pillLeft.clamp(0.0, innerW - pillWidth),
                     top: 0,
                     width: pillWidth,
                     height: innerH,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: AppTheme.accent,
-                        borderRadius: BorderRadius.circular(999),
-                        boxShadow: const <BoxShadow>[
-                          BoxShadow(
-                            color: Color(0x44000000),
-                            blurRadius: 10,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
-                      ),
+                    child: const KosmoricFrostedPill(
+                      borderRadius: BorderRadius.all(Radius.circular(999)),
                     ),
                   ),
 
@@ -361,8 +357,9 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                     children: List<Widget>.generate(_kShellTabs.length, (i) {
                       final tab = _kShellTabs[i];
                       final isActive = widget.selectedIndex == i;
-                      final fg =
-                          isActive ? AppTheme.onAccent : AppTheme.textSecondary;
+                      final fg = isActive
+                          ? AppTheme.textPrimary
+                          : AppTheme.glassInactiveIcon;
 
                       return SizedBox(
                         width: widths[i],
@@ -376,49 +373,57 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                               key: ValueKey<String>('dock_tab_$i'),
                               borderRadius: BorderRadius.circular(999),
                               onTap: () => widget.onSelectTab(i),
-                              child: Center(
-                                child: Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 4),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: <Widget>[
-                                      Icon(
-                                        isActive ? tab.activeIcon : tab.icon,
-                                        size: 20,
-                                        color: fg,
-                                      ),
-                                      Flexible(
-                                        child: AnimatedSize(
-                                          duration:
-                                              const Duration(milliseconds: 260),
+                              child: ClipRect(
+                                child: OverflowBox(
+                                  minWidth: 0,
+                                  maxWidth: pillWidth,
+                                  alignment: Alignment.center,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: <Widget>[
+                                        Icon(
+                                          isActive ? tab.activeIcon : tab.icon,
+                                          size: 20,
+                                          color: fg,
+                                        ),
+                                        AnimatedSize(
+                                          duration: const Duration(
+                                            milliseconds: 260,
+                                          ),
                                           curve: Curves.easeOutCubic,
                                           alignment: Alignment.centerLeft,
                                           child: ClipRect(
                                             child: isActive
-                                                ? Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                      left: 6,
-                                                    ),
-                                                    child: AnimatedOpacity(
-                                                      duration: const Duration(
-                                                        milliseconds: 160,
-                                                      ),
-                                                      opacity: 1.0,
-                                                      child: Text(
-                                                        tab.label,
-                                                        maxLines: 1,
-                                                        softWrap: false,
-                                                        overflow:
-                                                            TextOverflow.clip,
-                                                        style: const TextStyle(
-                                                          fontSize: 12.5,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                          color:
-                                                              AppTheme.onAccent,
+                                                ? Align(
+                                                    alignment:
+                                                        Alignment.centerLeft,
+                                                    widthFactor: 1.0,
+                                                    child: FadeTransition(
+                                                      opacity: _labelFade,
+                                                      child: Padding(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .only(left: 7),
+                                                        child: Text(
+                                                          tab.label,
+                                                          maxLines: 1,
+                                                          softWrap: false,
+                                                          overflow:
+                                                              TextOverflow.clip,
+                                                          style:
+                                                              const TextStyle(
+                                                            fontSize: 12.5,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            color: AppTheme
+                                                                .textPrimary,
+                                                          ),
                                                         ),
                                                       ),
                                                     ),
@@ -426,8 +431,8 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                                                 : const SizedBox.shrink(),
                                           ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -559,7 +564,7 @@ class _DesktopGlassSidebar extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
 
-                // Gliding vertical active indicator + 4 nav items
+                // Gliding vertical frosted active indicator + 4 nav items
                 SizedBox(
                   height: (_itemH * _kShellTabs.length) +
                       (_itemGap * (_kShellTabs.length - 1)),
@@ -572,18 +577,8 @@ class _DesktopGlassSidebar extends StatelessWidget {
                         left: 0,
                         right: 0,
                         height: _itemH,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: AppTheme.accent,
-                            borderRadius: BorderRadius.circular(10),
-                            boxShadow: const <BoxShadow>[
-                              BoxShadow(
-                                color: Color(0x40000000),
-                                blurRadius: 10,
-                                offset: Offset(0, 3),
-                              ),
-                            ],
-                          ),
+                        child: const KosmoricFrostedPill(
+                          borderRadius: BorderRadius.all(Radius.circular(10)),
                         ),
                       ),
                       Column(
@@ -591,8 +586,8 @@ class _DesktopGlassSidebar extends StatelessWidget {
                           final tab = _kShellTabs[i];
                           final active = selectedIndex == i;
                           final fg = active
-                              ? AppTheme.onAccent
-                              : AppTheme.textSecondary;
+                              ? AppTheme.textPrimary
+                              : AppTheme.glassInactiveIcon;
 
                           return Padding(
                             padding: EdgeInsets.only(
@@ -985,27 +980,6 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                     Row(
                       children: <Widget>[
                         const CutkelLogo(size: 28),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.elevated,
-                            borderRadius: BorderRadius.circular(5),
-                            border: Border.all(color: AppTheme.border),
-                          ),
-                          child: const Text(
-                            'OFFLINE',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 0.8,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                        ),
                         const Spacer(),
                         TactileScale(
                           child: FilledButton.icon(
@@ -1037,55 +1011,46 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
     final items = <({
       IconData icon,
       String label,
-      bool primary,
       VoidCallback onTap,
     })>[
       (
         icon: Icons.add,
         label: 'New Project',
-        primary: true,
         onTap: () => promptCreateProjectAndOpen(context, ref),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.compressVideo),
         label: 'Compress Video',
-        primary: false,
         onTap: () => openMediaTool(context, MediaToolKind.compressVideo),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.compressImage),
         label: 'Compress Image',
-        primary: false,
         onTap: () => openMediaTool(context, MediaToolKind.compressImage),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.quickTrim),
         label: 'Quick Trim',
-        primary: false,
         onTap: () => openMediaTool(context, MediaToolKind.quickTrim),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.videoToAudio),
         label: 'Video to Audio',
-        primary: false,
         onTap: () => openMediaTool(context, MediaToolKind.videoToAudio),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.mergeVideos),
         label: 'Merge Videos',
-        primary: false,
         onTap: () => openMediaTool(context, MediaToolKind.mergeVideos),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.muteVideo),
         label: 'Mute Video',
-        primary: false,
         onTap: () => openMediaTool(context, MediaToolKind.muteVideo),
       ),
       (
         icon: Icons.apps_outlined,
         label: 'All Tools',
-        primary: false,
         onTap: widget.onOpenToolsTab,
       ),
     ];
@@ -1103,7 +1068,6 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                   child: _QuickCircleToolTile(
                     icon: items[row * 4 + col].icon,
                     label: items[row * 4 + col].label,
-                    primary: items[row * 4 + col].primary,
                     onTap: items[row * 4 + col].onTap,
                   ),
                 ),
@@ -1171,13 +1135,11 @@ class _QuickCircleToolTile extends StatefulWidget {
   const _QuickCircleToolTile({
     required this.icon,
     required this.label,
-    required this.primary,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
-  final bool primary;
   final VoidCallback onTap;
 
   @override
@@ -1211,25 +1173,21 @@ class _QuickCircleToolTileState extends State<_QuickCircleToolTile> {
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: widget.primary
-                        ? AppTheme.accent
-                        : (_hovered ? AppTheme.elevated : AppTheme.surface),
+                    color: _hovered
+                        ? AppTheme.elevated
+                        : AppTheme.quickCircleBg,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: widget.primary
-                          ? AppTheme.accent
-                          : (_hovered
-                              ? AppTheme.accent
-                              : AppTheme.borderStrong),
+                      color: _hovered
+                          ? AppTheme.borderStrong
+                          : AppTheme.border,
                       width: 1,
                     ),
                   ),
                   child: Icon(
                     widget.icon,
                     size: 22,
-                    color: widget.primary
-                        ? AppTheme.onAccent
-                        : AppTheme.textPrimary,
+                    color: AppTheme.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 7),
