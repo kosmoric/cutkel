@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:cutkel/features/tools/text_to_speech_screen.dart';
 import 'package:cutkel/services/storage/cache_manager.dart';
 import 'package:cutkel/services/storage/local_project_repository.dart';
 import 'package:cutkel/services/tts/offline_tts_service.dart';
@@ -26,6 +27,10 @@ Future<void> _seedFakeVoicePack(
   await espeakDir.create(recursive: true);
   await File(p.join(espeakDir.path, 'phontab'))
       .writeAsBytes(const <int>[1, 2, 3, 4]);
+  await File(p.join(espeakDir.path, 'phonindex'))
+      .writeAsBytes(const <int>[5, 6, 7, 8]);
+  await File(p.join(espeakDir.path, 'phondata'))
+      .writeAsBytes(const <int>[9, 10, 11, 12]);
 }
 
 void main() {
@@ -110,6 +115,19 @@ void main() {
           .writeAsBytes(const <int>[1, 2, 3]);
       await File(p.join(brokenDir.path, 'tokens.txt')).writeAsString('a 0\n');
       expect(await TtsVoiceCatalog.resolveInstalledFiles(brokenDir), isNull);
+
+      // Partial espeak-ng-data (missing phondata/phonindex) must also fail
+      // validation so incomplete voice packs can be cleanly re-downloaded.
+      final partialDir = Directory(p.join(tmp.path, 'partial'));
+      await partialDir.create(recursive: true);
+      await File(p.join(partialDir.path, 'voice.onnx'))
+          .writeAsBytes(const <int>[1, 2, 3]);
+      await File(p.join(partialDir.path, 'tokens.txt')).writeAsString('a 0\n');
+      final partialEspeak = Directory(p.join(partialDir.path, 'espeak-ng-data'));
+      await partialEspeak.create(recursive: true);
+      await File(p.join(partialEspeak.path, 'phontab'))
+          .writeAsBytes(const <int>[1, 2, 3]);
+      expect(await TtsVoiceCatalog.resolveInstalledFiles(partialDir), isNull);
     });
   });
 
@@ -205,6 +223,18 @@ void main() {
           ),
         )
         ..addFile(
+          ArchiveFile.bytes(
+            'vits-piper-en_GB-alan-medium/espeak-ng-data/phonindex',
+            Uint8List.fromList(<int>[8, 9, 10]),
+          ),
+        )
+        ..addFile(
+          ArchiveFile.bytes(
+            'vits-piper-en_GB-alan-medium/espeak-ng-data/phondata',
+            Uint8List.fromList(<int>[11, 12, 13]),
+          ),
+        )
+        ..addFile(
           ArchiveFile.string('../escaped_outside.txt', 'should be skipped'),
         );
 
@@ -285,6 +315,74 @@ void main() {
       expect(WavEncoder.durationMsForSamples(22050, 22050), 1000);
       expect(WavEncoder.durationMsForSamples(11025, 22050), 500);
       expect(WavEncoder.durationMsForSamples(0, 22050), 0);
+    });
+
+    test('padSilence adds 80ms lead + 220ms tail so short speech never clips',
+        () {
+      const sampleRate = 22050;
+      // Simulate a short ~160ms raw spoken word ("Hi.")
+      final raw = Float32List.fromList(
+        List<double>.filled(3584, 0.5),
+      );
+      final padded = WavEncoder.padSilence(
+        raw,
+        sampleRate: sampleRate,
+        leadingMs: 80,
+        trailingMs: 220,
+      );
+
+      final expectedLead = (sampleRate * 0.08).round();
+      final expectedTail = (sampleRate * 0.22).round();
+      expect(padded.length, expectedLead + raw.length + expectedTail);
+
+      // Leading and trailing margins are pure silence.
+      for (var i = 0; i < expectedLead; i++) {
+        expect(padded[i], 0.0);
+      }
+      for (var i = expectedLead + raw.length; i < padded.length; i++) {
+        expect(padded[i], 0.0);
+      }
+      // Interior speech retains amplitude.
+      expect(padded[expectedLead + 200], closeTo(0.5, 0.001));
+
+      final wav = WavEncoder.encodePcm16Mono(padded, sampleRate: sampleRate);
+      final durMs = WavEncoder.durationMsForSamples(padded.length, sampleRate);
+      expect(wav.length, greaterThan(15 * 1024));
+      expect(durMs, greaterThan(350));
+    });
+
+    test('TtsTextNormalizer appends trailing period only when missing', () {
+      expect(TtsTextNormalizer.prepareForSynthesis('Hi'), 'Hi.');
+      expect(TtsTextNormalizer.prepareForSynthesis('  Hi  '), 'Hi.');
+      expect(TtsTextNormalizer.prepareForSynthesis('Hi.'), 'Hi.');
+      expect(TtsTextNormalizer.prepareForSynthesis('Hi!'), 'Hi!');
+      expect(TtsTextNormalizer.prepareForSynthesis('Hello?'), 'Hello?');
+      expect(TtsTextNormalizer.prepareForSynthesis('مرحبا'), 'مرحبا.');
+      expect(TtsTextNormalizer.prepareForSynthesis('كيف حالك؟'), 'كيف حالك؟');
+      expect(TtsTextNormalizer.prepareForSynthesis('   '), '');
+    });
+
+    test('short duration & player timestamp formatters handle sub-second clips',
+        () {
+      expect(TtsSynthesisWorkbench.formatAudioDuration(470), '0.5s');
+      expect(TtsSynthesisWorkbench.formatAudioDuration(1466), '1.5s');
+      expect(TtsSynthesisWorkbench.formatAudioDuration(12400), '00:12');
+      expect(
+        TtsSynthesisWorkbench.formatPlayerTimestamp(0, totalMs: 470),
+        '00:00.0',
+      );
+      expect(
+        TtsSynthesisWorkbench.formatPlayerTimestamp(470, totalMs: 470),
+        '00:00.5',
+      );
+      expect(
+        TtsSynthesisWorkbench.formatPlayerTimestamp(960, totalMs: 960),
+        '00:01.0',
+      );
+      expect(
+        TtsSynthesisWorkbench.formatPlayerTimestamp(3200, totalMs: 12400),
+        '00:03',
+      );
     });
   });
 }

@@ -48,6 +48,29 @@ class TtsSynthesisWorkbench extends ConsumerStatefulWidget {
     this.compact = false,
   });
 
+  /// Formats speech clip durations cleanly so sub-second and short clips
+  /// show e.g. `0.5s` / `1.6s` instead of a misleading `00:00`.
+  static String formatAudioDuration(int durationMs) {
+    final safe = durationMs < 0 ? 0 : durationMs;
+    if (safe < 10000) {
+      return '${(safe / 1000.0).toStringAsFixed(1)}s';
+    }
+    return TimecodeFormatter.formatCompact(safe);
+  }
+
+  /// Formats playback timestamps for the inline preview player (`00:00.5` for
+  /// clips under 10 seconds, `MM:SS` for longer clips).
+  static String formatPlayerTimestamp(int ms, {required int totalMs}) {
+    final safe = ms < 0 ? 0 : ms;
+    if (totalMs < 10000) {
+      final totalTenths = (safe / 100.0).round();
+      final secs = totalTenths ~/ 10;
+      final tenths = totalTenths % 10;
+      return '00:${secs.toString().padLeft(2, '0')}.$tenths';
+    }
+    return TimecodeFormatter.formatCompact(safe);
+  }
+
   /// Optional pre-filled text (e.g. from a selected [TextClip]).
   final String? initialText;
 
@@ -82,6 +105,7 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
   StreamSubscription<Duration>? _durSub;
   StreamSubscription<bool>? _completedSub;
   bool _isPlaying = false;
+  bool _playbackCompleted = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   String? _loadedPreviewPath;
@@ -166,13 +190,21 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
     if (platform is NativePlayer) {
       await platform.setProperty('vid', 'no');
       await platform.setProperty('vo', 'null');
+      await platform.setProperty('keep-open', 'yes');
     }
 
     _playingSub = player.stream.playing.listen((playing) {
-      if (mounted) setState(() => _isPlaying = playing);
+      if (mounted) {
+        setState(() {
+          _isPlaying = playing;
+          if (playing) _playbackCompleted = false;
+        });
+      }
     });
     _posSub = player.stream.position.listen((pos) {
-      if (mounted) setState(() => _position = pos);
+      if (mounted && !_playbackCompleted) {
+        setState(() => _position = pos);
+      }
     });
     _durSub = player.stream.duration.listen((dur) {
       if (mounted && dur > Duration.zero) setState(() => _duration = dur);
@@ -181,6 +213,7 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
       if (done && mounted) {
         setState(() {
           _isPlaying = false;
+          _playbackCompleted = true;
           _position = Duration.zero;
         });
       }
@@ -201,12 +234,21 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
       }
       if (_loadedPreviewPath != res.wavPath) {
         _loadedPreviewPath = res.wavPath;
+        _playbackCompleted = false;
         _duration = Duration(milliseconds: res.durationMs);
         _position = Duration.zero;
         await player.open(Media(res.wavPath), play: true);
       } else {
-        if (_duration > Duration.zero &&
-            _position >= _duration - const Duration(milliseconds: 120)) {
+        final atEnd = _playbackCompleted ||
+            (_duration > Duration.zero &&
+                _position >= _duration - const Duration(milliseconds: 120));
+        if (atEnd) {
+          _playbackCompleted = false;
+          _position = Duration.zero;
+          if (player.state.duration == Duration.zero) {
+            await player.open(Media(res.wavPath), play: true);
+            return;
+          }
           await player.seek(Duration.zero);
         }
         await player.play();
@@ -227,6 +269,7 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
     if (mounted) {
       setState(() {
         _isPlaying = false;
+        _playbackCompleted = false;
         _position = Duration.zero;
       });
     }
@@ -309,6 +352,7 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
       );
       if (!mounted) return;
       _loadedPreviewPath = null;
+      _playbackCompleted = false;
       setState(() {
         _generating = false;
         _result = res;
@@ -944,7 +988,7 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${res.voice.name} · ${TimecodeFormatter.formatCompact(res.durationMs)}',
+                  '${res.voice.name} · ${TtsSynthesisWorkbench.formatAudioDuration(res.durationMs)}',
                   style: const TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
@@ -1014,7 +1058,10 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
                       Row(
                         children: <Widget>[
                           Text(
-                            TimecodeFormatter.formatCompact(posMs),
+                            TtsSynthesisWorkbench.formatPlayerTimestamp(
+                              posMs,
+                              totalMs: totalMs,
+                            ),
                             style: AppTheme.monoStyle.copyWith(
                               fontSize: 10,
                               color: AppTheme.textSecondary,
@@ -1022,7 +1069,10 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
                           ),
                           const Spacer(),
                           Text(
-                            TimecodeFormatter.formatCompact(totalMs),
+                            TtsSynthesisWorkbench.formatPlayerTimestamp(
+                              totalMs,
+                              totalMs: totalMs,
+                            ),
                             style: AppTheme.monoStyle.copyWith(
                               fontSize: 10,
                               color: AppTheme.textMuted,

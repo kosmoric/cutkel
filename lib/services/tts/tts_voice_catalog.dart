@@ -58,15 +58,35 @@ class InstalledVoiceFiles {
   final String tokensPath;
   final String dataDir;
 
+  static const List<String> requiredEspeakFiles = <String>[
+    'phontab',
+    'phonindex',
+    'phondata',
+  ];
+
+  /// Returns `true` when [dataDir] is an existing `espeak-ng-data` directory
+  /// containing non-empty `phontab`, `phonindex`, and `phondata` tables.
+  static bool hasValidEspeakDataSync(String dataDir) {
+    if (dataDir.trim().isEmpty) return false;
+    final dir = Directory(dataDir);
+    if (!dir.existsSync()) return false;
+    for (final name in requiredEspeakFiles) {
+      final f = File(p.join(dataDir, name));
+      if (!f.existsSync() || f.lengthSync() <= 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   bool existsSync() {
     final modelFile = File(modelPath);
     final tokensFile = File(tokensPath);
-    final dataFolder = Directory(dataDir);
     return modelFile.existsSync() &&
         modelFile.lengthSync() > 0 &&
         tokensFile.existsSync() &&
         tokensFile.lengthSync() > 0 &&
-        dataFolder.existsSync();
+        hasValidEspeakDataSync(dataDir);
   }
 }
 
@@ -207,11 +227,12 @@ abstract final class TtsVoiceCatalog {
     }
     dataDir ??= (espeakDirs..sort((a, b) => a.path.compareTo(b.path))).first;
 
-    // Ensure espeak-ng-data actually extracted contents (not an empty folder).
-    final hasEspeakEntries = await dataDir.list(followLinks: false).any(
-          (_) => true,
-        );
-    if (!hasEspeakEntries) return null;
+    // Verify espeak-ng-data contains the required phonemizer tables
+    // (`phontab`, `phonindex`, `phondata`) so partial extractions can be
+    // detected and cleanly re-downloaded.
+    if (!InstalledVoiceFiles.hasValidEspeakDataSync(dataDir.path)) {
+      return null;
+    }
 
     return InstalledVoiceFiles(
       modelPath: modelFile.path,

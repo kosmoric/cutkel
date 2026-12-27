@@ -10,10 +10,74 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa_onnx;
 import '../../core/logging/local_logger.dart';
 import 'tts_voice_catalog.dart';
 
+/// Prepares user text for natural Piper VITS synthesis.
+abstract final class TtsTextNormalizer {
+  static final RegExp _terminalPunctuation = RegExp(
+    r'[.!?\u061F\u06D4\u2026\u3002]$',
+  );
+
+  /// Trims whitespace and appends a subtle trailing period when the text does
+  /// not end with sentence punctuation (`.`, `!`, `?`, `؟`, etc.) so single
+  /// words and short phrases like `"Hi"` synthesize with natural, unclipped
+  /// intonation instead of cutting off mid-phoneme.
+  static String prepareForSynthesis(String rawText) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return '';
+    if (_terminalPunctuation.hasMatch(trimmed)) {
+      return trimmed;
+    }
+    return '$trimmed.';
+  }
+}
+
 /// Pure-Dart 16-bit PCM mono WAV encoder so generated speech writes cleanly
 /// across Windows, Linux, and Android (including Unicode file paths) and is
 /// directly unit-testable without native binaries.
 abstract final class WavEncoder {
+  static const int defaultLeadingSilenceMs = 80;
+  static const int defaultTrailingSilenceMs = 220;
+
+  /// Pads mono float32 [samples] with clean [leadingMs] leading silence and
+  /// [trailingMs] trailing silence (plus a subtle 3ms edge de-click ramp) so
+  /// Android/desktop audio sinks never clip the opening consonant or tail of
+  /// short spoken words.
+  static Float32List padSilence(
+    Float32List samples, {
+    required int sampleRate,
+    int leadingMs = defaultLeadingSilenceMs,
+    int trailingMs = defaultTrailingSilenceMs,
+  }) {
+    if (sampleRate <= 0) {
+      throw ArgumentError.value(sampleRate, 'sampleRate', 'Must be positive');
+    }
+    final leadSamples =
+        leadingMs <= 0 ? 0 : (sampleRate * leadingMs / 1000.0).round();
+    final tailSamples =
+        trailingMs <= 0 ? 0 : (sampleRate * trailingMs / 1000.0).round();
+    if (leadSamples == 0 && tailSamples == 0) {
+      return Float32List.fromList(samples);
+    }
+
+    final padded = Float32List(leadSamples + samples.length + tailSamples);
+    if (samples.isEmpty) return padded;
+
+    padded.setRange(leadSamples, leadSamples + samples.length, samples);
+
+    // Gentle 3ms de-click ramp on speech boundaries to avoid clicks between
+    // zero-padded silence and non-zero VITS edge samples.
+    final rampSamples = math.min(
+      (sampleRate * 0.003).round(),
+      samples.length ~/ 2,
+    );
+    if (rampSamples > 1) {
+      for (var i = 0; i < rampSamples; i++) {
+        final gain = i / rampSamples;
+        padded[leadSamples + i] *= gain;
+        padded[leadSamples + samples.length - 1 - i] *= gain;
+      }
+    }
+    return padded;
+  }
   /// Encodes normalized mono float32 samples (`[-1.0, 1.0]`) into a standard
   /// 44-byte RIFF/WAVE PCM16 buffer.
   static Uint8List encodePcm16Mono(
@@ -157,13 +221,13 @@ class OfflineTtsService {
     required String outputPath,
     double speed = TtsVoiceCatalog.defaultSpeed,
   }) async {
-    final cleanText = text.trim();
+    final cleanText = TtsTextNormalizer.prepareForSynthesis(text);
     if (cleanText.isEmpty) {
       throw const FormatException('Enter some text before generating speech.');
     }
     if (!files.existsSync()) {
       throw FileSystemException(
-        'Voice "${voice.name}" files are missing. Re-download the voice pack.',
+        'Voice "${voice.name}" files are incomplete or missing espeak-ng-data. Re-download the voice pack.',
         files.modelPath,
       );
     }
@@ -247,6 +311,13 @@ class OfflineTtsService {
     }
     sherpa_onnx.initBindings(desktopDir);
 
+    if (!InstalledVoiceFiles.hasValidEspeakDataSync(req.dataDir)) {
+      throw FileSystemException(
+        'Voice espeak-ng-data directory is missing required phonemizer files (phontab/phonindex/phondata). Re-download this voice pack.',
+        req.dataDir,
+      );
+    }
+
     final vits = sherpa_onnx.OfflineTtsVitsModelConfig(
       model: req.modelPath,
       tokens: req.tokensPath,
@@ -275,10 +346,17 @@ class OfflineTtsService {
         );
       }
 
+      final paddedSamples = WavEncoder.padSilence(
+        audio.samples,
+        sampleRate: audio.sampleRate,
+        leadingMs: WavEncoder.defaultLeadingSilenceMs,
+        trailingMs: WavEncoder.defaultTrailingSilenceMs,
+      );
+
       final target = File(req.outputPath);
       target.parent.createSync(recursive: true);
       final wavBytes = WavEncoder.encodePcm16Mono(
-        audio.samples,
+        paddedSamples,
         sampleRate: audio.sampleRate,
       );
       final tmp = File('${req.outputPath}.tmp');
@@ -290,7 +368,7 @@ class OfflineTtsService {
 
       return _IsolateSynthesisResponse(
         sampleRate: audio.sampleRate,
-        sampleCount: audio.samples.length,
+        sampleCount: paddedSamples.length,
         fileSizeBytes: wavBytes.length,
       );
     } finally {
