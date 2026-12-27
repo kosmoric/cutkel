@@ -30,9 +30,11 @@ class EditorScreen extends ConsumerStatefulWidget {
   const EditorScreen({
     super.key,
     required this.projectId,
+    this.initialImportPaths,
   });
 
   final String projectId;
+  final List<String>? initialImportPaths;
 
   @override
   ConsumerState<EditorScreen> createState() => _EditorScreenState();
@@ -81,7 +83,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     );
     _previewEngine.attachTicker(this);
     _controller.addListener(_onControllerChanged);
-    unawaited(_controller.load());
+    unawaited(_initEditor());
+  }
+
+  Future<void> _initEditor() async {
+    await _controller.load();
+    final initialPaths = widget.initialImportPaths;
+    if (mounted && initialPaths != null && initialPaths.isNotEmpty) {
+      await _controller.importMediaPaths(
+        initialPaths,
+        autoAddToTimeline: true,
+      );
+    }
   }
 
   void _onControllerChanged() {

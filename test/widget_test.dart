@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cutkel/app.dart';
 import 'package:cutkel/core/logging/local_logger.dart';
 import 'package:cutkel/domain/models/aspect_ratio_preset.dart';
@@ -31,9 +33,11 @@ import 'package:cutkel/services/providers.dart';
 import 'package:cutkel/services/storage/cache_manager.dart';
 import 'package:cutkel/services/storage/local_project_repository.dart';
 import 'package:cutkel/services/storage/settings_models.dart';
+import 'package:cutkel/services/tts/tts_voice_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 class _EmptyProjectListNotifier extends ProjectListNotifier {
   @override
@@ -187,7 +191,7 @@ void main() {
     expect(find.text('Cutkel'), findsWidgets);
     expect(find.text('OFFLINE'), findsWidgets);
     expect(find.text('No local projects yet'), findsWidgets);
-    expect(find.text('Create First Project'), findsWidgets);
+    expect(find.text('New project'), findsWidgets);
   });
 
   testWidgets('Project Hub top bar fits at narrow 800px width', (tester) async {
@@ -277,7 +281,7 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.4.1 · MIT License'), findsOneWidget);
+    expect(find.text('v1.4.2 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -379,7 +383,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Create First Project').first);
+    await tester.tap(find.text('New project').first);
     await tester.pumpAndSettle();
 
     for (final label in <String>['16:9', '9:16', '1:1', '4:5', '4:3', '21:9']) {
@@ -1036,9 +1040,10 @@ void main() {
     expectOnlyTabOpaque(0);
   });
 
-  testWidgets('Tools Hub lists flagship compressors & quick tools without Video to GIF',
+  testWidgets(
+      'Tools Hub shows 4-column circular grid, expandable search, and scrolls smoothly across categories',
       (tester) async {
-    tester.view.physicalSize = const Size(360, 800);
+    tester.view.physicalSize = const Size(390, 680);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -1055,19 +1060,67 @@ void main() {
     expect(find.text('Tools'), findsOneWidget);
     expect(find.text('Offline Tools'), findsNothing);
     expect(find.text('LOCAL FFMPEG'), findsNothing);
-    expect(find.text('All'), findsOneWidget);
-    expect(find.text('Compress'), findsOneWidget);
-    expect(find.text('Quick Edit'), findsOneWidget);
-    expect(find.text('Audio'), findsOneWidget);
-    expect(find.text('Audio & Conv'), findsNothing);
+    // Search input is hidden by default until search icon is tapped.
+    expect(
+      find.byKey(const ValueKey<String>('tools_search_field')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('tools_search_toggle')),
+      findsOneWidget,
+    );
+
+    final capsule = find.byKey(const ValueKey<String>('tools_category_capsule'));
+    expect(capsule, findsOneWidget);
+    expect(find.descendant(of: capsule, matching: find.text('Compress')), findsOneWidget);
+    expect(find.descendant(of: capsule, matching: find.text('Edit')), findsOneWidget);
+    expect(find.descendant(of: capsule, matching: find.text('Audio')), findsOneWidget);
+    expect(find.descendant(of: capsule, matching: find.text('Convert')), findsOneWidget);
+
     expect(find.text('Compress Video'), findsOneWidget);
     expect(find.text('Compress Image'), findsOneWidget);
     expect(find.text('Quick Trim'), findsOneWidget);
+    expect(find.text('Resize'), findsOneWidget);
     expect(find.text('Text to Speech'), findsOneWidget);
+    expect(find.text('Format Converter'), findsOneWidget);
     expect(find.text('Burn Subtitles'), findsOneWidget);
     expect(find.textContaining('Video to GIF'), findsNothing);
     expect(find.textContaining('GIF'), findsNothing);
     expect(MediaToolKind.values.length, 12);
+
+    // Category capsule scrolls smoothly forward (Compress -> Convert) and back (Convert -> Compress).
+    final scrollWidget = tester.widget<SingleChildScrollView>(
+      find.byKey(const ValueKey<String>('tools_scroll_view')),
+    );
+    final scrollCtrl = scrollWidget.controller!;
+    expect(scrollCtrl.offset, 0.0);
+
+    await tester.tap(
+      find.descendant(of: capsule, matching: find.text('Convert')),
+    );
+    await tester.pumpAndSettle();
+    expect(scrollCtrl.offset, greaterThan(0.0));
+
+    await tester.tap(
+      find.descendant(of: capsule, matching: find.text('Compress')),
+    );
+    await tester.pumpAndSettle();
+    expect(scrollCtrl.offset, closeTo(0.0, 1.0));
+
+    // Expanding inline search filters tools cleanly.
+    await tester.tap(find.byKey(const ValueKey<String>('tools_search_toggle')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('tools_search_field')),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('tools_search_field')),
+      'Speech',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Text to Speech'), findsOneWidget);
+    expect(find.text('Compress Video'), findsNothing);
   });
 
   testWidgets('TextToSpeechScreen shows male-only Piper voice catalog cleanly',
@@ -1099,11 +1152,95 @@ void main() {
     expect(find.text('Joe'), findsOneWidget);
     expect(find.text('Alan'), findsOneWidget);
     expect(find.text('Kareem'), findsOneWidget);
+    expect(find.text('US English · Natural'), findsOneWidget);
+    expect(find.text('US English · Deep'), findsOneWidget);
+    expect(find.text('UK English · Male'), findsOneWidget);
+    expect(find.text('Arabic · Male'), findsOneWidget);
     expect(find.text('Download'), findsNWidgets(4));
     expect(find.textContaining('Female'), findsNothing);
   });
 
-  testWidgets('SettingsScreen hides FFMPEG ENGINE card on Android mode',
+  testWidgets(
+      'Deleting a downloaded TTS voice requires confirmation before removing files',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final tmp = Directory.systemTemp.createTempSync('cutkel_tts_confirm_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+
+    final ryanDir = Directory(
+      p.join(tmp.path, 'tts_voices', 'en_us_ryan', 'vits-piper-en_US-ryan-medium'),
+    );
+    ryanDir.createSync(recursive: true);
+    File(p.join(ryanDir.path, 'en_US-ryan-medium.onnx'))
+        .writeAsBytesSync(List<int>.filled(4096, 3));
+    File(p.join(ryanDir.path, 'tokens.txt')).writeAsStringSync('a 0\n');
+    final espeakDir = Directory(p.join(ryanDir.path, 'espeak-ng-data'));
+    espeakDir.createSync(recursive: true);
+    File(p.join(espeakDir.path, 'phontab')).writeAsBytesSync(const <int>[1, 2]);
+    File(p.join(espeakDir.path, 'phonindex')).writeAsBytesSync(const <int>[3, 4]);
+    File(p.join(espeakDir.path, 'phondata')).writeAsBytesSync(const <int>[5, 6]);
+
+    final repo = LocalProjectRepository(rootOverridePath: tmp.path);
+    final voiceManager = TtsVoiceManager(repository: repo);
+    addTearDown(voiceManager.dispose);
+    await tester.runAsync(() => voiceManager.initialize());
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          projectRepositoryProvider.overrideWithValue(repo),
+          ttsVoiceManagerProvider.overrideWithValue(voiceManager),
+        ],
+        child: const MaterialApp(
+          home: TextToSpeechScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+    expect(find.text('Download'), findsNWidgets(3));
+
+    // 1) Tapping trash opens confirmation dialog; Cancel preserves voice files.
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Voice Pack?'), findsOneWidget);
+    expect(
+      find.textContaining('Are you sure you want to delete "Ryan"'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Voice Pack?'), findsNothing);
+    expect(ryanDir.existsSync(), isTrue);
+    expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+
+    // 2) Confirming Delete removes voice files cleanly.
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    for (var i = 0; i < 8 && ryanDir.existsSync(); i++) {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+    }
+    await tester.pumpAndSettle();
+
+    expect(ryanDir.existsSync(), isFalse);
+    expect(find.byIcon(Icons.delete_outline), findsNothing);
+    expect(find.text('Download'), findsNWidgets(4));
+  });
+
+  testWidgets(
+      'SettingsScreen hides FFMPEG ENGINE card and bulky Open buttons on mobile',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -1123,7 +1260,7 @@ void main() {
           home: Scaffold(
             body: SettingsScreen(
               embedded: true,
-              bottomClearance: 108,
+              bottomClearance: 116,
               showFfmpegEngineOverride: false,
             ),
           ),
@@ -1136,6 +1273,7 @@ void main() {
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
     expect(find.text('MORE BY KOSMORIC'), findsOneWidget);
+    expect(find.text('Open'), findsNothing);
     expect(find.text('FFMPEG ENGINE'), findsNothing);
     expect(find.text('Select ffmpeg Binary'), findsNothing);
   });

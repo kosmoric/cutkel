@@ -489,6 +489,24 @@ class EditorSessionController extends ChangeNotifier {
     }
     if (paths.isEmpty) return;
 
+    await importMediaPaths(
+      paths,
+      autoAddToTimeline: autoAddToTimeline,
+      addAsOverlay: addAsOverlay,
+      playheadMs: playheadMs,
+    );
+  }
+
+  /// Probes and imports an explicit list of already-picked local media [paths].
+  Future<void> importMediaPaths(
+    List<String> paths, {
+    bool autoAddToTimeline = false,
+    bool addAsOverlay = false,
+    int playheadMs = 0,
+  }) async {
+    final s = _state;
+    if (s == null || paths.isEmpty) return;
+
     _state = s.copyWith(
       isImporting: true,
       statusMessage: 'Inspecting ${paths.length} local file(s)...',

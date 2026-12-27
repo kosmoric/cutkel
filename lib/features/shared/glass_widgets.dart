@@ -107,20 +107,23 @@ class KosmoricGlass extends StatelessWidget {
   }
 }
 
-/// Subtle dark frosted-glass inner highlight pill (`white 10%` fill + crisp
-/// `1px` specular gradient border from `white 24%` top to `white 8%` bottom)
-/// matching Scankel's calm monochrome glass aesthetic without solid white glare.
+/// Subtle dark frosted-glass inner highlight pill (`white 7%` fill or dark
+/// `#18181C` @ 0.78 over smoked glass + crisp `1px` specular gradient rim
+/// from `white 22%` top to `white 8%` bottom) matching Scankel's calm
+/// monochrome glass aesthetic without bright gray/white glare.
 class KosmoricFrostedPill extends StatelessWidget {
   const KosmoricFrostedPill({
     super.key,
     this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(999)),
     this.padding,
+    this.fillColor = AppTheme.glassPillFill,
   });
 
   final Widget? child;
   final BorderRadius borderRadius;
   final EdgeInsetsGeometry? padding;
+  final Color fillColor;
 
   @override
   Widget build(BuildContext context) {
@@ -137,7 +140,7 @@ class KosmoricFrostedPill extends StatelessWidget {
         ),
         child: Container(
           padding: padding,
-          color: AppTheme.glassPillFill,
+          color: fillColor,
           child: child,
         ),
       ),

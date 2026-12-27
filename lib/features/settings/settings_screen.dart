@@ -547,82 +547,89 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required String description,
     required String url,
   }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: AppTheme.background,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.border),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(9),
-              child: Image.asset(
-                assetPath,
-                width: 44,
-                height: 44,
-                fit: BoxFit.cover,
+    final isDesktop = MediaQuery.sizeOf(context).width >= 720;
+    return InkWell(
+      onTap: () => _openExternalUrl(url),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Row(
+          children: <Widget>[
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: AppTheme.background,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(9),
+                child: Image.asset(
+                  assetPath,
+                  width: 44,
+                  height: 44,
+                  fit: BoxFit.cover,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  name,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  description,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.textSecondary,
+                  const SizedBox(height: 2),
+                  Text(
+                    description,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  url,
-                  style: AppTheme.monoStyle.copyWith(
-                    fontSize: 10.5,
-                    color: AppTheme.textMuted,
+                  const SizedBox(height: 2),
+                  Text(
+                    url,
+                    style: AppTheme.monoStyle.copyWith(
+                      fontSize: 10.5,
+                      color: AppTheme.textMuted,
+                    ),
                   ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Copy link',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _copyLink(url),
+              icon: const Icon(
+                Icons.copy_outlined,
+                size: 16,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            if (isDesktop) ...<Widget>[
+              const SizedBox(width: 4),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  minimumSize: const Size(0, 32),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          IconButton(
-            tooltip: 'Copy link',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => _copyLink(url),
-            icon: const Icon(
-              Icons.copy_outlined,
-              size: 16,
-              color: AppTheme.textSecondary,
-            ),
-          ),
-          const SizedBox(width: 4),
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              minimumSize: const Size(0, 32),
-            ),
-            onPressed: () => _openExternalUrl(url),
-            child: const Text('Open', style: TextStyle(fontSize: 12)),
-          ),
-        ],
+                onPressed: () => _openExternalUrl(url),
+                child: const Text('Open', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

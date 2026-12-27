@@ -23,6 +23,7 @@ class TtsVoicePack {
     required this.approxArchiveBytes,
     required this.approxSizeLabel,
     required this.samplePrompt,
+    required this.displaySubtitle,
     this.gender = TtsVoiceGender.male,
     this.isRtl = false,
   });
@@ -37,12 +38,11 @@ class TtsVoicePack {
   final int approxArchiveBytes;
   final String approxSizeLabel;
   final String samplePrompt;
+  final String displaySubtitle;
   final TtsVoiceGender gender;
   final bool isRtl;
 
   bool get isMale => gender == TtsVoiceGender.male;
-
-  String get displaySubtitle => '$language ($accent)';
 }
 
 /// Verified on-disk paths resolved from an extracted Piper voice archive.
@@ -112,6 +112,7 @@ abstract final class TtsVoiceCatalog {
       approxArchiveBytes: 67213722,
       approxSizeLabel: '~64 MB',
       samplePrompt: 'Welcome to Cutkel, your fast offline video editor.',
+      displaySubtitle: 'US English · Natural',
       gender: TtsVoiceGender.male,
       isRtl: false,
     ),
@@ -127,6 +128,7 @@ abstract final class TtsVoiceCatalog {
       approxArchiveBytes: 67213722,
       approxSizeLabel: '~64 MB',
       samplePrompt: 'Clean monochrome editing, completely on your device.',
+      displaySubtitle: 'US English · Deep',
       gender: TtsVoiceGender.male,
       isRtl: false,
     ),
@@ -142,6 +144,7 @@ abstract final class TtsVoiceCatalog {
       approxArchiveBytes: 67213722,
       approxSizeLabel: '~64 MB',
       samplePrompt: 'Every voice runs locally with zero cloud uploads.',
+      displaySubtitle: 'UK English · Male',
       gender: TtsVoiceGender.male,
       isRtl: false,
     ),
@@ -157,6 +160,7 @@ abstract final class TtsVoiceCatalog {
       approxArchiveBytes: 67213722,
       approxSizeLabel: '~64 MB',
       samplePrompt: 'مرحباً بك في كاتكل، محرر الفيديو المحلي.',
+      displaySubtitle: 'Arabic · Male',
       gender: TtsVoiceGender.male,
       isRtl: true,
     ),

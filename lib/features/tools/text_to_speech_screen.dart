@@ -286,8 +286,55 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
     }
   }
 
-  Future<void> _deleteVoice(TtsVoicePack voice) async {
+  Future<void> _confirmAndDeleteVoice(VoicePackState state) async {
     HapticFeedback.selectionClick();
+    final voice = state.voice;
+    final bytes = state.installedBytes > 0
+        ? state.installedBytes
+        : voice.approxArchiveBytes;
+    final sizeMb = (bytes / (1024 * 1024)).toStringAsFixed(1);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierColor: AppTheme.scrim,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: AppTheme.border),
+        ),
+        title: const Text(
+          'Delete Voice Pack?',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.textPrimary,
+          ),
+        ),
+        content: Text(
+          'Are you sure you want to delete "${voice.name}" ($sizeMb MB)? You can re-download it anytime.',
+          style: const TextStyle(
+            fontSize: 13,
+            height: 1.45,
+            color: AppTheme.textSecondary,
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
     await _voiceManager.deleteVoice(voice.id);
     if (!mounted) return;
     if (_selectedVoiceId == voice.id) {
@@ -857,7 +904,7 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
                           visualDensity: VisualDensity.compact,
                           onPressed: _generating
                               ? null
-                              : () => _deleteVoice(voice),
+                              : () => _confirmAndDeleteVoice(state),
                           icon: const Icon(
                             Icons.delete_outline,
                             size: 17,

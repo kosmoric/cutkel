@@ -5,18 +5,21 @@ import '../../core/utils/atempo_chain.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
 import '../../domain/models/canvas_background.dart';
 
-/// Categories shown in the Offline Tools Hub.
+/// Categories shown in the Offline Tools Hub (matching Scankel's 4-section capsule).
 enum MediaToolCategory {
-  all('All'),
-  compress('Compress & Optimize'),
-  quickEdit('Quick Edit'),
-  audioConvert('Audio & Convert');
+  compress('Compress', 'Compress'),
+  quickEdit('Edit', 'Quick Edit'),
+  audio('Audio', 'Audio'),
+  convert('Convert', 'Convert');
 
-  const MediaToolCategory(this.label);
-  final String label;
+  const MediaToolCategory(this.pillLabel, this.sectionTitle);
+  final String pillLabel;
+  final String sectionTitle;
+
+  String get label => sectionTitle;
 }
 
-/// All 12 standalone offline media tools in Cutkel v1.4.0.
+/// All 12 standalone offline media tools in Cutkel v1.4.2.
 /// Note: Video-to-GIF intentionally stays inside the full Editor Export dialog
 /// only and is NOT listed in the Tools Hub.
 enum MediaToolKind {
@@ -38,29 +41,11 @@ enum MediaToolKind {
     description: 'Instant lossless cut or frame-exact re-encode with range slider.',
     category: MediaToolCategory.quickEdit,
   ),
-  videoToAudio(
-    title: 'Video to Audio',
-    shortLabel: 'Video to Audio',
-    description: 'Extract clean MP3 (128–320 kbps) or lossless 48 kHz WAV.',
-    category: MediaToolCategory.audioConvert,
-  ),
-  textToSpeech(
-    title: 'Text to Speech',
-    shortLabel: 'Text to Speech',
-    description: '100% offline male Piper voices with on-demand voice packs.',
-    category: MediaToolCategory.audioConvert,
-  ),
   mergeVideos(
     title: 'Merge Videos',
     shortLabel: 'Merge Videos',
     description: 'Combine & reorder 2+ clips into one normalized MP4.',
     category: MediaToolCategory.quickEdit,
-  ),
-  muteVideo(
-    title: 'Mute Video',
-    shortLabel: 'Mute Video',
-    description: 'Strip audio track losslessly in under a second.',
-    category: MediaToolCategory.audioConvert,
   ),
   speedReverse(
     title: 'Speed & Reverse',
@@ -70,15 +55,9 @@ enum MediaToolKind {
   ),
   resizeRatio(
     title: 'Resize / Ratio',
-    shortLabel: 'Resize / Ratio',
+    shortLabel: 'Resize',
     description: 'Reframe to 16:9, 9:16, 1:1, 4:5, 21:9 or custom with blur fill.',
     category: MediaToolCategory.quickEdit,
-  ),
-  formatConverter(
-    title: 'Format Converter',
-    shortLabel: 'Convert to MP4',
-    description: 'Convert MKV, MOV, WEBM, AVI, FLV, or TS into universal MP4.',
-    category: MediaToolCategory.audioConvert,
   ),
   extractFrame(
     title: 'Extract Frame',
@@ -91,6 +70,30 @@ enum MediaToolKind {
     shortLabel: 'Burn Subtitles',
     description: 'Hardcode UTF-8 .srt captions with Kurdish/Arabic RTL shaping.',
     category: MediaToolCategory.quickEdit,
+  ),
+  videoToAudio(
+    title: 'Video to Audio',
+    shortLabel: 'Video to Audio',
+    description: 'Extract clean MP3 (128–320 kbps) or lossless 48 kHz WAV.',
+    category: MediaToolCategory.audio,
+  ),
+  textToSpeech(
+    title: 'Text to Speech',
+    shortLabel: 'Text to Speech',
+    description: '100% offline male Piper voices with on-demand voice packs.',
+    category: MediaToolCategory.audio,
+  ),
+  muteVideo(
+    title: 'Mute Video',
+    shortLabel: 'Mute Video',
+    description: 'Strip audio track losslessly in under a second.',
+    category: MediaToolCategory.audio,
+  ),
+  formatConverter(
+    title: 'Format Converter',
+    shortLabel: 'Format Converter',
+    description: 'Convert MKV, MOV, WEBM, AVI, FLV, or TS into universal MP4.',
+    category: MediaToolCategory.convert,
   );
 
   const MediaToolKind({

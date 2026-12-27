@@ -2,13 +2,15 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/timecode_formatter.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
 import '../../domain/models/project.dart';
+import '../../services/media_import/media_picker_service.dart';
+import '../../services/providers.dart';
 import '../editor/editor_screen.dart';
-import '../shared/cutkel_logo.dart';
 import '../shared/glass_widgets.dart';
 import 'projects_controller.dart';
 
@@ -17,14 +19,46 @@ import 'projects_controller.dart';
 Future<void> openProjectInEditor(
   BuildContext context,
   WidgetRef ref,
-  String projectId,
-) async {
+  String projectId, {
+  List<String>? initialImportPaths,
+}) async {
   await pushKosmoricRoute<void>(
     context,
-    EditorScreen(projectId: projectId),
+    EditorScreen(
+      projectId: projectId,
+      initialImportPaths: initialImportPaths,
+    ),
   );
   if (context.mounted) {
     await ref.read(projectListProvider.notifier).refresh();
+  }
+}
+
+/// Picks one or more local media files, creates a fresh project named after
+/// the first file, and immediately opens it in [EditorScreen] with those files
+/// added to the timeline.
+Future<void> promptImportMediaToNewProject(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final paths = await ref
+      .read(mediaPickerProvider)
+      .pickMediaFiles(filter: MediaImportFilter.all);
+  if (paths.isEmpty || !context.mounted) return;
+
+  final baseName = p.basenameWithoutExtension(paths.first).trim();
+  final projectName = baseName.isEmpty ? 'Imported Project' : baseName;
+  final project = await ref.read(projectListProvider.notifier).createProject(
+        name: projectName,
+        aspectRatio: AspectRatioPreset.landscape16x9,
+      );
+  if (context.mounted) {
+    await openProjectInEditor(
+      context,
+      ref,
+      project.id,
+      initialImportPaths: paths,
+    );
   }
 }
 
@@ -501,6 +535,54 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                   viewToggle,
                 ],
               ),
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TactileScale(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: AppTheme.quickCircleBg,
+                          side: const BorderSide(color: AppTheme.border),
+                          minimumSize: const Size(0, 38),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () =>
+                            promptCreateProjectAndOpen(context, ref),
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text(
+                          'New Project',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TactileScale(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: AppTheme.quickCircleBg,
+                          side: const BorderSide(color: AppTheme.border),
+                          minimumSize: const Size(0, 38),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () =>
+                            promptImportMediaToNewProject(context, ref),
+                        icon: const Icon(Icons.perm_media_outlined, size: 15),
+                        label: const Text(
+                          'Import Media',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -509,7 +591,8 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
   }
 }
 
-/// Clean empty-state card shared between Home Recents and Projects tab.
+/// Clean frameless empty state shared between Home Recents and Projects tab
+/// (matching Scankel's calm monochrome Files & Recents empty state).
 class ProjectEmptyCard extends StatelessWidget {
   const ProjectEmptyCard({
     super.key,
@@ -522,42 +605,75 @@ class ProjectEmptyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 440),
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 20 : 28,
-        vertical: compact ? 26 : 34,
-      ),
-      decoration: BoxDecoration(
-        color: compact ? AppTheme.background : AppTheme.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          CutkelLogo(size: compact ? 42 : 52, showWordmark: false),
-          SizedBox(height: compact ? 14 : 20),
-          Text(
-            'No local projects yet',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Create a blank project and import your own video, image, or audio files. Everything stays on your device.',
-            textAlign: TextAlign.center,
-            style:
-                Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.45),
-          ),
-          SizedBox(height: compact ? 18 : 22),
-          TactileScale(
-            child: FilledButton.icon(
-              onPressed: onCreate,
-              icon: const Icon(Icons.add, size: 17),
-              label: const Text('Create First Project'),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 340),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: compact ? 22 : 28,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: compact ? 48 : 56,
+              height: compact ? 48 : 56,
+              decoration: BoxDecoration(
+                color: AppTheme.quickCircleBg,
+                shape: BoxShape.circle,
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: Icon(
+                Icons.movie_creation_outlined,
+                size: compact ? 22 : 25,
+                color: AppTheme.textSecondary,
+              ),
             ),
-          ),
-        ],
+            SizedBox(height: compact ? 14 : 18),
+            Text(
+              'No local projects yet',
+              style: TextStyle(
+                fontSize: compact ? 15 : 16,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.25,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Create a project or import local media to start editing. Everything stays on your device.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: AppTheme.textMuted,
+                    height: 1.45,
+                  ),
+            ),
+            SizedBox(height: compact ? 18 : 22),
+            TactileScale(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: AppTheme.quickCircleBg,
+                  foregroundColor: AppTheme.textPrimary,
+                  side: const BorderSide(color: AppTheme.borderStrong),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 11,
+                  ),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: onCreate,
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text(
+                  'New project',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

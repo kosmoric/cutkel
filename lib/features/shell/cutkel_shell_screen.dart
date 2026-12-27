@@ -93,13 +93,15 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
             ToolsHubView(isDesktop: isDesktop),
             SettingsScreen(
               embedded: true,
-              bottomClearance: isDesktop ? 32 : 108,
+              bottomClearance: isDesktop ? 32 : 116,
             ),
           ];
 
           // CRITICAL: Keep AnimatedOpacity OUTSIDE TickerMode so outgoing
           // higher-index tabs ALWAYS finish fading down to opacity 0.0 when
           // navigating backward (e.g., 3 -> 2 -> 1 -> 0 or 3 -> 0).
+          // Asymmetric 90ms fade-out / 160ms fade-in prevents cross-fade
+          // ghosting overlap when jumping across tabs.
           final tabStack = Stack(
             fit: StackFit.expand,
             children: List<Widget>.generate(pages.length, (index) {
@@ -111,11 +113,14 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
                   child: AnimatedOpacity(
                     key: ValueKey<String>('cutkel_shell_tab_$index'),
                     opacity: isActive ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 190),
-                    curve: Curves.easeOutCubic,
+                    duration: Duration(milliseconds: isActive ? 160 : 90),
+                    curve: isActive ? Curves.easeOutCubic : Curves.easeOut,
                     child: TickerMode(
                       enabled: isActive,
-                      child: pages[index],
+                      child: ColoredBox(
+                        color: AppTheme.background,
+                        child: pages[index],
+                      ),
                     ),
                   ),
                 ),
@@ -256,12 +261,12 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
     _toIndex = widget.selectedIndex;
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 240),
       value: 1.0,
     );
     _labelFade = CurvedAnimation(
       parent: _ctrl,
-      curve: const Interval(0.22, 0.88, curve: Curves.easeOut),
+      curve: const Interval(0.42, 0.96, curve: Curves.easeOut),
     );
   }
 
@@ -349,6 +354,7 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                     height: innerH,
                     child: const KosmoricFrostedPill(
                       borderRadius: BorderRadius.all(Radius.circular(999)),
+                      fillColor: AppTheme.glassPillDarkFill,
                     ),
                   ),
 
@@ -373,67 +379,53 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                               key: ValueKey<String>('dock_tab_$i'),
                               borderRadius: BorderRadius.circular(999),
                               onTap: () => widget.onSelectTab(i),
-                              child: ClipRect(
-                                child: OverflowBox(
-                                  minWidth: 0,
-                                  maxWidth: pillWidth,
-                                  alignment: Alignment.center,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: <Widget>[
-                                        Icon(
-                                          isActive ? tab.activeIcon : tab.icon,
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  child: isActive
+                                      ? FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: <Widget>[
+                                              Icon(
+                                                tab.activeIcon,
+                                                size: 20,
+                                                color: fg,
+                                              ),
+                                              FadeTransition(
+                                                opacity: _labelFade,
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                    left: 7,
+                                                  ),
+                                                  child: Text(
+                                                    tab.label,
+                                                    maxLines: 1,
+                                                    softWrap: false,
+                                                    style: const TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color:
+                                                          AppTheme.textPrimary,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        )
+                                      : Icon(
+                                          tab.icon,
                                           size: 20,
                                           color: fg,
                                         ),
-                                        AnimatedSize(
-                                          duration: const Duration(
-                                            milliseconds: 260,
-                                          ),
-                                          curve: Curves.easeOutCubic,
-                                          alignment: Alignment.centerLeft,
-                                          child: ClipRect(
-                                            child: isActive
-                                                ? Align(
-                                                    alignment:
-                                                        Alignment.centerLeft,
-                                                    widthFactor: 1.0,
-                                                    child: FadeTransition(
-                                                      opacity: _labelFade,
-                                                      child: Padding(
-                                                        padding:
-                                                            const EdgeInsets
-                                                                .only(left: 7),
-                                                        child: Text(
-                                                          tab.label,
-                                                          maxLines: 1,
-                                                          softWrap: false,
-                                                          overflow:
-                                                              TextOverflow.clip,
-                                                          style:
-                                                              const TextStyle(
-                                                            fontSize: 12.5,
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            color: AppTheme
-                                                                .textPrimary,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  )
-                                                : const SizedBox.shrink(),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
                                 ),
                               ),
                             ),

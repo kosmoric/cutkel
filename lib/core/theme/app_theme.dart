@@ -42,13 +42,14 @@ abstract final class AppTheme {
 
   // Subtle Smoked Liquid Glass tokens (strictly monochrome obsidian + white specular)
   static const Color glassSurface = Color(0xD1141417); // #141417 @ ~0.82 alpha
-  static const Color glassSurfaceSubtle = Color(0xCC141417); // #141417 @ ~0.80 alpha
+  static const Color glassSurfaceSubtle = Color(0xE0101013); // #101013 @ ~0.88 alpha
   static const Color glassSurfaceDialog = Color(0xD6141417); // #141417 @ ~0.84 alpha
-  static const Color glassDockSurface = Color(0xC2121215); // #121215 @ ~0.76 alpha
-  static const Color glassBorderTop = Color(0x26FFFFFF); // 15% white top specular
-  static const Color glassBorderBottom = Color(0x0DFFFFFF); // 5% white bottom specular
-  static const Color glassPillFill = Color(0x1AFFFFFF); // 10% white frosted inner pill
-  static const Color glassPillBorderTop = Color(0x3DFFFFFF); // 24% white pill top rim
+  static const Color glassDockSurface = Color(0xD10E0E11); // #0E0E11 @ ~0.82 alpha
+  static const Color glassBorderTop = Color(0x24FFFFFF); // 14% white top specular
+  static const Color glassBorderBottom = Color(0x0AFFFFFF); // 4% white bottom specular
+  static const Color glassPillFill = Color(0x12FFFFFF); // 7% subtle white frosted highlight
+  static const Color glassPillDarkFill = Color(0xC718181C); // #18181C @ ~0.78 dark frosted pill
+  static const Color glassPillBorderTop = Color(0x38FFFFFF); // 22% white pill top rim
   static const Color glassPillBorderBottom = Color(0x14FFFFFF); // 8% white pill bottom rim
   static const Color glassInactiveIcon = Color(0xFF8E8E93); // Soft muted gray icon
   static const Color quickCircleBg = Color(0xFF161619); // Calm dark circle fill
