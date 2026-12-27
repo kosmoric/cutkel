@@ -78,7 +78,7 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.background,
+      backgroundColor: AppTheme.hubBackground,
       body: LayoutBuilder(
         builder: (context, constraints) {
           final isDesktop = constraints.maxWidth >= 820;
@@ -93,15 +93,13 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
             ToolsHubView(isDesktop: isDesktop),
             SettingsScreen(
               embedded: true,
-              bottomClearance: isDesktop ? 32 : 116,
+              bottomClearance: isDesktop ? 36 : 124,
             ),
           ];
 
           // CRITICAL: Keep AnimatedOpacity OUTSIDE TickerMode so outgoing
           // higher-index tabs ALWAYS finish fading down to opacity 0.0 when
           // navigating backward (e.g., 3 -> 2 -> 1 -> 0 or 3 -> 0).
-          // Asymmetric 90ms fade-out / 160ms fade-in prevents cross-fade
-          // ghosting overlap when jumping across tabs.
           final tabStack = Stack(
             fit: StackFit.expand,
             children: List<Widget>.generate(pages.length, (index) {
@@ -113,12 +111,12 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
                   child: AnimatedOpacity(
                     key: ValueKey<String>('cutkel_shell_tab_$index'),
                     opacity: isActive ? 1.0 : 0.0,
-                    duration: Duration(milliseconds: isActive ? 160 : 90),
+                    duration: Duration(milliseconds: isActive ? 170 : 100),
                     curve: isActive ? Curves.easeOutCubic : Curves.easeOut,
                     child: TickerMode(
                       enabled: isActive,
                       child: ColoredBox(
-                        color: AppTheme.background,
+                        color: AppTheme.hubBackground,
                         child: pages[index],
                       ),
                     ),
@@ -153,20 +151,25 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
             children: <Widget>[
               tabStack,
 
-              // Floating circular white New Project (+) FAB on Home & Projects
+              // Floating circular white New Project (+) FAB on Home & Projects:
+              // cleanly shrinks 1.0 -> 0.0 when entering Tools/Settings and
+              // pops 0.0 -> 1.0 when returning to Home/Projects.
               Positioned(
                 right: 18,
-                bottom: 84 + bottomInset,
+                bottom: 86 + bottomInset,
                 child: IgnorePointer(
                   ignoring: !showFab,
                   child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.easeOut,
                     opacity: showFab ? 1.0 : 0.0,
                     child: AnimatedScale(
-                      duration: const Duration(milliseconds: 190),
-                      curve: Curves.easeOutCubic,
-                      scale: showFab ? 1.0 : 0.82,
+                      key: const ValueKey<String>('shell_fab_scale'),
+                      duration: const Duration(milliseconds: 220),
+                      curve: showFab
+                          ? Curves.easeOutBack
+                          : Curves.easeInCubic,
+                      scale: showFab ? 1.0 : 0.0,
                       child: TactileScale(
                         child: Tooltip(
                           message: 'New Project',
@@ -174,18 +177,18 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
                             color: AppTheme.accent,
                             shape: const CircleBorder(),
                             elevation: 6,
-                            shadowColor: const Color(0x99000000),
+                            shadowColor: const Color(0xA6000000),
                             child: InkWell(
                               customBorder: const CircleBorder(),
                               onTap: () =>
                                   promptCreateProjectAndOpen(context, ref),
                               child: const SizedBox(
-                                width: 52,
-                                height: 52,
+                                width: 54,
+                                height: 54,
                                 child: Icon(
                                   Icons.add,
                                   size: 24,
-                                  color: AppTheme.onAccent,
+                                  color: AppTheme.canvasBlack,
                                 ),
                               ),
                             ),
@@ -205,7 +208,7 @@ class _CutkelShellScreenState extends ConsumerState<CutkelShellScreen> {
                 child: SafeArea(
                   top: false,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 460),
@@ -246,27 +249,61 @@ class _MobileFloatingGlassDock extends StatefulWidget {
 
 class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
     with SingleTickerProviderStateMixin {
-  static const double _activeWeight = 2.25;
+  static const double _activeWeight = 1.92;
   static const double _inactiveWeight = 1.0;
+  static const double _staticTotalWeight =
+      _activeWeight + (_inactiveWeight * 3);
 
   late final AnimationController _ctrl;
   late final Animation<double> _labelFade;
-  int _fromIndex = 0;
-  int _toIndex = 0;
+  late List<double> _fromWeights;
+  late List<double> _toWeights;
+  late double _fromPillLeftFrac;
+  late double _toPillLeftFrac;
+
+  List<double> _weightsFor(int activeIdx) => List<double>.generate(
+        _kShellTabs.length,
+        (i) => i == activeIdx ? _activeWeight : _inactiveWeight,
+        growable: false,
+      );
+
+  double _pillLeftFracFor(int activeIdx) {
+    var sum = 0.0;
+    for (var i = 0; i < activeIdx; i++) {
+      sum += _inactiveWeight;
+    }
+    return sum / _staticTotalWeight;
+  }
+
+  List<double> _currentWeights() {
+    final t = Curves.easeOutCubic.transform(_ctrl.value);
+    return List<double>.generate(
+      _kShellTabs.length,
+      (i) => lerpDouble(_fromWeights[i], _toWeights[i], t) ?? _toWeights[i],
+      growable: false,
+    );
+  }
+
+  double _currentPillLeftFrac() {
+    final t = Curves.easeOutCubic.transform(_ctrl.value);
+    return lerpDouble(_fromPillLeftFrac, _toPillLeftFrac, t) ?? _toPillLeftFrac;
+  }
 
   @override
   void initState() {
     super.initState();
-    _fromIndex = widget.selectedIndex;
-    _toIndex = widget.selectedIndex;
+    _fromWeights = _weightsFor(widget.selectedIndex);
+    _toWeights = _weightsFor(widget.selectedIndex);
+    _fromPillLeftFrac = _pillLeftFracFor(widget.selectedIndex);
+    _toPillLeftFrac = _pillLeftFracFor(widget.selectedIndex);
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 240),
+      duration: const Duration(milliseconds: 260),
       value: 1.0,
     );
     _labelFade = CurvedAnimation(
       parent: _ctrl,
-      curve: const Interval(0.42, 0.96, curve: Curves.easeOut),
+      curve: const Interval(0.38, 0.96, curve: Curves.easeOut),
     );
   }
 
@@ -274,8 +311,11 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
   void didUpdateWidget(covariant _MobileFloatingGlassDock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedIndex != widget.selectedIndex) {
-      _fromIndex = _toIndex;
-      _toIndex = widget.selectedIndex;
+      // Snapshot continuous in-flight positions so rapid tab taps never snap.
+      _fromWeights = _currentWeights();
+      _fromPillLeftFrac = _currentPillLeftFrac();
+      _toWeights = _weightsFor(widget.selectedIndex);
+      _toPillLeftFrac = _pillLeftFracFor(widget.selectedIndex);
       _ctrl.forward(from: 0.0);
     }
   }
@@ -289,10 +329,10 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
   @override
   Widget build(BuildContext context) {
     return KosmoricGlass(
-      height: 60,
+      height: 62,
       borderRadius: BorderRadius.circular(999),
-      padding: const EdgeInsets.all(5),
-      sigma: 16,
+      padding: const EdgeInsets.all(6),
+      sigma: 18,
       tint: AppTheme.glassDockSurface,
       topBorderColor: AppTheme.glassBorderTop,
       bottomBorderColor: AppTheme.glassBorderBottom,
@@ -300,61 +340,30 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
         builder: (context, constraints) {
           final innerW = constraints.maxWidth;
           final innerH = constraints.maxHeight;
+          final pillWidth = innerW * (_activeWeight / _staticTotalWeight);
 
           return AnimatedBuilder(
             animation: _ctrl,
             builder: (context, _) {
-              final t = Curves.easeOutCubic.transform(_ctrl.value);
-
-              // Compute smooth per-tab slot weights & exact pixel bounds so
-              // the active frosted inner pill glides seamlessly with zero overflow.
-              final weights = List<double>.generate(_kShellTabs.length, (i) {
-                final startW =
-                    i == _fromIndex ? _activeWeight : _inactiveWeight;
-                final endW = i == _toIndex ? _activeWeight : _inactiveWeight;
-                return lerpDouble(startW, endW, t) ?? endW;
-              });
+              final weights = _currentWeights();
               final totalW = weights.fold<double>(0.0, (a, b) => a + b);
-
               final widths = weights
                   .map((w) => innerW * (w / totalW))
                   .toList(growable: false);
-              final lefts = <double>[];
-              var acc = 0.0;
-              for (final w in widths) {
-                lefts.add(acc);
-                acc += w;
-              }
-
-              double staticLeft(int activeIdx, int targetIdx) {
-                var sum = 0.0;
-                const staticTotal = _activeWeight + (_inactiveWeight * 3);
-                for (var i = 0; i < targetIdx; i++) {
-                  sum += (i == activeIdx ? _activeWeight : _inactiveWeight);
-                }
-                return innerW * (sum / staticTotal);
-              }
-
-              final pillLeft = lerpDouble(
-                    staticLeft(_fromIndex, _fromIndex),
-                    staticLeft(_toIndex, _toIndex),
-                    t,
-                  ) ??
-                  lefts[_toIndex];
-              const staticTotal = _activeWeight + (_inactiveWeight * 3);
-              final pillWidth = innerW * (_activeWeight / staticTotal);
+              final pillLeft = (_currentPillLeftFrac() * innerW)
+                  .clamp(0.0, innerW - pillWidth);
 
               return Stack(
                 children: <Widget>[
-                  // Gliding subtle dark frosted-glass inner pill (Scankel parity)
+                  // Gliding clear obsidian glass-ring inner pill (Scankel 1:1)
                   Positioned(
-                    left: pillLeft.clamp(0.0, innerW - pillWidth),
+                    left: pillLeft,
                     top: 0,
                     width: pillWidth,
                     height: innerH,
                     child: const KosmoricFrostedPill(
                       borderRadius: BorderRadius.all(Radius.circular(999)),
-                      fillColor: AppTheme.glassPillDarkFill,
+                      fillColor: AppTheme.glassPillFill,
                     ),
                   ),
 
@@ -378,6 +387,9 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                             child: InkWell(
                               key: ValueKey<String>('dock_tab_$i'),
                               borderRadius: BorderRadius.circular(999),
+                              splashColor: Colors.transparent,
+                              highlightColor: Colors.transparent,
+                              hoverColor: Colors.transparent,
                               onTap: () => widget.onSelectTab(i),
                               child: Center(
                                 child: Padding(
@@ -423,7 +435,7 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                                         )
                                       : Icon(
                                           tab.icon,
-                                          size: 20,
+                                          size: 21,
                                           color: fg,
                                         ),
                                 ),
@@ -734,146 +746,160 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
   Widget build(BuildContext context) {
     final projectsAsync = ref.watch(projectListProvider);
     final padX = widget.isDesktop ? 28.0 : 16.0;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    return Column(
-      children: <Widget>[
-        _buildHomeTopBar(context, padX),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.only(bottom: widget.isDesktop ? 28 : 104),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                // 4x2 Monochrome Circular Quick Tools Grid
-                Padding(
-                  padding: EdgeInsets.fromLTRB(padX, 18, padX, 20),
-                  child: _buildQuickToolsGrid(context),
+    return ColoredBox(
+      color: AppTheme.hubBackground,
+      child: Column(
+        children: <Widget>[
+          _buildHomeTopBar(context, padX),
+          Expanded(
+            child: CustomScrollView(
+              slivers: <Widget>[
+                // 4x2 Monochrome Circular Quick Tools Grid directly on #000000
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(padX, 14, padX, 20),
+                    child: _buildQuickToolsGrid(context),
+                  ),
                 ),
 
-                // Elevated Rounded Recents Bottom Sheet (#111113, top radius 24px)
-                Container(
-                  constraints: const BoxConstraints(minHeight: 340),
-                  decoration: const BoxDecoration(
-                    color: AppTheme.surface,
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(24)),
-                    border: Border(
-                      top: BorderSide(color: AppTheme.border, width: 1),
+                // Elevated Rounded Recents Sheet (#0F0F11, top radius 24px)
+                // Always fills down behind the floating glass dock to the bottom edge.
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      color: AppTheme.hubSheetBg,
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(24),
+                      ),
                     ),
-                  ),
-                  padding: EdgeInsets.fromLTRB(padX, 18, padX, 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          const Text(
-                            'Recents',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: -0.25,
-                              color: AppTheme.textPrimary,
+                    padding: EdgeInsets.fromLTRB(
+                      padX,
+                      20,
+                      padX,
+                      widget.isDesktop ? 32 : 124 + bottomInset,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            const Text(
+                              'Recents',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                                color: AppTheme.textPrimary,
+                              ),
                             ),
-                          ),
-                          const Spacer(),
-                          TactileScale(
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(6),
-                              onTap: widget.onOpenProjectsTab,
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 4,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Text(
-                                      'View All',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w500,
+                            const Spacer(),
+                            TactileScale(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: widget.onOpenProjectsTab,
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        'View All',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                          color: AppTheme.textSecondary,
+                                        ),
+                                      ),
+                                      SizedBox(width: 2),
+                                      Icon(
+                                        Icons.chevron_right,
+                                        size: 16,
                                         color: AppTheme.textSecondary,
                                       ),
-                                    ),
-                                    SizedBox(width: 2),
-                                    Icon(
-                                      Icons.chevron_right,
-                                      size: 16,
-                                      color: AppTheme.textSecondary,
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      projectsAsync.when(
-                        loading: () => const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 42),
-                          child: Center(
-                            child: CircularProgressIndicator(
-                              color: AppTheme.accent,
-                            ),
-                          ),
+                          ],
                         ),
-                        error: (err, _) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 28),
-                          child: Text(
-                            err.toString(),
-                            style: Theme.of(context).textTheme.bodySmall,
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                        data: (projects) {
-                          final q = _searchCtrl.text.trim().toLowerCase();
-                          final filtered = q.isEmpty
-                              ? projects
-                              : projects
-                                  .where(
-                                    (p) => p.name.toLowerCase().contains(q),
-                                  )
-                                  .toList();
-                          if (projects.isEmpty) {
-                            return Center(
+                        const SizedBox(height: 16),
+                        projectsAsync.when(
+                          loading: () => const Expanded(
+                            child: Center(
                               child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 10),
-                                child: ProjectEmptyCard(
-                                  compact: true,
-                                  onCreate: () =>
-                                      promptCreateProjectAndOpen(context, ref),
+                                padding: EdgeInsets.symmetric(vertical: 42),
+                                child: CircularProgressIndicator(
+                                  color: AppTheme.accent,
                                 ),
                               ),
-                            );
-                          }
-                          if (filtered.isEmpty) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 32),
-                              child: Center(
-                                child: Text(
-                                  'No projects match "${_searchCtrl.text.trim()}"',
-                                  style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                          error: (err, _) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 28),
+                            child: Text(
+                              err.toString(),
+                              style: Theme.of(context).textTheme.bodySmall,
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                          data: (projects) {
+                            final q = _searchCtrl.text.trim().toLowerCase();
+                            final filtered = q.isEmpty
+                                ? projects
+                                : projects
+                                    .where(
+                                      (p) => p.name.toLowerCase().contains(q),
+                                    )
+                                    .toList();
+                            if (projects.isEmpty) {
+                              return Expanded(
+                                child: Center(
+                                  child: _HomeRecentsEmptyState(
+                                    onCreate: () => promptCreateProjectAndOpen(
+                                      context,
+                                      ref,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            );
-                          }
+                              );
+                            }
+                            if (filtered.isEmpty) {
+                              return Expanded(
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 32,
+                                    ),
+                                    child: Text(
+                                      'No projects match "${_searchCtrl.text.trim()}"',
+                                      style:
+                                          Theme.of(context).textTheme.bodySmall,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
 
-                          final recents = filtered.take(6).toList();
-                          return _buildRecentsList(context, recents);
-                        },
-                      ),
-                    ],
+                            final recents = filtered.take(6).toList();
+                            return _buildRecentsList(context, recents);
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -881,11 +907,38 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
     final searchField = TextField(
       controller: _searchCtrl,
       onChanged: (_) => setState(() {}),
+      style: const TextStyle(
+        fontSize: 14.5,
+        color: AppTheme.textPrimary,
+      ),
       decoration: InputDecoration(
-        hintText: 'Search local projects...',
+        hintText: widget.isDesktop ? 'Search local projects...' : 'Search',
+        hintStyle: const TextStyle(
+          fontSize: 14.5,
+          color: AppTheme.textMuted,
+        ),
+        filled: true,
+        fillColor: AppTheme.hubInputBg,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(
+            color: AppTheme.borderStrong,
+            width: 1,
+          ),
+        ),
         prefixIcon: const Icon(
           Icons.search,
-          size: 17,
+          size: 19,
           color: AppTheme.textMuted,
         ),
         suffixIcon: _searchCtrl.text.isEmpty
@@ -893,7 +946,7 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
             : IconButton(
                 icon: const Icon(
                   Icons.close,
-                  size: 15,
+                  size: 16,
                   color: AppTheme.textSecondary,
                 ),
                 onPressed: () {
@@ -904,97 +957,88 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
       ),
     );
 
-    return KosmoricGlass(
-      borderRadius: BorderRadius.zero,
-      bottomEdgeOnly: true,
-      showShadow: false,
-      sigma: 14,
-      tint: AppTheme.glassSurface,
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(padX, 12, padX, 12),
-          child: widget.isDesktop
-              ? Row(
-                  children: <Widget>[
-                    const Text(
-                      'Home',
+    // Frameless top header directly on pure #000000 (Scankel 1:1)
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(padX, 12, widget.isDesktop ? padX : 12, 8),
+        child: widget.isDesktop
+            ? Row(
+                children: <Widget>[
+                  const Text(
+                    'Home',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.4,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.hubInputBg,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: AppTheme.hubHairline),
+                    ),
+                    child: const Text(
+                      'OFFLINE',
                       style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.4,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.9,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  SizedBox(width: 260, height: 40, child: searchField),
+                  const SizedBox(width: 10),
+                  TactileScale(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                      ),
+                      onPressed: () => promptCreateProjectAndOpen(context, ref),
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('New'),
+                    ),
+                  ),
+                ],
+              )
+            : Row(
+                children: <Widget>[
+                  const KeyedSubtree(
+                    key: ValueKey<String>('home_brand_logo'),
+                    child: CutkelLogo(size: 36, showWordmark: false),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SizedBox(height: 40, child: searchField),
+                  ),
+                  const SizedBox(width: 4),
+                  TactileScale(
+                    child: IconButton(
+                      tooltip: 'Import Media',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () =>
+                          promptImportMediaToNewProject(context, ref),
+                      icon: const Icon(
+                        Icons.perm_media_outlined,
+                        size: 21,
                         color: AppTheme.textPrimary,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.elevated,
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(color: AppTheme.border),
-                      ),
-                      child: const Text(
-                        'OFFLINE',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.9,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    SizedBox(width: 260, height: 38, child: searchField),
-                    const SizedBox(width: 10),
-                    TactileScale(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                        ),
-                        onPressed: () =>
-                            promptCreateProjectAndOpen(context, ref),
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text('New'),
-                      ),
-                    ),
-                  ],
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        const CutkelLogo(size: 28),
-                        const Spacer(),
-                        TactileScale(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 9,
-                              ),
-                              minimumSize: const Size(0, 36),
-                            ),
-                            onPressed: () =>
-                                promptCreateProjectAndOpen(context, ref),
-                            icon: const Icon(Icons.add, size: 16),
-                            label: const Text('New'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 11),
-                    SizedBox(height: 40, child: searchField),
-                  ],
-                ),
-        ),
+                  ),
+                ],
+              ),
       ),
     );
   }
@@ -1006,19 +1050,9 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
       VoidCallback onTap,
     })>[
       (
-        icon: Icons.add,
+        icon: Icons.movie_creation_outlined,
         label: 'New Project',
         onTap: () => promptCreateProjectAndOpen(context, ref),
-      ),
-      (
-        icon: iconForMediaTool(MediaToolKind.compressVideo),
-        label: 'Compress Video',
-        onTap: () => openMediaTool(context, MediaToolKind.compressVideo),
-      ),
-      (
-        icon: iconForMediaTool(MediaToolKind.compressImage),
-        label: 'Compress Image',
-        onTap: () => openMediaTool(context, MediaToolKind.compressImage),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.quickTrim),
@@ -1026,9 +1060,14 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
         onTap: () => openMediaTool(context, MediaToolKind.quickTrim),
       ),
       (
-        icon: iconForMediaTool(MediaToolKind.videoToAudio),
-        label: 'Video to Audio',
-        onTap: () => openMediaTool(context, MediaToolKind.videoToAudio),
+        icon: iconForMediaTool(MediaToolKind.compressVideo),
+        label: 'Compress',
+        onTap: () => openMediaTool(context, MediaToolKind.compressVideo),
+      ),
+      (
+        icon: Icons.perm_media_outlined,
+        label: 'Import Media',
+        onTap: () => promptImportMediaToNewProject(context, ref),
       ),
       (
         icon: iconForMediaTool(MediaToolKind.textToSpeech),
@@ -1036,13 +1075,18 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
         onTap: () => openMediaTool(context, MediaToolKind.textToSpeech),
       ),
       (
+        icon: iconForMediaTool(MediaToolKind.videoToAudio),
+        label: 'To Audio',
+        onTap: () => openMediaTool(context, MediaToolKind.videoToAudio),
+      ),
+      (
         icon: iconForMediaTool(MediaToolKind.mergeVideos),
-        label: 'Merge Videos',
+        label: 'Merge',
         onTap: () => openMediaTool(context, MediaToolKind.mergeVideos),
       ),
       (
-        icon: Icons.apps_outlined,
-        label: 'All Tools',
+        icon: Icons.grid_view_rounded,
+        label: 'All',
         onTap: widget.onOpenToolsTab,
       ),
     ];
@@ -1050,12 +1094,12 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
     return Column(
       children: <Widget>[
         for (var row = 0; row < 2; row++) ...<Widget>[
-          if (row > 0) const SizedBox(height: 14),
+          if (row > 0) const SizedBox(height: 16),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               for (var col = 0; col < 4; col++) ...<Widget>[
-                if (col > 0) const SizedBox(width: 8),
+                if (col > 0) const SizedBox(width: 4),
                 Expanded(
                   child: _QuickCircleToolTile(
                     icon: items[row * 4 + col].icon,
@@ -1123,6 +1167,133 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
   }
 }
 
+/// Home Recents empty state matching Scankel's crisp minimal white card
+/// illustration + muted caption + white-outlined rectangular button (`00:00`).
+class _HomeRecentsEmptyState extends StatelessWidget {
+  const _HomeRecentsEmptyState({required this.onCreate});
+
+  final VoidCallback onCreate;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const SizedBox(
+            width: 72,
+            height: 82,
+            child: CustomPaint(painter: _EmptySheetIllustrationPainter()),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'No local projects yet',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
+              color: AppTheme.glassInactiveIcon,
+            ),
+          ),
+          const SizedBox(height: 18),
+          TactileScale(
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                backgroundColor: Colors.transparent,
+                foregroundColor: AppTheme.textPrimary,
+                side: const BorderSide(
+                  color: Color(0xFFE4E4E7),
+                  width: 1.2,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: 13,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: onCreate,
+              child: const Text(
+                'New project',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.1,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Minimal monochrome layered project sheet graphic matching Scankel's focal
+/// Home Recents empty illustration.
+class _EmptySheetIllustrationPainter extends CustomPainter {
+  const _EmptySheetIllustrationPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // Subtle offset back card
+    final backRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(w * 0.14, h * 0.04, w * 0.78, h * 0.88),
+      const Radius.circular(6),
+    );
+    canvas.save();
+    canvas.translate(w * 0.04, h * 0.02);
+    canvas.rotate(0.06);
+    canvas.drawRRect(
+      backRect,
+      Paint()..color = const Color(0xFF26262A),
+    );
+    canvas.restore();
+
+    // Crisp front pure-light sheet
+    final frontRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(w * 0.06, h * 0.06, w * 0.80, h * 0.88),
+      const Radius.circular(6),
+    );
+    canvas.drawRRect(
+      frontRect,
+      Paint()..color = const Color(0xFFF4F4F6),
+    );
+
+    // Subtle monochrome timeline/content bars inside sheet
+    final barPaint = Paint()
+      ..color = const Color(0xFFC4C4CA)
+      ..strokeCap = StrokeCap.round;
+
+    final bars = <({double y, double widthFrac})>[
+      (y: 0.28, widthFrac: 0.44),
+      (y: 0.41, widthFrac: 0.56),
+      (y: 0.54, widthFrac: 0.56),
+      (y: 0.67, widthFrac: 0.48),
+    ];
+
+    for (final bar in bars) {
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          w * 0.17,
+          h * bar.y,
+          w * bar.widthFrac,
+          3.2,
+        ),
+        const Radius.circular(2),
+      );
+      canvas.drawRRect(rect, barPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class _QuickCircleToolTile extends StatefulWidget {
   const _QuickCircleToolTile({
     required this.icon,
@@ -1155,34 +1326,34 @@ class _QuickCircleToolTileState extends State<_QuickCircleToolTile> {
             widget.onTap();
           },
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 1),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   curve: Curves.easeOutCubic,
-                  width: 52,
-                  height: 52,
+                  width: 50,
+                  height: 50,
                   decoration: BoxDecoration(
                     color: _hovered
                         ? AppTheme.elevated
-                        : AppTheme.quickCircleBg,
+                        : AppTheme.hubCircleBg,
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: _hovered
                           ? AppTheme.borderStrong
-                          : AppTheme.border,
+                          : AppTheme.hubCircleBorder,
                       width: 1,
                     ),
                   ),
                   child: Icon(
                     widget.icon,
-                    size: 22,
+                    size: 21,
                     color: AppTheme.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 7),
+                const SizedBox(height: 8),
                 Text(
                   widget.label,
                   maxLines: 2,
@@ -1190,9 +1361,9 @@ class _QuickCircleToolTileState extends State<_QuickCircleToolTile> {
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 11,
-                    height: 1.25,
+                    height: 1.2,
                     fontWeight: FontWeight.w500,
-                    color: AppTheme.textSecondary,
+                    color: Color(0xFFE4E4E7),
                   ),
                 ),
               ],

@@ -158,7 +158,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                 MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
-                24,
+                widget.embedded ? 14 : 24,
                 MediaQuery.sizeOf(context).width < 520 ? 16 : 24,
                 widget.bottomClearance + safeBottom,
               ),
@@ -236,7 +236,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
 
     if (widget.embedded) {
-      return ColoredBox(color: AppTheme.background, child: body);
+      return ColoredBox(color: AppTheme.hubBackground, child: body);
     }
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -245,6 +245,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _buildTopBar(BuildContext context) {
+    if (widget.embedded) {
+      final padX = MediaQuery.sizeOf(context).width < 520 ? 16.0 : 28.0;
+      return SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(padX, 16, padX, 6),
+          child: const Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Settings',
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.45,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return KosmoricGlass(
       borderRadius: BorderRadius.zero,
       bottomEdgeOnly: true,
@@ -255,26 +277,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         bottom: false,
         child: Container(
           height: 58,
-          padding: EdgeInsets.symmetric(horizontal: widget.embedded ? 20 : 14),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           child: Row(
             children: <Widget>[
-              if (!widget.embedded) ...<Widget>[
-                IconButton(
-                  tooltip: 'Back',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(
-                    Icons.arrow_back,
-                    size: 19,
-                    color: AppTheme.textPrimary,
-                  ),
+              IconButton(
+                tooltip: 'Back',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(
+                  Icons.arrow_back,
+                  size: 19,
+                  color: AppTheme.textPrimary,
                 ),
-                const SizedBox(width: 10),
-              ],
-              Text(
+              ),
+              const SizedBox(width: 10),
+              const Text(
                 'Settings',
                 style: TextStyle(
-                  fontSize: widget.embedded ? 20 : 16,
+                  fontSize: 16,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.35,
                   color: AppTheme.textPrimary,
@@ -349,7 +369,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
-          const Divider(height: 1, color: AppTheme.border),
+          const Divider(height: 1, color: AppTheme.hubHairline),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 14, 16, 14),
             child: Row(
@@ -446,14 +466,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
-          const Divider(height: 1, color: AppTheme.border),
+          const Divider(height: 1, color: AppTheme.hubHairline),
           _buildLinkRow(
             icon: Icons.language_outlined,
             title: 'Website',
             subtitle: 'kosmoric.github.io/cutkel',
             url: 'kosmoric.github.io/cutkel',
           ),
-          const Divider(height: 1, color: AppTheme.border),
+          const Divider(height: 1, color: AppTheme.hubHairline),
           _buildLinkRow(
             icon: Icons.code_outlined,
             title: 'GitHub',
@@ -476,7 +496,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             description: 'AI platform by Kosmoric',
             url: 'kynstel.pages.dev',
           ),
-          const Divider(height: 1, color: AppTheme.border),
+          const Divider(height: 1, color: AppTheme.hubHairline),
           _buildEcosystemRow(
             assetPath: 'assets/icons/scankel-icon.png',
             name: 'Scankel',
@@ -773,9 +793,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border, width: 1),
+        color: widget.embedded ? AppTheme.hubCardBg : AppTheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: widget.embedded ? AppTheme.hubHairline : AppTheme.border,
+          width: 1,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: child,
@@ -790,8 +813,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         style: const TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w600,
-          letterSpacing: 0.9,
-          color: AppTheme.textSecondary,
+          letterSpacing: 1.0,
+          color: AppTheme.textMuted,
         ),
       ),
     );

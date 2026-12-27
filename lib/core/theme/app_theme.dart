@@ -40,19 +40,29 @@ abstract final class AppTheme {
   static const Color canvasBlack = Color(0xFF000000);
   static const Color tooltipBg = Color(0xFF111113);
 
+  // Obsidian Hub tokens (Scankel-parity true OLED monochrome hierarchy)
+  static const Color hubBackground = Color(0xFF000000); // True pure black canvas
+  static const Color hubSheetBg = Color(0xFF0F0F11); // Elevated rounded Recents sheet
+  static const Color hubCardBg = Color(0xFF0B0B0D); // Obsidian card fill (Projects/Settings)
+  static const Color hubInputBg = Color(0xFF151517); // Sleek dark search input fill
+  static const Color hubHairline = Color(0xFF1F1F23); // Calm 1px hairline border/divider
+  static const Color hubCircleBg = Color(0xFF141416); // Matte dark circular tool fill
+  static const Color hubCircleBorder = Color(0xFF1E1E22); // Subtle circular tool outline
+  static const Color hubCapsuleBg = Color(0xFF0A0A0C); // Category capsule dark track
+
   // Subtle Smoked Liquid Glass tokens (strictly monochrome obsidian + white specular)
   static const Color glassSurface = Color(0xD1141417); // #141417 @ ~0.82 alpha
   static const Color glassSurfaceSubtle = Color(0xE0101013); // #101013 @ ~0.88 alpha
   static const Color glassSurfaceDialog = Color(0xD6141417); // #141417 @ ~0.84 alpha
-  static const Color glassDockSurface = Color(0xD10E0E11); // #0E0E11 @ ~0.82 alpha
-  static const Color glassBorderTop = Color(0x24FFFFFF); // 14% white top specular
-  static const Color glassBorderBottom = Color(0x0AFFFFFF); // 4% white bottom specular
-  static const Color glassPillFill = Color(0x12FFFFFF); // 7% subtle white frosted highlight
-  static const Color glassPillDarkFill = Color(0xC718181C); // #18181C @ ~0.78 dark frosted pill
-  static const Color glassPillBorderTop = Color(0x38FFFFFF); // 22% white pill top rim
-  static const Color glassPillBorderBottom = Color(0x14FFFFFF); // 8% white pill bottom rim
+  static const Color glassDockSurface = Color(0xC80B0B0D); // #0B0B0D @ ~0.78 obsidian glass
+  static const Color glassBorderTop = Color(0x28FFFFFF); // 16% white top specular
+  static const Color glassBorderBottom = Color(0x0EFFFFFF); // 5.5% white bottom specular
+  static const Color glassPillFill = Color(0x0BFFFFFF); // 4.5% subtle clear glass lens
+  static const Color glassPillDarkFill = Color(0x0BFFFFFF); // Clear smoked glass ring lens
+  static const Color glassPillBorderTop = Color(0x3DFFFFFF); // 24% white pill top rim
+  static const Color glassPillBorderBottom = Color(0x16FFFFFF); // 8.5% white pill bottom rim
   static const Color glassInactiveIcon = Color(0xFF8E8E93); // Soft muted gray icon
-  static const Color quickCircleBg = Color(0xFF161619); // Calm dark circle fill
+  static const Color quickCircleBg = Color(0xFF141416); // Calm dark circle fill
   static const Color glassShadow = Color(0x52000000); // Soft ambient drop shadow
 
   /// Tabular monospace style for exact timecodes (`MM:SS.cc`).

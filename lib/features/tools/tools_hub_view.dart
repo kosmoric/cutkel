@@ -152,7 +152,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
       if (targetOffset != null) {
         await _scrollCtrl.animateTo(
           targetOffset,
-          duration: const Duration(milliseconds: 300),
+          duration: const Duration(milliseconds: 320),
           curve: Curves.easeOutCubic,
         );
       }
@@ -228,13 +228,13 @@ class _ToolsHubViewState extends State<ToolsHubView> {
     final isSearching = query.isNotEmpty;
 
     return ColoredBox(
-      color: AppTheme.background,
+      color: AppTheme.hubBackground,
       child: Column(
         children: <Widget>[
           SafeArea(
             bottom: false,
             child: Padding(
-              padding: EdgeInsets.fromLTRB(padX, 14, padX, 12),
+              padding: EdgeInsets.fromLTRB(padX, 14, padX, 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -247,11 +247,39 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                             controller: _searchCtrl,
                             focusNode: _searchFocus,
                             onChanged: (_) => setState(() {}),
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              color: AppTheme.textPrimary,
+                            ),
                             decoration: InputDecoration(
                               hintText: 'Search tools...',
+                              hintStyle: const TextStyle(
+                                fontSize: 14.5,
+                                color: AppTheme.textMuted,
+                              ),
+                              filled: true,
+                              fillColor: AppTheme.hubInputBg,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: const BorderSide(
+                                  color: AppTheme.hubHairline,
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: const BorderSide(
+                                  color: AppTheme.hubHairline,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: const BorderSide(
+                                  color: AppTheme.borderStrong,
+                                ),
+                              ),
                               prefixIcon: const Icon(
                                 Icons.search,
-                                size: 17,
+                                size: 19,
                                 color: AppTheme.textMuted,
                               ),
                               suffixIcon: IconButton(
@@ -273,7 +301,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 22,
-                                  fontWeight: FontWeight.w600,
+                                  fontWeight: FontWeight.w700,
                                   letterSpacing: -0.45,
                                   color: AppTheme.textPrimary,
                                 ),
@@ -289,7 +317,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                                   onPressed: _toggleSearch,
                                   icon: const Icon(
                                     Icons.search,
-                                    size: 21,
+                                    size: 22,
                                     color: AppTheme.textPrimary,
                                   ),
                                 ),
@@ -298,49 +326,43 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                           ),
                   ),
 
-                  // Scankel-style smoked-glass category capsule
+                  // Scankel-exact single-border smoked-glass category capsule
                   if (!isSearching) ...<Widget>[
                     const SizedBox(height: 12),
-                    Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: AppTheme.border,
-                          width: 1,
-                        ),
+                    GlidingGlassSegmentedControl<MediaToolCategory>(
+                      key: const ValueKey<String>('tools_category_capsule'),
+                      enableBlur: false,
+                      frostedThumb: true,
+                      trackTint: AppTheme.hubCapsuleBg,
+                      topBorderColor: AppTheme.glassBorderTop,
+                      bottomBorderColor: AppTheme.glassBorderBottom,
+                      borderRadius: 999,
+                      padding: const EdgeInsets.all(4),
+                      segmentPadding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 9,
                       ),
-                      child: GlidingGlassSegmentedControl<MediaToolCategory>(
-                        key: const ValueKey<String>('tools_category_capsule'),
-                        enableBlur: false,
-                        frostedThumb: true,
-                        borderRadius: 999,
-                        padding: const EdgeInsets.all(4),
-                        segmentPadding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 8,
+                      fontSize: 12.5,
+                      selectedValue: _activeCategory,
+                      onSelected: (cat) => unawaited(_scrollToCategory(cat)),
+                      segments: const <GlidingSegment<MediaToolCategory>>[
+                        GlidingSegment<MediaToolCategory>(
+                          value: MediaToolCategory.compress,
+                          label: 'Compress',
                         ),
-                        fontSize: 12,
-                        selectedValue: _activeCategory,
-                        onSelected: (cat) => unawaited(_scrollToCategory(cat)),
-                        segments: const <GlidingSegment<MediaToolCategory>>[
-                          GlidingSegment<MediaToolCategory>(
-                            value: MediaToolCategory.compress,
-                            label: 'Compress',
-                          ),
-                          GlidingSegment<MediaToolCategory>(
-                            value: MediaToolCategory.quickEdit,
-                            label: 'Edit',
-                          ),
-                          GlidingSegment<MediaToolCategory>(
-                            value: MediaToolCategory.audio,
-                            label: 'Audio',
-                          ),
-                          GlidingSegment<MediaToolCategory>(
-                            value: MediaToolCategory.convert,
-                            label: 'Convert',
-                          ),
-                        ],
-                      ),
+                        GlidingSegment<MediaToolCategory>(
+                          value: MediaToolCategory.quickEdit,
+                          label: 'Edit',
+                        ),
+                        GlidingSegment<MediaToolCategory>(
+                          value: MediaToolCategory.audio,
+                          label: 'Audio',
+                        ),
+                        GlidingSegment<MediaToolCategory>(
+                          value: MediaToolCategory.convert,
+                          label: 'Convert',
+                        ),
+                      ],
                     ),
                   ],
                 ],
@@ -358,9 +380,9 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                     controller: _scrollCtrl,
                     padding: EdgeInsets.fromLTRB(
                       padX,
-                      12,
+                      14,
                       padX,
-                      widget.isDesktop ? 44 : 124,
+                      widget.isDesktop ? 48 : 240,
                     ),
                     child: Center(
                       child: ConstrainedBox(
@@ -371,7 +393,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
                             for (var i = 0;
                                 i < MediaToolCategory.values.length;
                                 i++) ...<Widget>[
-                              if (i > 0) const SizedBox(height: 28),
+                              if (i > 0) const SizedBox(height: 36),
                               _buildCategorySection(
                                 MediaToolCategory.values[i],
                               ),
@@ -422,12 +444,12 @@ class _ToolsHubViewState extends State<ToolsHubView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 14),
+            padding: const EdgeInsets.only(left: 4, bottom: 16),
             child: Text(
               category.sectionTitle,
               style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
                 letterSpacing: -0.25,
                 color: AppTheme.textPrimary,
               ),
@@ -513,11 +535,12 @@ class _CircularToolItemState extends State<_CircularToolItem> {
                   decoration: BoxDecoration(
                     color: _hovered
                         ? AppTheme.elevated
-                        : AppTheme.quickCircleBg,
+                        : AppTheme.hubCircleBg,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color:
-                          _hovered ? AppTheme.borderStrong : AppTheme.border,
+                      color: _hovered
+                          ? AppTheme.borderStrong
+                          : AppTheme.hubCircleBorder,
                       width: 1,
                     ),
                   ),

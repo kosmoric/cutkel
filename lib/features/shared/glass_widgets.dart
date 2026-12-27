@@ -325,6 +325,9 @@ class GlidingGlassSegmentedControl<T> extends StatefulWidget {
     this.subtitleFontSize = 9.5,
     this.enableBlur = true,
     this.frostedThumb = false,
+    this.trackTint,
+    this.topBorderColor,
+    this.bottomBorderColor,
   });
 
   final List<GlidingSegment<T>> segments;
@@ -339,6 +342,9 @@ class GlidingGlassSegmentedControl<T> extends StatefulWidget {
   final double subtitleFontSize;
   final bool enableBlur;
   final bool frostedThumb;
+  final Color? trackTint;
+  final Color? topBorderColor;
+  final Color? bottomBorderColor;
 
   @override
   State<GlidingGlassSegmentedControl<T>> createState() =>
@@ -348,7 +354,7 @@ class GlidingGlassSegmentedControl<T> extends StatefulWidget {
 class _GlidingGlassSegmentedControlState<T>
     extends State<GlidingGlassSegmentedControl<T>>
     with SingleTickerProviderStateMixin {
-  static const Cubic _springCurve = Cubic(0.22, 1.10, 0.36, 1.0);
+  static const Cubic _springCurve = Cubic(0.22, 1.04, 0.36, 1.0);
 
   late final AnimationController _ctrl;
   double _fromIndex = 0;
@@ -373,7 +379,7 @@ class _GlidingGlassSegmentedControlState<T>
     _toIndex = initial;
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 280),
       value: 1.0,
     );
   }
@@ -418,7 +424,9 @@ class _GlidingGlassSegmentedControlState<T>
       padding: widget.padding,
       sigma: 12,
       enableBlur: widget.enableBlur,
-      tint: AppTheme.glassSurfaceSubtle,
+      tint: widget.trackTint ?? AppTheme.glassSurfaceSubtle,
+      topBorderColor: widget.topBorderColor ?? AppTheme.glassBorderTop,
+      bottomBorderColor: widget.bottomBorderColor ?? AppTheme.glassBorderBottom,
       showShadow: false,
       child: Stack(
         children: <Widget>[
@@ -431,7 +439,7 @@ class _GlidingGlassSegmentedControlState<T>
                 final travel = (_toIndex - _fromIndex).abs().clamp(0.0, 1.4);
                 final rawT = _ctrl.value.clamp(0.0, 1.0);
                 final stretch =
-                    1.0 + (0.09 * math.sin(math.pi * rawT) * travel);
+                    1.0 + (0.06 * math.sin(math.pi * rawT) * travel);
                 final widthFactor = (stretch / count).clamp(1.0 / count, 1.0);
                 final denom = 1.0 - widthFactor;
                 final leftFrac = (((pos + 0.5) / count) - (widthFactor / 2.0))
@@ -545,6 +553,9 @@ class _GlidingGlassSegmentedControlState<T>
               } else {
                 content = InkWell(
                   borderRadius: BorderRadius.circular(innerRadius),
+                  splashColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
+                  hoverColor: Colors.transparent,
                   onTap: () {
                     HapticFeedback.selectionClick();
                     widget.onSelected(seg.value);

@@ -12,6 +12,8 @@ import '../../services/media_import/media_picker_service.dart';
 import '../../services/providers.dart';
 import '../editor/editor_screen.dart';
 import '../shared/glass_widgets.dart';
+import '../tools/media_tools_logic.dart';
+import '../tools/tools_hub_view.dart';
 import 'projects_controller.dart';
 
 /// Opens a project in [EditorScreen] and refreshes the local project list when
@@ -236,118 +238,88 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
     final projectsAsync = ref.watch(projectListProvider);
     final count = projectsAsync.asData?.value.length ?? 0;
 
-    return Column(
-      children: <Widget>[
-        _buildTopBar(context, count),
-        Expanded(
-          child: projectsAsync.when(
-            loading: () => const Center(
-              child: CircularProgressIndicator(color: AppTheme.accent),
-            ),
-            error: (err, _) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Icon(
-                      Icons.error_outline,
-                      color: AppTheme.textPrimary,
-                      size: 34,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Could not read local projects',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      err.toString(),
-                      style: Theme.of(context).textTheme.bodySmall,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 18),
-                    OutlinedButton(
-                      onPressed: () =>
-                          ref.read(projectListProvider.notifier).refresh(),
-                      child: const Text('Retry'),
-                    ),
-                  ],
+    return ColoredBox(
+      color: AppTheme.hubBackground,
+      child: Column(
+        children: <Widget>[
+          _buildTopBar(context, count),
+          Expanded(
+            child: projectsAsync.when(
+              loading: () => const Center(
+                child: CircularProgressIndicator(color: AppTheme.accent),
+              ),
+              error: (err, _) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const Icon(
+                        Icons.error_outline,
+                        color: AppTheme.textPrimary,
+                        size: 34,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Could not read local projects',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        err.toString(),
+                        style: Theme.of(context).textTheme.bodySmall,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 18),
+                      OutlinedButton(
+                        onPressed: () =>
+                            ref.read(projectListProvider.notifier).refresh(),
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            data: (projects) {
-              final filtered = _filterAndSort(projects);
-              if (projects.isEmpty) {
-                return Center(
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      24,
-                      20,
-                      widget.isDesktop ? 32 : 108,
+              data: (projects) {
+                final filtered = _filterAndSort(projects);
+                if (projects.isEmpty) {
+                  return Center(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        16,
+                        20,
+                        widget.isDesktop ? 32 : 120,
+                      ),
+                      child: ProjectEmptyCard(
+                        onCreate: () =>
+                            promptCreateProjectAndOpen(context, ref),
+                      ),
                     ),
-                    child: ProjectEmptyCard(
-                      onCreate: () => promptCreateProjectAndOpen(context, ref),
+                  );
+                }
+                if (filtered.isEmpty) {
+                  return Center(
+                    child: Text(
+                      'No projects match "${_searchCtrl.text.trim()}"',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
-                  ),
-                );
-              }
-              if (filtered.isEmpty) {
-                return Center(
-                  child: Text(
-                    'No projects match "${_searchCtrl.text.trim()}"',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                );
-              }
+                  );
+                }
 
-              if (!_gridMode) {
-                return ListView.separated(
-                  padding: EdgeInsets.fromLTRB(
-                    widget.isDesktop ? 28 : 16,
-                    16,
-                    widget.isDesktop ? 28 : 16,
-                    widget.isDesktop ? 32 : 108,
-                  ),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final s = filtered[index];
-                    return ProjectListTile(
-                      summary: s,
-                      onOpen: () => openProjectInEditor(context, ref, s.id),
-                      onRename: () => promptRenameProject(context, ref, s),
-                      onDuplicate: () =>
-                          promptDuplicateProject(context, ref, s),
-                      onDelete: () => promptDeleteProject(context, ref, s),
-                    );
-                  },
-                );
-              }
-
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  final w = constraints.maxWidth;
-                  final crossAxisCount =
-                      w >= 1120 ? 4 : (w >= 820 ? 3 : (w >= 540 ? 2 : 1));
-                  return GridView.builder(
+                if (!_gridMode) {
+                  return ListView.separated(
                     padding: EdgeInsets.fromLTRB(
                       widget.isDesktop ? 28 : 16,
-                      16,
+                      14,
                       widget.isDesktop ? 28 : 16,
-                      widget.isDesktop ? 32 : 108,
-                    ),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: crossAxisCount,
-                      mainAxisSpacing: 16,
-                      crossAxisSpacing: 16,
-                      childAspectRatio: 1.28,
+                      widget.isDesktop ? 32 : 124,
                     ),
                     itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
                       final s = filtered[index];
-                      return ProjectCard(
+                      return ProjectListTile(
                         summary: s,
                         onOpen: () => openProjectInEditor(context, ref, s.id),
                         onRename: () => promptRenameProject(context, ref, s),
@@ -357,12 +329,46 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
                       );
                     },
                   );
-                },
-              );
-            },
+                }
+
+                return LayoutBuilder(
+                  builder: (context, constraints) {
+                    final w = constraints.maxWidth;
+                    final crossAxisCount =
+                        w >= 1120 ? 4 : (w >= 820 ? 3 : (w >= 540 ? 2 : 1));
+                    return GridView.builder(
+                      padding: EdgeInsets.fromLTRB(
+                        widget.isDesktop ? 28 : 16,
+                        14,
+                        widget.isDesktop ? 28 : 16,
+                        widget.isDesktop ? 32 : 124,
+                      ),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: crossAxisCount,
+                        mainAxisSpacing: 16,
+                        crossAxisSpacing: 16,
+                        childAspectRatio: 1.28,
+                      ),
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final s = filtered[index];
+                        return ProjectCard(
+                          summary: s,
+                          onOpen: () => openProjectInEditor(context, ref, s.id),
+                          onRename: () => promptRenameProject(context, ref, s),
+                          onDuplicate: () =>
+                              promptDuplicateProject(context, ref, s),
+                          onDelete: () => promptDeleteProject(context, ref, s),
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -388,202 +394,277 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
             child: Text('Duration'),
           ),
         ],
-        child: Container(
-          height: 38,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: AppTheme.elevated,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppTheme.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const Icon(Icons.sort, size: 16, color: AppTheme.textPrimary),
-              if (widget.isDesktop) ...<Widget>[
-                const SizedBox(width: 6),
-                const Text(
-                  'Sort',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textPrimary),
-                ),
-              ],
-            ],
+        child: const Padding(
+          padding: EdgeInsets.all(6),
+          child: Icon(
+            Icons.sort,
+            size: 22,
+            color: AppTheme.textPrimary,
           ),
         ),
       ),
     );
 
     final viewToggle = TactileScale(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => setState(() => _gridMode = !_gridMode),
-        child: Tooltip(
-          message: _gridMode ? 'Switch to list view' : 'Switch to grid view',
-          child: Container(
-            height: 38,
-            width: 38,
-            decoration: BoxDecoration(
-              color: AppTheme.elevated,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Icon(
-              _gridMode ? Icons.view_list_outlined : Icons.grid_view_outlined,
-              size: 17,
-              color: AppTheme.textPrimary,
-            ),
-          ),
+      child: IconButton(
+        tooltip: _gridMode ? 'Switch to list view' : 'Switch to grid view',
+        visualDensity: VisualDensity.compact,
+        onPressed: () => setState(() => _gridMode = !_gridMode),
+        icon: Icon(
+          _gridMode ? Icons.grid_view_outlined : Icons.view_list_outlined,
+          size: 21,
+          color: AppTheme.textPrimary,
         ),
       ),
     );
 
-    return KosmoricGlass(
-      borderRadius: BorderRadius.zero,
-      bottomEdgeOnly: true,
-      showShadow: false,
-      sigma: 14,
-      tint: AppTheme.glassSurface,
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(padX, 14, padX, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  const Text(
-                    'Projects',
-                    style: TextStyle(
-                      fontSize: 20,
+    // Frameless Scankel-parity Files/Projects header directly on #000000
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(padX, 14, padX, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // Row 1: Bold "Projects" + 2 clean bare icons (or + New Project on desktop)
+            Row(
+              children: <Widget>[
+                const Text(
+                  'Projects',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.45,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const Spacer(),
+                if (widget.isDesktop)
+                  TactileScale(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                      ),
+                      onPressed: () =>
+                          promptCreateProjectAndOpen(context, ref),
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('New Project'),
+                    ),
+                  )
+                else ...<Widget>[
+                  TactileScale(
+                    child: IconButton(
+                      tooltip: 'New Project',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () =>
+                          promptCreateProjectAndOpen(context, ref),
+                      icon: const Icon(
+                        Icons.create_new_folder_outlined,
+                        size: 22,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  TactileScale(
+                    child: IconButton(
+                      tooltip: 'Import Media',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () =>
+                          promptImportMediaToNewProject(context, ref),
+                      icon: const Icon(
+                        Icons.perm_media_outlined,
+                        size: 21,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Row 2: Full-width sleek dark search bar
+            SizedBox(
+              height: 42,
+              child: TextField(
+                controller: _searchCtrl,
+                onChanged: (_) => setState(() {}),
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  color: AppTheme.textPrimary,
+                ),
+                decoration: InputDecoration(
+                  hintText:
+                      widget.isDesktop ? 'Search local projects...' : 'Search',
+                  hintStyle: const TextStyle(
+                    fontSize: 14.5,
+                    color: AppTheme.textMuted,
+                  ),
+                  filled: true,
+                  fillColor: AppTheme.hubInputBg,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(
+                      color: AppTheme.hubHairline,
+                      width: 1,
+                    ),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(
+                      color: AppTheme.hubHairline,
+                      width: 1,
+                    ),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(
+                      color: AppTheme.borderStrong,
+                      width: 1,
+                    ),
+                  ),
+                  prefixIcon: const Icon(
+                    Icons.search,
+                    size: 19,
+                    color: AppTheme.textMuted,
+                  ),
+                  suffixIcon: _searchCtrl.text.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(
+                            Icons.close,
+                            size: 16,
+                            color: AppTheme.textSecondary,
+                          ),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() {});
+                          },
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Row 3: 3-column obsidian quick-action cards (Scankel 1:1)
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: _ProjectQuickActionCard(
+                    icon: Icons.perm_media_outlined,
+                    label: 'Import Media',
+                    onTap: () => promptImportMediaToNewProject(context, ref),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _ProjectQuickActionCard(
+                    icon: Icons.record_voice_over_outlined,
+                    label: 'Text to Speech',
+                    onTap: () => openMediaTool(
+                      context,
+                      MediaToolKind.textToSpeech,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _ProjectQuickActionCard(
+                    icon: Icons.create_new_folder_outlined,
+                    label: 'New Project',
+                    onTap: () => promptCreateProjectAndOpen(context, ref),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            // Row 4: Pure white filter pill + bare crisp Sort & Grid icons
+            Row(
+              children: <Widget>[
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  decoration: const BoxDecoration(
+                    color: AppTheme.accent,
+                    borderRadius: BorderRadius.all(Radius.circular(999)),
+                  ),
+                  child: Text(
+                    count > 0 ? 'All Projects ($count)' : 'All Projects',
+                    style: const TextStyle(
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      letterSpacing: -0.4,
-                      color: AppTheme.textPrimary,
+                      color: AppTheme.canvasBlack,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: AppTheme.elevated,
-                      borderRadius: BorderRadius.circular(5),
-                      border: Border.all(color: AppTheme.border),
-                    ),
-                    child: Text(
-                      '$count',
-                      style: AppTheme.monoStyle.copyWith(
-                        fontSize: 10.5,
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
+                ),
+                const Spacer(),
+                sortButton,
+                const SizedBox(width: 4),
+                viewToggle,
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProjectQuickActionCard extends StatelessWidget {
+  const _ProjectQuickActionCard({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return TactileScale(
+      pressedScale: 0.96,
+      child: Material(
+        color: AppTheme.hubCardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: AppTheme.hubHairline, width: 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(icon, size: 22, color: AppTheme.textPrimary),
+                const SizedBox(height: 8),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFFE4E4E7),
                   ),
-                  const Spacer(),
-                  if (widget.isDesktop)
-                    TactileScale(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                        ),
-                        onPressed: () =>
-                            promptCreateProjectAndOpen(context, ref),
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text('New Project'),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: SizedBox(
-                      height: 38,
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          hintText: 'Search local projects...',
-                          prefixIcon: const Icon(
-                            Icons.search,
-                            size: 17,
-                            color: AppTheme.textMuted,
-                          ),
-                          suffixIcon: _searchCtrl.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  icon: const Icon(
-                                    Icons.close,
-                                    size: 15,
-                                    color: AppTheme.textSecondary,
-                                  ),
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    setState(() {});
-                                  },
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  sortButton,
-                  const SizedBox(width: 8),
-                  viewToggle,
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TactileScale(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: AppTheme.quickCircleBg,
-                          side: const BorderSide(color: AppTheme.border),
-                          minimumSize: const Size(0, 38),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () =>
-                            promptCreateProjectAndOpen(context, ref),
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text(
-                          'New Project',
-                          style: TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TactileScale(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: AppTheme.quickCircleBg,
-                          side: const BorderSide(color: AppTheme.border),
-                          minimumSize: const Size(0, 38),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () =>
-                            promptImportMediaToNewProject(context, ref),
-                        icon: const Icon(Icons.perm_media_outlined, size: 15),
-                        label: const Text(
-                          'Import Media',
-                          style: TextStyle(fontSize: 12.5),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -591,8 +672,9 @@ class _ProjectsTabViewState extends ConsumerState<ProjectsTabView> {
   }
 }
 
-/// Clean frameless empty state shared between Home Recents and Projects tab
-/// (matching Scankel's calm monochrome Files & Recents empty state).
+/// Clean frameless empty state for the Projects tab (matching Scankel's exact
+/// `Files` empty state: rounded-square folder badge + title + muted subtitle
+/// + subtle dark capsule pill button).
 class ProjectEmptyCard extends StatelessWidget {
   const ProjectEmptyCard({
     super.key,
@@ -606,25 +688,25 @@ class ProjectEmptyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 340),
+      constraints: const BoxConstraints(maxWidth: 320),
       child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: compact ? 22 : 28,
+          horizontal: 12,
+          vertical: compact ? 18 : 24,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Container(
-              width: compact ? 48 : 56,
-              height: compact ? 48 : 56,
+              width: compact ? 50 : 58,
+              height: compact ? 50 : 58,
               decoration: BoxDecoration(
-                color: AppTheme.quickCircleBg,
-                shape: BoxShape.circle,
-                border: Border.all(color: AppTheme.border),
+                color: AppTheme.hubCardBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.hubHairline, width: 1),
               ),
               child: Icon(
-                Icons.movie_creation_outlined,
+                Icons.folder_outlined,
                 size: compact ? 22 : 25,
                 color: AppTheme.textSecondary,
               ),
@@ -650,23 +732,25 @@ class ProjectEmptyCard extends StatelessWidget {
             ),
             SizedBox(height: compact ? 18 : 22),
             TactileScale(
-              child: OutlinedButton.icon(
+              child: OutlinedButton(
                 style: OutlinedButton.styleFrom(
-                  backgroundColor: AppTheme.quickCircleBg,
+                  backgroundColor: AppTheme.hubCircleBg,
                   foregroundColor: AppTheme.textPrimary,
-                  side: const BorderSide(color: AppTheme.borderStrong),
+                  side: const BorderSide(
+                    color: AppTheme.hubHairline,
+                    width: 1,
+                  ),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 11,
+                    horizontal: 24,
+                    vertical: 12,
                   ),
                   shape: const StadiumBorder(),
                 ),
                 onPressed: onCreate,
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text(
+                child: const Text(
                   'New project',
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -735,11 +819,11 @@ class _ProjectCardState extends State<ProjectCard> {
                 : null,
           ),
           child: Material(
-            color: _hovered ? AppTheme.elevated : AppTheme.surface,
+            color: _hovered ? AppTheme.elevated : AppTheme.hubCardBg,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(12),
               side: BorderSide(
-                color: _hovered ? AppTheme.accent : AppTheme.border,
+                color: _hovered ? AppTheme.accent : AppTheme.hubHairline,
                 width: 1,
               ),
             ),
@@ -901,11 +985,11 @@ class _ProjectListTileState extends State<ProjectListTile> {
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
         child: Material(
-          color: _hovered ? AppTheme.elevated : AppTheme.background,
+          color: _hovered ? AppTheme.elevated : AppTheme.hubCardBg,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(12),
             side: BorderSide(
-              color: _hovered ? AppTheme.accent : AppTheme.border,
+              color: _hovered ? AppTheme.accent : AppTheme.hubHairline,
             ),
           ),
           clipBehavior: Clip.antiAlias,

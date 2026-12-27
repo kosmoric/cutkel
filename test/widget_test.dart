@@ -210,7 +210,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Cutkel'), findsWidgets);
+    expect(
+      find.byKey(const ValueKey<String>('home_brand_logo')),
+      findsOneWidget,
+    );
     expect(find.text('No local projects yet'), findsWidgets);
     expect(find.text('Recents'), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('dock_tab_0')), findsOneWidget);
@@ -235,7 +238,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final logoTop = tester.getTopLeft(find.text('Cutkel').first).dy;
+    final logoTop = tester
+        .getTopLeft(find.byKey(const ValueKey<String>('home_brand_logo')))
+        .dy;
     final dockBottom = tester
         .getBottomLeft(find.byKey(const ValueKey<String>('dock_tab_0')))
         .dy;
@@ -281,7 +286,7 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.4.2 · MIT License'), findsOneWidget);
+    expect(find.text('v1.4.3 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -1008,6 +1013,13 @@ void main() {
               'Tab $i rendered opacity froze instead of fading to ${i == activeIdx ? 1.0 : 0.0}',
         );
       }
+
+      // FAB scales cleanly 1.0 on Home/Projects and shrinks all the way to 0.0 on Tools/Settings.
+      final fabScaleWidget = tester.widget<AnimatedScale>(
+        find.byKey(const ValueKey<String>('shell_fab_scale')),
+      );
+      final shouldShowFab = activeIdx == 0 || activeIdx == 1;
+      expect(fabScaleWidget.scale, shouldShowFab ? 1.0 : 0.0);
     }
 
     expectOnlyTabOpaque(0);
@@ -1020,13 +1032,24 @@ void main() {
       expectOnlyTabOpaque(next);
     }
 
-    // Backward walk: 3 -> 2 -> 1 -> 0
-    for (final next in const <int>[2, 1, 0]) {
-      await tester.tap(find.byKey(ValueKey<String>('dock_tab_$next')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
-      expectOnlyTabOpaque(next);
-    }
+    // Verify Projects tab layout at narrow 360px too (3 action cards + white pill)
+    await tester.tap(find.byKey(const ValueKey<String>('dock_tab_1')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expectOnlyTabOpaque(1);
+    expect(find.text('All Projects'), findsOneWidget);
+    expect(find.text('Import Media'), findsWidgets);
+    expect(find.text('Text to Speech'), findsWidgets);
+
+    // Rapid mid-flight hopping (1 -> 3 -> 2 -> 0) stays continuous with zero jump/freeze
+    await tester.tap(find.byKey(const ValueKey<String>('dock_tab_3')));
+    await tester.pump(const Duration(milliseconds: 90));
+    await tester.tap(find.byKey(const ValueKey<String>('dock_tab_2')));
+    await tester.pump(const Duration(milliseconds: 90));
+    await tester.tap(find.byKey(const ValueKey<String>('dock_tab_0')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expectOnlyTabOpaque(0);
 
     // Direct jump: 0 -> 3 -> 0
     await tester.tap(find.byKey(const ValueKey<String>('dock_tab_3')));
