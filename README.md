@@ -3,12 +3,12 @@
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
-  <p><strong>v1.4.3 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
+  <p><strong>v1.4.4 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
   <p>Clean, fast, minimalist video editor for Windows, Android, and Linux.</p>
   <p>
     <a href="https://kosmoric.github.io/cutkel/"><strong>Website &amp; Download</strong></a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.4.3 Release</strong></a>
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.4.4 Release</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
@@ -25,7 +25,7 @@
 - **Pure editing** — no built-in music library, no stock media, no templates, no cloud AI.
 - **Strict monochrome UI** — matte black-and-white Kosmoric design system (`#09090B` / `#111113` / `#27272A` / `#FFFFFF`) with restrained subtle smoked-glass chrome, gliding liquid pill controls, and 60–120fps matte preview &amp; timeline surfaces.
 
-## Features (v1.4.3)
+## Features (v1.4.4)
 
 - **Unified 4-Tab Smoked-Glass Hub** — Seamless `Home | Projects | Tools | Settings` navigation with a floating expanding-pill smoked-glass dock on mobile and a collapsible floating smoked-glass sidebar on desktop.
 - **Offline Media Tools Suite (12 Standalone Tools)** — Flagship **Image Compressor** (single & batch, 4 quality tiers, JPG/WebP, target KB, pinch-to-zoom compare) and **Video Compressor** (4 quality tiers or exact target MB bitrate), plus **Text to Speech (Male Voices Only)** (100% local Piper neural synthesis with on-demand male voice packs for English US/UK and Arabic), **Quick Trim**, **Video to Audio (MP3/WAV)**, **Mute Video**, **Merge Videos**, **Speed & Reverse**, **Resize / Aspect Ratio**, **Format Converter**, **Extract Frame (PNG)**, and **Burn Subtitles (.srt with Kurdish/Arabic RTL shaping)**.

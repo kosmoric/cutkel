@@ -54,14 +54,17 @@ abstract final class AppTheme {
   static const Color glassSurface = Color(0xD1141417); // #141417 @ ~0.82 alpha
   static const Color glassSurfaceSubtle = Color(0xE0101013); // #101013 @ ~0.88 alpha
   static const Color glassSurfaceDialog = Color(0xD6141417); // #141417 @ ~0.84 alpha
-  static const Color glassDockSurface = Color(0xC80B0B0D); // #0B0B0D @ ~0.78 obsidian glass
-  static const Color glassBorderTop = Color(0x28FFFFFF); // 16% white top specular
-  static const Color glassBorderBottom = Color(0x0EFFFFFF); // 5.5% white bottom specular
-  static const Color glassPillFill = Color(0x0BFFFFFF); // 4.5% subtle clear glass lens
-  static const Color glassPillDarkFill = Color(0x0BFFFFFF); // Clear smoked glass ring lens
-  static const Color glassPillBorderTop = Color(0x3DFFFFFF); // 24% white pill top rim
-  static const Color glassPillBorderBottom = Color(0x16FFFFFF); // 8.5% white pill bottom rim
-  static const Color glassInactiveIcon = Color(0xFF8E8E93); // Soft muted gray icon
+  static const Color glassDockSurface = Color(0xBA0E0E11); // #0E0E11 @ ~0.73 translucent obsidian glass
+  static const Color glassBorderTop = Color(0x2EFFFFFF); // 18% white top specular rim
+  static const Color glassBorderBottom = Color(0x14FFFFFF); // 8% white bottom specular rim
+  static const Color glassPillFill = Color(0x0DFFFFFF); // 5% subtle clear glass lens
+  static const Color glassPillDarkFill = Color(0x0DFFFFFF); // Clear smoked glass ring lens
+  static const Color glassPillGradientTop = Color(0x18FFFFFF); // 9.5% subtle liquid glass top sheen
+  static const Color glassPillGradientMid = Color(0x0BFFFFFF); // 4.5% mid glass body
+  static const Color glassPillGradientBottom = Color(0x06FFFFFF); // 2.5% soft bottom fade
+  static const Color glassPillBorderTop = Color(0x42FFFFFF); // 26% white pill top rim
+  static const Color glassPillBorderBottom = Color(0x1AFFFFFF); // 10% white pill bottom rim
+  static const Color glassInactiveIcon = Color(0xFF9A9AA0); // Clean neutral silver-gray inactive
   static const Color quickCircleBg = Color(0xFF141416); // Calm dark circle fill
   static const Color glassShadow = Color(0x52000000); // Soft ambient drop shadow
 

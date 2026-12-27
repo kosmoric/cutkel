@@ -142,7 +142,8 @@ class _ToolsHubViewState extends State<ToolsHubView> {
           final dy = sectionBox
               .localToGlobal(Offset.zero, ancestor: viewportBox)
               .dy;
-          targetOffset = (_scrollCtrl.offset + dy - 16.0).clamp(
+          // Land cleanly below the floating 52px glass category capsule
+          targetOffset = (_scrollCtrl.offset + dy - 70.0).clamp(
             0.0,
             _scrollCtrl.position.maxScrollExtent,
           );
@@ -152,7 +153,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
       if (targetOffset != null) {
         await _scrollCtrl.animateTo(
           targetOffset,
-          duration: const Duration(milliseconds: 320),
+          duration: const Duration(milliseconds: 340),
           curve: Curves.easeOutCubic,
         );
       }
@@ -195,7 +196,7 @@ class _ToolsHubViewState extends State<ToolsHubView> {
           _sectionKeys[cat]?.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.attached) continue;
       final dy = box.localToGlobal(Offset.zero, ancestor: viewportBox).dy;
-      if (dy <= 56.0) {
+      if (dy <= 116.0) {
         resolved = cat;
       }
     }
@@ -234,174 +235,190 @@ class _ToolsHubViewState extends State<ToolsHubView> {
           SafeArea(
             bottom: false,
             child: Padding(
-              padding: EdgeInsets.fromLTRB(padX, 14, padX, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  // Minimal Top Header: bold "Tools" + single search icon
-                  SizedBox(
-                    height: 40,
-                    child: _searchOpen
-                        ? TextField(
-                            key: const ValueKey<String>('tools_search_field'),
-                            controller: _searchCtrl,
-                            focusNode: _searchFocus,
-                            onChanged: (_) => setState(() {}),
-                            style: const TextStyle(
-                              fontSize: 14.5,
+              padding: EdgeInsets.fromLTRB(padX, 14, padX, 12),
+              child: SizedBox(
+                height: 40,
+                child: _searchOpen
+                    ? TextField(
+                        key: const ValueKey<String>('tools_search_field'),
+                        controller: _searchCtrl,
+                        focusNode: _searchFocus,
+                        onChanged: (_) => setState(() {}),
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          color: AppTheme.textPrimary,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: 'Search tools...',
+                          hintStyle: const TextStyle(
+                            fontSize: 14.5,
+                            color: AppTheme.textMuted,
+                          ),
+                          filled: true,
+                          fillColor: AppTheme.hubInputBg,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(
+                              color: AppTheme.hubHairline,
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(
+                              color: AppTheme.hubHairline,
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(
+                              color: AppTheme.borderStrong,
+                            ),
+                          ),
+                          prefixIcon: const Icon(
+                            Icons.search,
+                            size: 19,
+                            color: AppTheme.textMuted,
+                          ),
+                          suffixIcon: IconButton(
+                            tooltip: 'Close search',
+                            icon: const Icon(
+                              Icons.close,
+                              size: 16,
+                              color: AppTheme.textSecondary,
+                            ),
+                            onPressed: _toggleSearch,
+                          ),
+                        ),
+                      )
+                    : Row(
+                        children: <Widget>[
+                          const Text(
+                            'Tools',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.45,
                               color: AppTheme.textPrimary,
                             ),
-                            decoration: InputDecoration(
-                              hintText: 'Search tools...',
-                              hintStyle: const TextStyle(
-                                fontSize: 14.5,
-                                color: AppTheme.textMuted,
+                          ),
+                          const Spacer(),
+                          TactileScale(
+                            child: IconButton(
+                              key: const ValueKey<String>(
+                                'tools_search_toggle',
                               ),
-                              filled: true,
-                              fillColor: AppTheme.hubInputBg,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(
-                                  color: AppTheme.hubHairline,
-                                ),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(
-                                  color: AppTheme.hubHairline,
-                                ),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(
-                                  color: AppTheme.borderStrong,
-                                ),
-                              ),
-                              prefixIcon: const Icon(
+                              tooltip: 'Search tools',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _toggleSearch,
+                              icon: const Icon(
                                 Icons.search,
-                                size: 19,
-                                color: AppTheme.textMuted,
-                              ),
-                              suffixIcon: IconButton(
-                                tooltip: 'Close search',
-                                icon: const Icon(
-                                  Icons.close,
-                                  size: 16,
-                                  color: AppTheme.textSecondary,
-                                ),
-                                onPressed: _toggleSearch,
+                                size: 22,
+                                color: AppTheme.textPrimary,
                               ),
                             ),
-                          )
-                        : Row(
-                            children: <Widget>[
-                              const Text(
-                                'Tools',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.45,
-                                  color: AppTheme.textPrimary,
-                                ),
-                              ),
-                              const Spacer(),
-                              TactileScale(
-                                child: IconButton(
-                                  key: const ValueKey<String>(
-                                    'tools_search_toggle',
-                                  ),
-                                  tooltip: 'Search tools',
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: _toggleSearch,
-                                  icon: const Icon(
-                                    Icons.search,
-                                    size: 22,
-                                    color: AppTheme.textPrimary,
-                                  ),
-                                ),
-                              ),
-                            ],
                           ),
-                  ),
-
-                  // Scankel-exact single-border smoked-glass category capsule
-                  if (!isSearching) ...<Widget>[
-                    const SizedBox(height: 12),
-                    GlidingGlassSegmentedControl<MediaToolCategory>(
-                      key: const ValueKey<String>('tools_category_capsule'),
-                      enableBlur: false,
-                      frostedThumb: true,
-                      trackTint: AppTheme.hubCapsuleBg,
-                      topBorderColor: AppTheme.glassBorderTop,
-                      bottomBorderColor: AppTheme.glassBorderBottom,
-                      borderRadius: 999,
-                      padding: const EdgeInsets.all(4),
-                      segmentPadding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 9,
+                        ],
                       ),
-                      fontSize: 12.5,
-                      selectedValue: _activeCategory,
-                      onSelected: (cat) => unawaited(_scrollToCategory(cat)),
-                      segments: const <GlidingSegment<MediaToolCategory>>[
-                        GlidingSegment<MediaToolCategory>(
-                          value: MediaToolCategory.compress,
-                          label: 'Compress',
-                        ),
-                        GlidingSegment<MediaToolCategory>(
-                          value: MediaToolCategory.quickEdit,
-                          label: 'Edit',
-                        ),
-                        GlidingSegment<MediaToolCategory>(
-                          value: MediaToolCategory.audio,
-                          label: 'Audio',
-                        ),
-                        GlidingSegment<MediaToolCategory>(
-                          value: MediaToolCategory.convert,
-                          label: 'Convert',
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
               ),
             ),
           ),
 
-          // Continuous SingleChildScrollView + Column (all sections mounted)
+          // Continuous scrollable tools body with live-blurred floating top
+          // glass category capsule (matching Scankel 1:1 — icons glide and
+          // softly blur right behind BOTH the top capsule and bottom dock!)
           Expanded(
             key: _viewportKey,
             child: isSearching
                 ? _buildSearchBody(query, padX)
-                : SingleChildScrollView(
-                    key: const ValueKey<String>('tools_scroll_view'),
-                    controller: _scrollCtrl,
-                    padding: EdgeInsets.fromLTRB(
-                      padX,
-                      14,
-                      padX,
-                      widget.isDesktop ? 48 : 240,
-                    ),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 760),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            for (var i = 0;
-                                i < MediaToolCategory.values.length;
-                                i++) ...<Widget>[
-                              if (i > 0) const SizedBox(height: 36),
-                              _buildCategorySection(
-                                MediaToolCategory.values[i],
-                              ),
-                            ],
-                          ],
+                : Stack(
+                    children: <Widget>[
+                      SingleChildScrollView(
+                        key: const ValueKey<String>('tools_scroll_view'),
+                        controller: _scrollCtrl,
+                        padding: EdgeInsets.fromLTRB(
+                          padX,
+                          70,
+                          padX,
+                          widget.isDesktop ? 56 : 240,
+                        ),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 760),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                for (var i = 0;
+                                    i < MediaToolCategory.values.length;
+                                    i++) ...<Widget>[
+                                  if (i > 0) const SizedBox(height: 36),
+                                  _buildCategorySection(
+                                    MediaToolCategory.values[i],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+
+                      // Floating Scankel-exact 52px live-blur glass category capsule
+                      Positioned(
+                        top: 0,
+                        left: padX,
+                        right: padX,
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 760),
+                            child:
+                                GlidingGlassSegmentedControl<MediaToolCategory>(
+                              key: const ValueKey<String>(
+                                'tools_category_capsule',
+                              ),
+                              height: 52,
+                              sigma: 20,
+                              enableBlur: true,
+                              frostedThumb: true,
+                              proportionalWidths: true,
+                              showShadow: true,
+                              trackTint: AppTheme.glassDockSurface,
+                              topBorderColor: AppTheme.glassBorderTop,
+                              bottomBorderColor: AppTheme.glassBorderBottom,
+                              borderRadius: 999,
+                              padding: const EdgeInsets.all(5),
+                              segmentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 6,
+                              ),
+                              fontSize: 13.5,
+                              selectedValue: _activeCategory,
+                              onSelected: (cat) =>
+                                  unawaited(_scrollToCategory(cat)),
+                              segments:
+                                  const <GlidingSegment<MediaToolCategory>>[
+                                GlidingSegment<MediaToolCategory>(
+                                  value: MediaToolCategory.compress,
+                                  label: 'Compress',
+                                ),
+                                GlidingSegment<MediaToolCategory>(
+                                  value: MediaToolCategory.quickEdit,
+                                  label: 'Edit',
+                                ),
+                                GlidingSegment<MediaToolCategory>(
+                                  value: MediaToolCategory.audio,
+                                  label: 'Audio',
+                                ),
+                                GlidingSegment<MediaToolCategory>(
+                                  value: MediaToolCategory.convert,
+                                  label: 'Convert',
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
           ),
         ],

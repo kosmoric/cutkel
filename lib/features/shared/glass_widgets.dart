@@ -107,23 +107,25 @@ class KosmoricGlass extends StatelessWidget {
   }
 }
 
-/// Subtle dark frosted-glass inner highlight pill (`white 7%` fill or dark
-/// `#18181C` @ 0.78 over smoked glass + crisp `1px` specular gradient rim
-/// from `white 22%` top to `white 8%` bottom) matching Scankel's calm
-/// monochrome glass aesthetic without bright gray/white glare.
+/// Subtle smoked liquid-glass inner highlight pill with delicate vertical
+/// top-to-bottom glass sheen (`9.5% -> 4.5% -> 2.5%` white) and crisp `1px`
+/// specular gradient rim (`26% -> 10%` white) matching Scankel's liquid glass
+/// ring in both the floating dock and top Tools category capsule.
 class KosmoricFrostedPill extends StatelessWidget {
   const KosmoricFrostedPill({
     super.key,
     this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(999)),
     this.padding,
-    this.fillColor = AppTheme.glassPillFill,
+    this.fillColor,
+    this.useGradient = true,
   });
 
   final Widget? child;
   final BorderRadius borderRadius;
   final EdgeInsetsGeometry? padding;
-  final Color fillColor;
+  final Color? fillColor;
+  final bool useGradient;
 
   @override
   Widget build(BuildContext context) {
@@ -140,7 +142,22 @@ class KosmoricFrostedPill extends StatelessWidget {
         ),
         child: Container(
           padding: padding,
-          color: fillColor,
+          decoration: useGradient && fillColor == null
+              ? const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: <double>[0.0, 0.48, 1.0],
+                    colors: <Color>[
+                      AppTheme.glassPillGradientTop,
+                      AppTheme.glassPillGradientMid,
+                      AppTheme.glassPillGradientBottom,
+                    ],
+                  ),
+                )
+              : BoxDecoration(
+                  color: fillColor ?? AppTheme.glassPillFill,
+                ),
           child: child,
         ),
       ),
@@ -325,6 +342,10 @@ class GlidingGlassSegmentedControl<T> extends StatefulWidget {
     this.subtitleFontSize = 9.5,
     this.enableBlur = true,
     this.frostedThumb = false,
+    this.proportionalWidths = false,
+    this.height,
+    this.sigma = 16.0,
+    this.showShadow = false,
     this.trackTint,
     this.topBorderColor,
     this.bottomBorderColor,
@@ -342,6 +363,10 @@ class GlidingGlassSegmentedControl<T> extends StatefulWidget {
   final double subtitleFontSize;
   final bool enableBlur;
   final bool frostedThumb;
+  final bool proportionalWidths;
+  final double? height;
+  final double sigma;
+  final bool showShadow;
   final Color? trackTint;
   final Color? topBorderColor;
   final Color? bottomBorderColor;
@@ -354,11 +379,15 @@ class GlidingGlassSegmentedControl<T> extends StatefulWidget {
 class _GlidingGlassSegmentedControlState<T>
     extends State<GlidingGlassSegmentedControl<T>>
     with SingleTickerProviderStateMixin {
-  static const Cubic _springCurve = Cubic(0.22, 1.04, 0.36, 1.0);
+  static const Cubic _springCurve = Cubic(0.18, 1.06, 0.30, 1.0);
 
   late final AnimationController _ctrl;
-  double _fromIndex = 0;
-  double _toIndex = 0;
+  double _fromLeftFrac = 0.0;
+  double _toLeftFrac = 0.0;
+  double _fromWidthFrac = 1.0;
+  double _toWidthFrac = 1.0;
+  double _travelDist = 0.0;
+  List<double> _cachedFracs = const <double>[];
 
   int _resolveSelectedIndex() {
     final idx =
@@ -366,20 +395,73 @@ class _GlidingGlassSegmentedControlState<T>
     return idx < 0 ? 0 : idx;
   }
 
-  double get _animatedIndex {
+  List<double> _computeSlotFractions() {
+    final count = widget.segments.length;
+    if (count == 0) return const <double>[];
+    if (!widget.proportionalWidths) {
+      return List<double>.filled(count, 1.0 / count, growable: false);
+    }
+
+    // Measure each label's natural width + symmetric breathing padding so
+    // every tab pill hugs its word evenly just like Scankel's category bar.
+    final raw = <double>[];
+    for (final seg in widget.segments) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: seg.label,
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: widget.fontSize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        maxLines: 1,
+        textDirection: TextDirection.ltr,
+      )..layout();
+      raw.add(math.max(66.0, tp.width + 32.0));
+    }
+    final total = raw.fold<double>(0.0, (a, b) => a + b);
+    if (total <= 0) {
+      return List<double>.filled(count, 1.0 / count, growable: false);
+    }
+    return raw.map((w) => w / total).toList(growable: false);
+  }
+
+  ({double left, double width}) _boundsForIndex(
+    int idx,
+    List<double> fracs,
+  ) {
+    if (fracs.isEmpty) return (left: 0.0, width: 1.0);
+    final safeIdx = idx.clamp(0, fracs.length - 1);
+    var left = 0.0;
+    for (var i = 0; i < safeIdx; i++) {
+      left += fracs[i];
+    }
+    return (left: left, width: fracs[safeIdx]);
+  }
+
+  double get _currentLeftFrac {
     final curved = _springCurve.transform(_ctrl.value);
-    return lerpDouble(_fromIndex, _toIndex, curved) ?? _toIndex;
+    return lerpDouble(_fromLeftFrac, _toLeftFrac, curved) ?? _toLeftFrac;
+  }
+
+  double get _currentWidthFrac {
+    final curved = _springCurve.transform(_ctrl.value);
+    return lerpDouble(_fromWidthFrac, _toWidthFrac, curved) ?? _toWidthFrac;
   }
 
   @override
   void initState() {
     super.initState();
-    final initial = _resolveSelectedIndex().toDouble();
-    _fromIndex = initial;
-    _toIndex = initial;
+    _cachedFracs = _computeSlotFractions();
+    final initial = _boundsForIndex(_resolveSelectedIndex(), _cachedFracs);
+    _fromLeftFrac = initial.left;
+    _toLeftFrac = initial.left;
+    _fromWidthFrac = initial.width;
+    _toWidthFrac = initial.width;
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 320),
       value: 1.0,
     );
   }
@@ -387,15 +469,16 @@ class _GlidingGlassSegmentedControlState<T>
   @override
   void didUpdateWidget(covariant GlidingGlassSegmentedControl<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final nextIdx = _resolveSelectedIndex().toDouble();
-    if ((nextIdx - _toIndex).abs() > 0.001) {
-      _fromIndex = _animatedIndex;
-      _toIndex = nextIdx;
+    _cachedFracs = _computeSlotFractions();
+    final target = _boundsForIndex(_resolveSelectedIndex(), _cachedFracs);
+    if ((target.left - _toLeftFrac).abs() > 0.001 ||
+        (target.width - _toWidthFrac).abs() > 0.001) {
+      _fromLeftFrac = _currentLeftFrac;
+      _fromWidthFrac = _currentWidthFrac;
+      _toLeftFrac = target.left;
+      _toWidthFrac = target.width;
+      _travelDist = (_toLeftFrac - _fromLeftFrac).abs().clamp(0.0, 1.0);
       _ctrl.forward(from: 0.0);
-    } else if (_toIndex >= widget.segments.length &&
-        widget.segments.isNotEmpty) {
-      _fromIndex = 0;
-      _toIndex = 0;
     }
   }
 
@@ -410,6 +493,8 @@ class _GlidingGlassSegmentedControlState<T>
     final count = widget.segments.length;
     if (count == 0) return const SizedBox.shrink();
 
+    final fracs =
+        _cachedFracs.length == count ? _cachedFracs : _computeSlotFractions();
     final selectedIdx = _resolveSelectedIndex();
     final innerRadius = widget.borderRadius >= 100
         ? 999.0
@@ -420,160 +505,181 @@ class _GlidingGlassSegmentedControlState<T>
         widget.frostedThumb ? AppTheme.glassInactiveIcon : AppTheme.textPrimary;
 
     return KosmoricGlass(
+      height: widget.height,
       borderRadius: BorderRadius.circular(widget.borderRadius),
       padding: widget.padding,
-      sigma: 12,
+      sigma: widget.sigma,
       enableBlur: widget.enableBlur,
       tint: widget.trackTint ?? AppTheme.glassSurfaceSubtle,
       topBorderColor: widget.topBorderColor ?? AppTheme.glassBorderTop,
       bottomBorderColor: widget.bottomBorderColor ?? AppTheme.glassBorderBottom,
-      showShadow: false,
-      child: Stack(
-        children: <Widget>[
-          // Gliding liquid monochrome active thumb
-          Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _ctrl,
-              builder: (context, child) {
-                final pos = _animatedIndex;
-                final travel = (_toIndex - _fromIndex).abs().clamp(0.0, 1.4);
-                final rawT = _ctrl.value.clamp(0.0, 1.0);
-                final stretch =
-                    1.0 + (0.06 * math.sin(math.pi * rawT) * travel);
-                final widthFactor = (stretch / count).clamp(1.0 / count, 1.0);
-                final denom = 1.0 - widthFactor;
-                final leftFrac = (((pos + 0.5) / count) - (widthFactor / 2.0))
-                    .clamp(0.0, math.max(0.0, denom));
-                final alignX = denom > 1e-6
-                    ? ((2.0 * leftFrac / denom) - 1.0).clamp(-1.0, 1.0)
-                    : 0.0;
+      showShadow: widget.showShadow,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final hasBoundedWidth =
+              constraints.hasBoundedWidth && constraints.maxWidth.isFinite;
+          final innerW = hasBoundedWidth ? constraints.maxWidth : 0.0;
 
-                return Align(
-                  alignment: Alignment(alignX, 0),
-                  child: FractionallySizedBox(
-                    widthFactor: widthFactor,
-                    heightFactor: 1.0,
-                    child: child,
-                  ),
-                );
-              },
-              child: widget.frostedThumb
-                  ? KosmoricFrostedPill(
-                      borderRadius: BorderRadius.circular(innerRadius),
-                    )
-                  : DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: AppTheme.accent,
-                        borderRadius: BorderRadius.circular(innerRadius),
-                        boxShadow: const <BoxShadow>[
-                          BoxShadow(
-                            color: Color(0x38000000),
-                            blurRadius: 8,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
+          return Stack(
+            children: <Widget>[
+              // Gliding liquid-glass active thumb with dynamic velocity stretch
+              Positioned.fill(
+                child: AnimatedBuilder(
+                  animation: _ctrl,
+                  builder: (context, child) {
+                    final rawT = _ctrl.value.clamp(0.0, 1.0);
+                    final baseLeft = _currentLeftFrac;
+                    final baseWidth = _currentWidthFrac;
+                    // Liquid mercury stretch peaks at mid-flight proportional to jump distance
+                    final stretchBoost =
+                        0.12 * math.sin(math.pi * rawT) * _travelDist;
+                    final widthFactor =
+                        (baseWidth + stretchBoost).clamp(0.05, 1.0);
+                    final center = baseLeft + (baseWidth * 0.5);
+                    final maxLeft = math.max(0.0, 1.0 - widthFactor);
+                    final leftFrac =
+                        (center - (widthFactor * 0.5)).clamp(0.0, maxLeft);
+                    final denom = 1.0 - widthFactor;
+                    final alignX = denom > 1e-6
+                        ? ((2.0 * leftFrac / denom) - 1.0).clamp(-1.0, 1.0)
+                        : 0.0;
+
+                    return Align(
+                      alignment: Alignment(alignX, 0),
+                      child: FractionallySizedBox(
+                        widthFactor: widthFactor,
+                        heightFactor: 1.0,
+                        child: child,
                       ),
-                    ),
-            ),
-          ),
-
-          // Segment labels & tap targets
-          Row(
-            mainAxisSize:
-                widget.expanded ? MainAxisSize.max : MainAxisSize.min,
-            children: List<Widget>.generate(count, (i) {
-              final seg = widget.segments[i];
-              final isSelected = i == selectedIdx;
-
-              Widget content = Padding(
-                padding: widget.segmentPadding,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 180),
-                            curve: Curves.easeOutCubic,
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: widget.fontSize,
-                              fontWeight: isSelected
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: isSelected ? activeFg : inactiveFg,
-                            ),
-                            child: Text(
-                              seg.label,
-                              maxLines: 1,
-                              softWrap: false,
-                            ),
-                          ),
-                          if (seg.trailingIcon != null) ...<Widget>[
-                            const SizedBox(width: 2),
-                            Icon(
-                              seg.trailingIcon,
-                              size: 14,
-                              color: isSelected ? activeFg : AppTheme.textMuted,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (seg.subtitle != null) ...<Widget>[
-                      const SizedBox(height: 2),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: AnimatedDefaultTextStyle(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutCubic,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: widget.subtitleFontSize,
-                            fontWeight: FontWeight.w400,
-                            color: isSelected
-                                ? activeFg.withValues(alpha: 0.82)
-                                : AppTheme.textMuted,
-                          ),
-                          child: Text(seg.subtitle!, maxLines: 1),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              );
-
-              if (seg.customWrapper != null) {
-                content = seg.customWrapper!(context, isSelected, content);
-              } else {
-                content = InkWell(
-                  borderRadius: BorderRadius.circular(innerRadius),
-                  splashColor: Colors.transparent,
-                  highlightColor: Colors.transparent,
-                  hoverColor: Colors.transparent,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    widget.onSelected(seg.value);
+                    );
                   },
-                  child: Center(child: content),
-                );
-              }
+                  child: widget.frostedThumb
+                      ? KosmoricFrostedPill(
+                          borderRadius: BorderRadius.circular(innerRadius),
+                        )
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: AppTheme.accent,
+                            borderRadius: BorderRadius.circular(innerRadius),
+                            boxShadow: const <BoxShadow>[
+                              BoxShadow(
+                                color: Color(0x38000000),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
+              ),
 
-              if (widget.expanded) {
-                return Expanded(child: content);
-              }
-              return SizedBox(
-                width: widget.segmentWidth,
-                child: content,
-              );
-            }),
-          ),
-        ],
+              // Segment labels & tap targets
+              Row(
+                mainAxisSize:
+                    widget.expanded ? MainAxisSize.max : MainAxisSize.min,
+                children: List<Widget>.generate(count, (i) {
+                  final seg = widget.segments[i];
+                  final isSelected = i == selectedIdx;
+
+                  Widget content = Padding(
+                    padding: widget.segmentPadding,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: <Widget>[
+                              AnimatedDefaultTextStyle(
+                                duration: const Duration(milliseconds: 120),
+                                curve: Curves.easeOutCubic,
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: widget.fontSize,
+                                  fontWeight: isSelected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: isSelected ? activeFg : inactiveFg,
+                                ),
+                                child: Text(
+                                  seg.label,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                ),
+                              ),
+                              if (seg.trailingIcon != null) ...<Widget>[
+                                const SizedBox(width: 2),
+                                Icon(
+                                  seg.trailingIcon,
+                                  size: 14,
+                                  color: isSelected
+                                      ? activeFg
+                                      : AppTheme.textMuted,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (seg.subtitle != null) ...<Widget>[
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: AnimatedDefaultTextStyle(
+                              duration: const Duration(milliseconds: 120),
+                              curve: Curves.easeOutCubic,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: widget.subtitleFontSize,
+                                fontWeight: FontWeight.w400,
+                                color: isSelected
+                                    ? activeFg.withValues(alpha: 0.82)
+                                    : AppTheme.textMuted,
+                              ),
+                              child: Text(seg.subtitle!, maxLines: 1),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+
+                  if (seg.customWrapper != null) {
+                    content = seg.customWrapper!(context, isSelected, content);
+                  } else {
+                    content = InkWell(
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      splashColor: Colors.transparent,
+                      highlightColor: Colors.transparent,
+                      hoverColor: Colors.transparent,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        widget.onSelected(seg.value);
+                      },
+                      child: Center(child: content),
+                    );
+                  }
+
+                  if (widget.expanded) {
+                    if (widget.proportionalWidths && hasBoundedWidth) {
+                      return SizedBox(
+                        width: innerW * fracs[i],
+                        child: content,
+                      );
+                    }
+                    return Expanded(child: content);
+                  }
+                  return SizedBox(
+                    width: widget.segmentWidth,
+                    child: content,
+                  );
+                }),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

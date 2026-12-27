@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/services.dart';
@@ -249,61 +250,105 @@ class _MobileFloatingGlassDock extends StatefulWidget {
 
 class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
     with SingleTickerProviderStateMixin {
-  static const double _activeWeight = 1.92;
-  static const double _inactiveWeight = 1.0;
-  static const double _staticTotalWeight =
-      _activeWeight + (_inactiveWeight * 3);
+  static const Cubic _springCurve = Cubic(0.18, 1.06, 0.30, 1.0);
+  static const TextStyle _labelStyle = TextStyle(
+    fontFamily: 'Inter',
+    fontSize: 13.0,
+    fontWeight: FontWeight.w600,
+    color: AppTheme.textPrimary,
+  );
 
   late final AnimationController _ctrl;
-  late final Animation<double> _labelFade;
-  late List<double> _fromWeights;
-  late List<double> _toWeights;
-  late double _fromPillLeftFrac;
-  late double _toPillLeftFrac;
+  late final List<double> _activePillWidths;
+  late List<double> _fromExpand;
+  late List<double> _toExpand;
+  double _fromPillLeft = 0.0;
+  double _toPillLeft = 0.0;
+  double _fromPillWidth = 104.0;
+  double _toPillWidth = 104.0;
+  double _travelDistFrac = 0.0;
+  double _lastInnerW = 0.0;
 
-  List<double> _weightsFor(int activeIdx) => List<double>.generate(
+  double _measureActivePillWidth(String label) {
+    final tp = TextPainter(
+      text: TextSpan(text: label, style: _labelStyle),
+      maxLines: 1,
+      textDirection: TextDirection.ltr,
+    )..layout();
+    // 18px left + 20px icon + 7px gap + text width + 18px right (Scankel 1:1)
+    return (18.0 + 20.0 + 7.0 + tp.width + 18.0).ceilToDouble();
+  }
+
+  List<double> _expandVectorFor(int activeIdx) => List<double>.generate(
         _kShellTabs.length,
-        (i) => i == activeIdx ? _activeWeight : _inactiveWeight,
+        (i) => i == activeIdx ? 1.0 : 0.0,
         growable: false,
       );
 
-  double _pillLeftFracFor(int activeIdx) {
-    var sum = 0.0;
-    for (var i = 0; i < activeIdx; i++) {
-      sum += _inactiveWeight;
-    }
-    return sum / _staticTotalWeight;
-  }
-
-  List<double> _currentWeights() {
+  List<double> _currentExpandVector() {
     final t = Curves.easeOutCubic.transform(_ctrl.value);
     return List<double>.generate(
       _kShellTabs.length,
-      (i) => lerpDouble(_fromWeights[i], _toWeights[i], t) ?? _toWeights[i],
+      (i) => lerpDouble(_fromExpand[i], _toExpand[i], t) ?? _toExpand[i],
       growable: false,
     );
   }
 
-  double _currentPillLeftFrac() {
-    final t = Curves.easeOutCubic.transform(_ctrl.value);
-    return lerpDouble(_fromPillLeftFrac, _toPillLeftFrac, t) ?? _toPillLeftFrac;
+  ({double left, double width}) _targetPillBounds(
+    int activeIdx,
+    double innerW,
+  ) {
+    final pillW = _activePillWidths[activeIdx].clamp(88.0, innerW * 0.44);
+    final inactiveSlotW = math.max(0.0, (innerW - pillW) / 3.0);
+    final left = activeIdx * inactiveSlotW;
+    return (left: left, width: pillW);
+  }
+
+  List<double> _slotWidthsForExpand(List<double> expand, double innerW) {
+    final totalActivePortion = List<double>.generate(
+      _kShellTabs.length,
+      (i) => _activePillWidths[i].clamp(88.0, innerW * 0.44) * expand[i],
+    ).fold<double>(0.0, (a, b) => a + b);
+
+    final inactiveWeightSum = expand.fold<double>(
+      0.0,
+      (a, e) => a + (1.0 - e).clamp(0.0, 1.0),
+    );
+    final remainingForInactive = math.max(0.0, innerW - totalActivePortion);
+    final unitInactive =
+        inactiveWeightSum > 1e-4 ? remainingForInactive / inactiveWeightSum : 0.0;
+
+    return List<double>.generate(_kShellTabs.length, (i) {
+      final e = expand[i].clamp(0.0, 1.0);
+      final activeW = _activePillWidths[i].clamp(88.0, innerW * 0.44);
+      return (activeW * e) + (unitInactive * (1.0 - e));
+    }, growable: false);
+  }
+
+  double get _currentPillLeft {
+    final t = _springCurve.transform(_ctrl.value);
+    return lerpDouble(_fromPillLeft, _toPillLeft, t) ?? _toPillLeft;
+  }
+
+  double get _currentPillWidth {
+    final t = _springCurve.transform(_ctrl.value);
+    return lerpDouble(_fromPillWidth, _toPillWidth, t) ?? _toPillWidth;
   }
 
   @override
   void initState() {
     super.initState();
-    _fromWeights = _weightsFor(widget.selectedIndex);
-    _toWeights = _weightsFor(widget.selectedIndex);
-    _fromPillLeftFrac = _pillLeftFracFor(widget.selectedIndex);
-    _toPillLeftFrac = _pillLeftFracFor(widget.selectedIndex);
+    _activePillWidths = _kShellTabs
+        .map((t) => _measureActivePillWidth(t.label))
+        .toList(growable: false);
+    _fromExpand = _expandVectorFor(widget.selectedIndex);
+    _toExpand = _expandVectorFor(widget.selectedIndex);
+    _fromPillWidth = _activePillWidths[widget.selectedIndex];
+    _toPillWidth = _activePillWidths[widget.selectedIndex];
     _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 320),
       value: 1.0,
-    );
-    _labelFade = CurvedAnimation(
-      parent: _ctrl,
-      curve: const Interval(0.38, 0.96, curve: Curves.easeOut),
     );
   }
 
@@ -311,11 +356,17 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
   void didUpdateWidget(covariant _MobileFloatingGlassDock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedIndex != widget.selectedIndex) {
-      // Snapshot continuous in-flight positions so rapid tab taps never snap.
-      _fromWeights = _currentWeights();
-      _fromPillLeftFrac = _currentPillLeftFrac();
-      _toWeights = _weightsFor(widget.selectedIndex);
-      _toPillLeftFrac = _pillLeftFracFor(widget.selectedIndex);
+      _fromExpand = _currentExpandVector();
+      _toExpand = _expandVectorFor(widget.selectedIndex);
+      if (_lastInnerW > 0) {
+        _fromPillLeft = _currentPillLeft;
+        _fromPillWidth = _currentPillWidth;
+        final target = _targetPillBounds(widget.selectedIndex, _lastInnerW);
+        _toPillLeft = target.left;
+        _toPillWidth = target.width;
+        _travelDistFrac =
+            ((_toPillLeft - _fromPillLeft).abs() / _lastInnerW).clamp(0.0, 1.0);
+      }
       _ctrl.forward(from: 0.0);
     }
   }
@@ -329,10 +380,10 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
   @override
   Widget build(BuildContext context) {
     return KosmoricGlass(
-      height: 62,
+      height: 64,
       borderRadius: BorderRadius.circular(999),
       padding: const EdgeInsets.all(6),
-      sigma: 18,
+      sigma: 20,
       tint: AppTheme.glassDockSurface,
       topBorderColor: AppTheme.glassBorderTop,
       bottomBorderColor: AppTheme.glassBorderBottom,
@@ -340,41 +391,62 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
         builder: (context, constraints) {
           final innerW = constraints.maxWidth;
           final innerH = constraints.maxHeight;
-          final pillWidth = innerW * (_activeWeight / _staticTotalWeight);
+
+          // Keep exact pixel bounds synchronized on first layout or resize.
+          if ((innerW - _lastInnerW).abs() > 0.5) {
+            _lastInnerW = innerW;
+            final target = _targetPillBounds(widget.selectedIndex, innerW);
+            _toPillLeft = target.left;
+            _toPillWidth = target.width;
+            if (_ctrl.value >= 0.999) {
+              _fromPillLeft = target.left;
+              _fromPillWidth = target.width;
+            }
+          }
 
           return AnimatedBuilder(
             animation: _ctrl,
             builder: (context, _) {
-              final weights = _currentWeights();
-              final totalW = weights.fold<double>(0.0, (a, b) => a + b);
-              final widths = weights
-                  .map((w) => innerW * (w / totalW))
-                  .toList(growable: false);
-              final pillLeft = (_currentPillLeftFrac() * innerW)
-                  .clamp(0.0, innerW - pillWidth);
+              final expand = _currentExpandVector();
+              final widths = _slotWidthsForExpand(expand, innerW);
+              final rawT = _ctrl.value.clamp(0.0, 1.0);
+
+              // Liquid glass pill stretches slightly at peak travel velocity
+              // just like Scankel's bottom dock pill (00:11.583).
+              final baseLeft = _currentPillLeft;
+              final baseW = _currentPillWidth;
+              final stretchPx =
+                  (innerW * 0.08) * math.sin(math.pi * rawT) * _travelDistFrac;
+              final pillW = (baseW + stretchPx).clamp(72.0, innerW);
+              final pillCenter = baseLeft + (baseW * 0.5);
+              final pillLeft =
+                  (pillCenter - (pillW * 0.5)).clamp(0.0, innerW - pillW);
 
               return Stack(
                 children: <Widget>[
-                  // Gliding clear obsidian glass-ring inner pill (Scankel 1:1)
+                  // Gliding compact liquid-glass inner ring (Scankel 1:1)
                   Positioned(
                     left: pillLeft,
                     top: 0,
-                    width: pillWidth,
+                    width: pillW,
                     height: innerH,
                     child: const KosmoricFrostedPill(
                       borderRadius: BorderRadius.all(Radius.circular(999)),
-                      fillColor: AppTheme.glassPillFill,
                     ),
                   ),
 
-                  // 4 interactive expanding-pill dock slots
+                  // 4 dynamically expanding/collapsing dock slots
                   Row(
                     children: List<Widget>.generate(_kShellTabs.length, (i) {
                       final tab = _kShellTabs[i];
                       final isActive = widget.selectedIndex == i;
-                      final fg = isActive
-                          ? AppTheme.textPrimary
-                          : AppTheme.glassInactiveIcon;
+                      final e = expand[i].clamp(0.0, 1.0);
+                      final fg = Color.lerp(
+                        AppTheme.glassInactiveIcon,
+                        AppTheme.textPrimary,
+                        e,
+                      )!;
+                      final labelAlpha = ((e - 0.18) / 0.72).clamp(0.0, 1.0);
 
                       return SizedBox(
                         width: widths[i],
@@ -392,52 +464,39 @@ class _MobileFloatingGlassDockState extends State<_MobileFloatingGlassDock>
                               hoverColor: Colors.transparent,
                               onTap: () => widget.onSelectTab(i),
                               child: Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                  child: isActive
-                                      ? FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: <Widget>[
-                                              Icon(
-                                                tab.activeIcon,
-                                                size: 20,
-                                                color: fg,
-                                              ),
-                                              FadeTransition(
-                                                opacity: _labelFade,
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                    left: 7,
-                                                  ),
-                                                  child: Text(
-                                                    tab.label,
-                                                    maxLines: 1,
-                                                    softWrap: false,
-                                                    style: const TextStyle(
-                                                      fontSize: 12.5,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      color:
-                                                          AppTheme.textPrimary,
-                                                    ),
-                                                  ),
+                                child: ClipRect(
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: <Widget>[
+                                      Icon(
+                                        isActive ? tab.activeIcon : tab.icon,
+                                        size: 20,
+                                        color: fg,
+                                      ),
+                                      if (e > 0.02)
+                                        ClipRect(
+                                          child: Align(
+                                            alignment: Alignment.centerLeft,
+                                            widthFactor: e,
+                                            child: Opacity(
+                                              opacity: labelAlpha,
+                                              child: Padding(
+                                                padding: const EdgeInsets.only(
+                                                  left: 7,
+                                                ),
+                                                child: Text(
+                                                  tab.label,
+                                                  maxLines: 1,
+                                                  softWrap: false,
+                                                  style: _labelStyle,
                                                 ),
                                               ),
-                                            ],
+                                            ),
                                           ),
-                                        )
-                                      : Icon(
-                                          tab.icon,
-                                          size: 21,
-                                          color: fg,
                                         ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
