@@ -24,6 +24,7 @@ import 'widgets/clip_inspector.dart';
 import 'widgets/media_bin_panel.dart';
 import 'widgets/preview_stage.dart';
 import 'widgets/shortcuts_dialog.dart';
+import 'widgets/silence_remover_dialog.dart';
 import 'widgets/tts_editor_sheet.dart';
 import 'widgets/voiceover_dialog.dart';
 
@@ -78,6 +79,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       cacheManager: ref.read(cacheManagerProvider),
       fontManager: ref.read(fontManagerProvider),
       logger: ref.read(localLoggerProvider),
+      proxyService: ref.read(proxyServiceProvider),
     );
     _previewEngine = MediaKitPreviewEngine(
       logger: ref.read(localLoggerProvider),
@@ -101,6 +103,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   void _onControllerChanged() {
     final s = _controller.state;
     if (s != null) {
+      _previewEngine.setProxyConfig(
+        enabled: s.proxyModeEnabled,
+        proxyPathsByAssetId: s.proxyPathsByAssetId,
+      );
       unawaited(_previewEngine.syncProject(s.project));
 
       if (mounted) {
@@ -317,6 +323,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     heading: 'Read Aloud (Male Voice)',
                   ),
                 ),
+                onOpenSilenceRemover: (target) =>
+                    unawaited(_openSilenceRemover(target)),
+                onToggleProxyMode: () => unawaited(_toggleProxyModeAndSync()),
               );
             }
 
@@ -417,6 +426,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         heading: 'Read Aloud (Male Voice)',
                       ),
                     ),
+                    onOpenSilenceRemover: (target) =>
+                        unawaited(_openSilenceRemover(target)),
                   );
                 },
               ),
@@ -633,6 +644,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                       ),
                     );
                   },
+                  onOpenSilenceRemover: (target) {
+                    Navigator.of(ctx).pop();
+                    unawaited(_openSilenceRemover(target));
+                  },
                 ),
               );
             },
@@ -803,6 +818,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             onPressed: state.canRedo ? _controller.redo : null,
             icon: const Icon(Icons.redo, size: 18),
           ),
+          const SizedBox(width: 4),
+          _buildProxyPill(state),
           if (!compact) ...<Widget>[
             IconButton(
               tooltip: 'Keyboard shortcuts (?)',
@@ -813,7 +830,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             IconButton(
               tooltip: 'Settings & About',
               visualDensity: VisualDensity.compact,
-              onPressed: () => openCutkelSettingsScreen(context),
+              onPressed: () async {
+                await openCutkelSettingsScreen(context);
+                if (mounted) {
+                  await _controller.syncProxySettingsFromDisk();
+                }
+              },
               icon: const Icon(Icons.settings_outlined, size: 18),
             ),
           ],
@@ -1101,6 +1123,122 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         AspectRatioPreset.custom,
         customWidth: res.width,
         customHeight: res.height,
+      );
+    }
+  }
+
+  Future<void> _toggleProxyModeAndSync() async {
+    await _controller.toggleProxyMode();
+    ref.invalidate(settingsProvider);
+  }
+
+  Widget _buildProxyPill(EditorState state) {
+    final l10n = context.l10n;
+    final proxyOn = state.proxyModeEnabled;
+    final proxyBusy = state.isGeneratingProxies;
+
+    return TactileScale(
+      child: Tooltip(
+        message: proxyOn ? l10n.proxyTooltipOn : l10n.proxyTooltipOff,
+        child: InkWell(
+          key: const ValueKey<String>('desktop_proxy_toggle'),
+          borderRadius: BorderRadius.circular(7),
+          onTap: () => unawaited(_toggleProxyModeAndSync()),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            decoration: BoxDecoration(
+              color: proxyOn ? AppTheme.accent : AppTheme.surface,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(
+                color: proxyOn ? AppTheme.accent : AppTheme.borderStrong,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (proxyBusy) ...<Widget>[
+                  SizedBox(
+                    width: 10,
+                    height: 10,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.6,
+                      color: proxyOn ? AppTheme.onAccent : AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  proxyBusy
+                      ? l10n.proxyGenerating(
+                          state.proxyGeneratingDone,
+                          state.proxyGeneratingTotal,
+                        )
+                      : l10n.proxyPill,
+                  style: AppTheme.monoStyle.copyWith(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                    color:
+                        proxyOn ? AppTheme.onAccent : AppTheme.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSilenceRemover(SelectedClipRef target) async {
+    final s = _controller.state;
+    if (s == null) return;
+
+    String? sourcePath;
+    String clipTitle = 'Clip';
+    int sourceInMs = 0;
+    int sourceOutMs = 0;
+
+    if (target.track == TrackKind.video) {
+      final clip = s.project.videoClipById(target.clipId);
+      final asset = clip != null ? s.project.assetById(clip.assetId) : null;
+      if (clip == null || asset == null || !asset.hasAudio || asset.isMissing) {
+        return;
+      }
+      sourcePath = asset.path;
+      clipTitle = asset.displayName;
+      sourceInMs = clip.sourceInMs;
+      sourceOutMs = clip.sourceOutMs;
+    } else if (target.track == TrackKind.audio) {
+      final clip = s.project.audioClipById(target.clipId);
+      final asset = clip != null ? s.project.assetById(clip.assetId) : null;
+      if (clip == null || asset == null || asset.isMissing) {
+        return;
+      }
+      sourcePath = asset.path;
+      clipTitle = asset.displayName;
+      sourceInMs = clip.sourceInMs;
+      sourceOutMs = clip.sourceOutMs;
+    } else {
+      return;
+    }
+
+    await _previewEngine.pause();
+    if (!mounted) return;
+    final result = await showSilenceRemoverDialog(
+      context: context,
+      detector: ref.read(silenceDetectorProvider),
+      clipTitle: clipTitle,
+      sourcePath: sourcePath,
+      sourceInMs: sourceInMs,
+      sourceOutMs: sourceOutMs,
+    );
+    if (result != null && result.hasRemovableSilence && mounted) {
+      _controller.applySilenceRemoval(
+        target: target,
+        keptSegments: result.keptSegments,
       );
     }
   }

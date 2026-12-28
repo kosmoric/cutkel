@@ -614,6 +614,96 @@ class FfmpegKitExecutor implements FfmpegExecutor {
     }
   }
 
+  @override
+  Future<String> runAudioFilterLog({
+    required String sourcePath,
+    required String audioFilter,
+    int? sourceInMs,
+    int? sourceOutMs,
+    FfmpegCancelToken? cancelToken,
+  }) async {
+    final args = <String>['-hide_banner', '-nostats'];
+    final inMs = math.max(0, sourceInMs ?? 0);
+    final hasRange = sourceOutMs != null && sourceOutMs > inMs;
+    String effectiveAf = audioFilter;
+
+    if (hasRange) {
+      const seekMarginMs = 2000;
+      final fastSeekMs = inMs > seekMarginMs ? inMs - seekMarginMs : 0;
+      final localInMs = inMs - fastSeekMs;
+      final localOutMs = sourceOutMs - fastSeekMs;
+      if (fastSeekMs > 0) {
+        args.addAll(<String>[
+          '-ss',
+          (fastSeekMs / 1000.0).toStringAsFixed(3),
+        ]);
+      }
+      final inSec = (localInMs / 1000.0).toStringAsFixed(3);
+      final outSec = (localOutMs / 1000.0).toStringAsFixed(3);
+      effectiveAf = 'atrim=start=$inSec:end=$outSec,asetpts=PTS-STARTPTS,$audioFilter';
+    }
+
+    args.addAll(<String>[
+      '-i',
+      sourcePath,
+      '-vn',
+      '-af',
+      effectiveAf,
+      '-f',
+      'null',
+      '-',
+    ]);
+
+    final completer = Completer<String>();
+    int? activeSessionId;
+    cancelToken?.onCancel(() {
+      final id = activeSessionId;
+      if (id != null) {
+        unawaited(FFmpegKit.cancel(id));
+      } else {
+        unawaited(FFmpegKit.cancel());
+      }
+    });
+
+    final session = await FFmpegKit.executeWithArgumentsAsync(
+      args,
+      (completed) async {
+        final rc = await completed.getReturnCode();
+        if (ReturnCode.isCancel(rc) || (cancelToken?.isCancelled ?? false)) {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              const CutkelException(
+                CutkelErrorCode.ffmpegCancelled,
+                'Audio analysis cancelled.',
+              ),
+            );
+          }
+          return;
+        }
+        final logs = await completed.getAllLogsAsString() ?? '';
+        if (!ReturnCode.isSuccess(rc)) {
+          if (!completer.isCompleted) {
+            completer.completeError(
+              CutkelException(
+                CutkelErrorCode.ffmpegFailed,
+                'Audio analysis failed (code ${rc?.getValue()}).',
+                details: logs.trim(),
+              ),
+            );
+          }
+          return;
+        }
+        if (!completer.isCompleted) completer.complete(logs);
+      },
+    );
+
+    activeSessionId = session.getSessionId();
+    if (cancelToken?.isCancelled ?? false) {
+      await FFmpegKit.cancel(activeSessionId);
+    }
+    return completer.future;
+  }
+
   Future<void> _runTrackedSession({
     required List<String> args,
     required int totalDurationMs,

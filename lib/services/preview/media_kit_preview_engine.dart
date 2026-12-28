@@ -217,6 +217,37 @@ class MediaKitPreviewEngine implements PreviewEngine {
   static int effectiveDurationMs(CutkelProject project) =>
       math.max(project.videoDurationMs, project.timelineExtentMs);
 
+  /// Resolves the local file path used for **live preview only**.
+  /// Priority:
+  /// 1. Valid reversed clip cache (when reversed playback is active)
+  /// 2. Ready 540p editing proxy (when [proxyModeEnabled] is ON and proxy exists)
+  /// 3. Original full-resolution `asset.path`
+  ///
+  /// Export (`FfmpegFiltergraphBuilder` / `ExportDialog`) NEVER calls this
+  /// helper and ALWAYS renders from original `asset.path`.
+  static String resolvePreviewMediaPath({
+    required MediaAsset asset,
+    required bool proxyModeEnabled,
+    required Map<String, String> proxyPathsByAssetId,
+    String? reversedCachePath,
+    bool useReversedCache = false,
+  }) {
+    if (useReversedCache &&
+        reversedCachePath != null &&
+        reversedCachePath.isNotEmpty) {
+      return reversedCachePath;
+    }
+    if (proxyModeEnabled && asset.type == MediaAssetType.video) {
+      final proxyPath = proxyPathsByAssetId[asset.id];
+      if (proxyPath != null &&
+          proxyPath.isNotEmpty &&
+          File(proxyPath).existsSync()) {
+        return proxyPath;
+      }
+    }
+    return asset.path;
+  }
+
   /// Builds the libmpv `af` filter chain matching FFmpeg Export's Audio DSP
   /// (`denoiseEnabled` -> `highpass=f=80,afftdn=nf=-25`,
   /// `normalizeAudio` -> `dynaudnorm=f=150:g=15`).
@@ -258,6 +289,8 @@ class MediaKitPreviewEngine implements PreviewEngine {
   Timer? _scrubCoalesceTimer;
   int? _pendingScrubMs;
   bool _previewMuted = false;
+  bool _proxyModeEnabled = false;
+  Map<String, String> _proxyPathsByAssetId = const <String, String>{};
   bool _disposed = false;
   bool _isSyncing = false;
   int? _queuedSyncMs;
@@ -540,6 +573,30 @@ class MediaKitPreviewEngine implements PreviewEngine {
   }
 
   @override
+  void setProxyConfig({
+    required bool enabled,
+    required Map<String, String> proxyPathsByAssetId,
+  }) {
+    final mapChanged = _proxyPathsByAssetId.length != proxyPathsByAssetId.length ||
+        proxyPathsByAssetId.entries.any(
+          (e) => _proxyPathsByAssetId[e.key] != e.value,
+        );
+    if (_proxyModeEnabled == enabled && !mapChanged) return;
+    _proxyModeEnabled = enabled;
+    _proxyPathsByAssetId = Map<String, String>.unmodifiable(proxyPathsByAssetId);
+    _preloadedNextClipId = null;
+    if (!_disposed && _project != null) {
+      unawaited(
+        _syncFrameAt(
+          playheadMs.value,
+          forceSeek: true,
+          allowPlay: isPlaying.value,
+        ),
+      );
+    }
+  }
+
+  @override
   Future<void> seekTo(int timelineMs, {bool exact = true}) async {
     if (_disposed) return;
     final project = _project;
@@ -714,8 +771,13 @@ class MediaKitPreviewEngine implements PreviewEngine {
         } else {
           final useReversedCache = videoSlot.clip.hasValidReversedCache &&
               File(videoSlot.clip.reversedCachePath!).existsSync();
-          final playPath =
-              useReversedCache ? videoSlot.clip.reversedCachePath! : asset.path;
+          final playPath = resolvePreviewMediaPath(
+            asset: asset,
+            proxyModeEnabled: _proxyModeEnabled,
+            proxyPathsByAssetId: _proxyPathsByAssetId,
+            reversedCachePath: videoSlot.clip.reversedCachePath,
+            useReversedCache: useReversedCache,
+          );
           final currentSlot = _selectSlotForClip(videoSlot.clip.id);
           final standbySlot = _videoSlots[1 - currentSlot.index];
           await standbySlot.player.pause();
@@ -783,8 +845,13 @@ class MediaKitPreviewEngine implements PreviewEngine {
                 File(nextAsset.path).existsSync()) {
               final nextUseRev = nextSlot.clip.hasValidReversedCache &&
                   File(nextSlot.clip.reversedCachePath!).existsSync();
-              final nextPath =
-                  nextUseRev ? nextSlot.clip.reversedCachePath! : nextAsset.path;
+              final nextPath = resolvePreviewMediaPath(
+                asset: nextAsset,
+                proxyModeEnabled: _proxyModeEnabled,
+                proxyPathsByAssetId: _proxyPathsByAssetId,
+                reversedCachePath: nextSlot.clip.reversedCachePath,
+                useReversedCache: nextUseRev,
+              );
               final nextSeekMs = nextUseRev ? 0 : nextSlot.clip.sourceInMs;
               _preloadedNextClipId = nextSlot.clip.id;
               unawaited(
@@ -822,11 +889,16 @@ class MediaKitPreviewEngine implements PreviewEngine {
           activeOv.clip.id,
           () => _OverlayVideoPlayer(activeOv.clip.id),
         );
-        final openedNow = wrap.loadedPath != asset.path;
+        final ovPlayPath = resolvePreviewMediaPath(
+          asset: asset,
+          proxyModeEnabled: _proxyModeEnabled,
+          proxyPathsByAssetId: _proxyPathsByAssetId,
+        );
+        final openedNow = wrap.loadedPath != ovPlayPath;
         if (openedNow) {
           await wrap.ensureConfigured();
-          wrap.loadedPath = asset.path;
-          await wrap.player.open(Media(asset.path), play: false);
+          wrap.loadedPath = ovPlayPath;
+          await wrap.player.open(Media(ovPlayPath), play: false);
         }
         await wrap.player.setRate(activeOv.clip.clampedSpeed);
         final driftMs = (wrap.player.state.position.inMilliseconds -

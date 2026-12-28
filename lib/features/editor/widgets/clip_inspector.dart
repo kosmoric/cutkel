@@ -35,6 +35,7 @@ class ClipInspectorPanel extends StatefulWidget {
     required this.playheadMs,
     required this.onSeek,
     this.onReadAloudTextClip,
+    this.onOpenSilenceRemover,
     this.fullWidth = false,
   });
 
@@ -43,6 +44,7 @@ class ClipInspectorPanel extends StatefulWidget {
   final int playheadMs;
   final ValueChanged<int> onSeek;
   final void Function(TextClip clip)? onReadAloudTextClip;
+  final void Function(SelectedClipRef target)? onOpenSilenceRemover;
   final bool fullWidth;
 
   @override
@@ -541,6 +543,14 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
                 clip.id,
                 normalizeAudio: !clip.normalizeAudio,
               ),
+              onOpenSilenceRemover: widget.onOpenSilenceRemover == null
+                  ? null
+                  : () => widget.onOpenSilenceRemover!(
+                        SelectedClipRef(
+                          track: TrackKind.video,
+                          clipId: clip.id,
+                        ),
+                      ),
             ),
             const SizedBox(height: 8),
             SizedBox(
@@ -1313,6 +1323,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
     required bool normalizeAudio,
     required VoidCallback onToggleDenoise,
     required VoidCallback onToggleNormalize,
+    VoidCallback? onOpenSilenceRemover,
   }) {
     final l10n = context.l10n;
     return Column(
@@ -1339,6 +1350,26 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             ),
           ],
         ),
+        if (onOpenSilenceRemover != null) ...<Widget>[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                minimumSize: const Size(0, 34),
+              ),
+              onPressed: onOpenSilenceRemover,
+              icon: const Icon(Icons.graphic_eq_outlined, size: 15),
+              label: Text(
+                l10n.silenceRemoverTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1904,6 +1935,14 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             clip.id,
             normalizeAudio: !clip.normalizeAudio,
           ),
+          onOpenSilenceRemover: widget.onOpenSilenceRemover == null
+              ? null
+              : () => widget.onOpenSilenceRemover!(
+                    SelectedClipRef(
+                      track: TrackKind.audio,
+                      clipId: clip.id,
+                    ),
+                  ),
         ),
         const SizedBox(height: 16),
         _sectionLabel('SPEED (${_fmtSpeed(clip.clampedSpeed)}x)'),

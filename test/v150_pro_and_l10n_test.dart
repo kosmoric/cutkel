@@ -20,6 +20,7 @@ import 'package:cutkel/features/projects/projects_controller.dart';
 import 'package:cutkel/features/tools/image_compressor_screen.dart';
 import 'package:cutkel/features/tools/media_tools_logic.dart';
 import 'package:cutkel/features/tools/quick_tools_screens.dart';
+import 'package:cutkel/features/tools/remove_silence_screen.dart';
 import 'package:cutkel/features/tools/text_to_speech_screen.dart';
 import 'package:cutkel/features/tools/video_compressor_screen.dart';
 import 'package:cutkel/services/ffmpeg/cli_ffmpeg_executor.dart';
@@ -828,7 +829,7 @@ LUT_3D_SIZE 2
     );
 
     testWidgets(
-      'All 12 standalone Tools screens render cleanly at 390x844 (mobile) and 1280x720 (desktop)',
+      'All 13 standalone Tools screens render cleanly at 390x844 (mobile) and 1280x720 (desktop)',
       (tester) async {
         final toolScreens = <MediaToolKind, Widget Function()>{
           MediaToolKind.compressVideo: () => const VideoCompressorScreen(),
@@ -838,6 +839,7 @@ LUT_3D_SIZE 2
           MediaToolKind.textToSpeech: () => const TextToSpeechScreen(),
           MediaToolKind.mergeVideos: () => const MergeVideosScreen(),
           MediaToolKind.muteVideo: () => const MuteVideoScreen(),
+          MediaToolKind.removeSilence: () => const RemoveSilenceScreen(),
           MediaToolKind.speedReverse: () => const SpeedReverseScreen(),
           MediaToolKind.resizeRatio: () => const ResizeAspectScreen(),
           MediaToolKind.formatConverter: () => const FormatConverterScreen(),

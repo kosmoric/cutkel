@@ -9,6 +9,7 @@ import '../shared/glass_widgets.dart';
 import 'image_compressor_screen.dart';
 import 'media_tools_logic.dart';
 import 'quick_tools_screens.dart';
+import 'remove_silence_screen.dart';
 import 'text_to_speech_screen.dart';
 import 'video_compressor_screen.dart';
 
@@ -43,6 +44,7 @@ String _localizedToolLabel(CutkelLocalizations l10n, MediaToolKind kind) =>
       MediaToolKind.textToSpeech => l10n.toolTextToSpeech,
       MediaToolKind.mergeVideos => l10n.toolMergeVideos,
       MediaToolKind.muteVideo => l10n.toolMuteVideo,
+      MediaToolKind.removeSilence => l10n.toolRemoveSilence,
       MediaToolKind.speedReverse => l10n.toolSpeedReverse,
       MediaToolKind.resizeRatio => l10n.toolResize,
       MediaToolKind.formatConverter => l10n.toolFormatConverter,
@@ -59,6 +61,7 @@ IconData iconForMediaTool(MediaToolKind kind) => switch (kind) {
       MediaToolKind.textToSpeech => Icons.record_voice_over_outlined,
       MediaToolKind.mergeVideos => Icons.merge_type_outlined,
       MediaToolKind.muteVideo => Icons.volume_off_outlined,
+      MediaToolKind.removeSilence => Icons.graphic_eq_outlined,
       MediaToolKind.speedReverse => Icons.speed_outlined,
       MediaToolKind.resizeRatio => Icons.aspect_ratio_outlined,
       MediaToolKind.formatConverter => Icons.transform_outlined,
@@ -77,6 +80,7 @@ Future<void> openMediaTool(BuildContext context, MediaToolKind kind) {
     MediaToolKind.textToSpeech => const TextToSpeechScreen(),
     MediaToolKind.mergeVideos => const MergeVideosScreen(),
     MediaToolKind.muteVideo => const MuteVideoScreen(),
+    MediaToolKind.removeSilence => const RemoveSilenceScreen(),
     MediaToolKind.speedReverse => const SpeedReverseScreen(),
     MediaToolKind.resizeRatio => const ResizeAspectScreen(),
     MediaToolKind.formatConverter => const FormatConverterScreen(),

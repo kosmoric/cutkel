@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/logging/local_logger.dart';
+import 'audio/silence_detector.dart';
 import 'ffmpeg/cli_ffmpeg_executor.dart';
 import 'ffmpeg/ffmpeg_executor.dart';
 import 'ffmpeg/ffmpeg_kit_executor.dart';
@@ -10,6 +11,7 @@ import 'ffmpeg/ffmpeg_locator.dart';
 import 'ffmpeg/text_overlay_rasterizer.dart';
 import 'fonts/font_manager_service.dart';
 import 'media_import/media_picker_service.dart';
+import 'media_import/proxy_service.dart';
 import 'storage/cache_manager.dart';
 import 'storage/local_project_repository.dart';
 import 'storage/project_repository.dart';
@@ -95,4 +97,16 @@ final ffmpegExecutorProvider = Provider<FfmpegExecutor>((ref) {
         ref.read(settingsProvider).asData?.value ?? const CutkelSettings(),
     logger: logger,
   );
+});
+
+final silenceDetectorProvider = Provider<SilenceDetector>((ref) {
+  final ffmpeg = ref.watch(ffmpegExecutorProvider);
+  return SilenceDetector(ffmpeg: ffmpeg);
+});
+
+final proxyServiceProvider = Provider<ProxyService>((ref) {
+  final ffmpeg = ref.watch(ffmpegExecutorProvider);
+  final cache = ref.watch(cacheManagerProvider);
+  final logger = ref.watch(localLoggerProvider);
+  return ProxyService(ffmpeg: ffmpeg, cache: cache, logger: logger);
 });

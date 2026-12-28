@@ -20,6 +20,12 @@ class CacheManager {
   String reversedDir(String projectDir) =>
       p.join(projectDir, 'cache', 'reversed');
 
+  String proxiesDir(String projectDir) =>
+      p.join(projectDir, 'cache', 'proxies');
+
+  String proxyVideoPath(String projectDir, String assetId) =>
+      p.join(proxiesDir(projectDir), '${assetId}_proxy.mp4');
+
   String reversedClipPath(
     String projectDir,
     String assetId,
@@ -103,6 +109,7 @@ class CacheManager {
       'thumbnails',
       'waveforms',
       'reversed',
+      'proxies',
       'export_tmp',
       'exports',
     ];
@@ -141,6 +148,7 @@ class CacheManager {
       'thumbnails',
       'waveforms',
       'reversed',
+      'proxies',
       'export_tmp',
       'exports',
     ];

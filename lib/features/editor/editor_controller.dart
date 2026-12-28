@@ -24,9 +24,11 @@ import '../../domain/models/video_clip.dart';
 import '../../domain/subtitles/srt_codec.dart';
 import '../../domain/timeline/timeline_ops.dart';
 import '../../domain/timeline/undo_stack.dart';
+import '../../services/audio/silence_detector.dart';
 import '../../services/ffmpeg/ffmpeg_executor.dart';
 import '../../services/fonts/font_manager_service.dart';
 import '../../services/media_import/media_picker_service.dart';
+import '../../services/media_import/proxy_service.dart';
 import '../../services/storage/cache_manager.dart';
 import '../../services/storage/project_repository.dart';
 
@@ -46,6 +48,10 @@ class EditorState {
     this.thumbnailsByAssetId = const <String, List<String>>{},
     this.waveformsByAssetId = const <String, List<double>>{},
     this.reversingClipIds = const <String>{},
+    this.proxyModeEnabled = false,
+    this.proxyPathsByAssetId = const <String, String>{},
+    this.proxyGeneratingDone = 0,
+    this.proxyGeneratingTotal = 0,
     this.statusMessage,
     this.errorMessage,
     this.pendingSharePath,
@@ -64,9 +70,16 @@ class EditorState {
   final Map<String, List<String>> thumbnailsByAssetId;
   final Map<String, List<double>> waveformsByAssetId;
   final Set<String> reversingClipIds;
+  final bool proxyModeEnabled;
+  final Map<String, String> proxyPathsByAssetId;
+  final int proxyGeneratingDone;
+  final int proxyGeneratingTotal;
   final String? statusMessage;
   final String? errorMessage;
   final String? pendingSharePath;
+
+  bool get isGeneratingProxies =>
+      proxyGeneratingTotal > 0 && proxyGeneratingDone < proxyGeneratingTotal;
 
   EditorState copyWith({
     CutkelProject? project,
@@ -82,6 +95,10 @@ class EditorState {
     Map<String, List<String>>? thumbnailsByAssetId,
     Map<String, List<double>>? waveformsByAssetId,
     Set<String>? reversingClipIds,
+    bool? proxyModeEnabled,
+    Map<String, String>? proxyPathsByAssetId,
+    int? proxyGeneratingDone,
+    int? proxyGeneratingTotal,
     String? statusMessage,
     bool clearStatus = false,
     String? errorMessage,
@@ -102,6 +119,10 @@ class EditorState {
       thumbnailsByAssetId: thumbnailsByAssetId ?? this.thumbnailsByAssetId,
       waveformsByAssetId: waveformsByAssetId ?? this.waveformsByAssetId,
       reversingClipIds: reversingClipIds ?? this.reversingClipIds,
+      proxyModeEnabled: proxyModeEnabled ?? this.proxyModeEnabled,
+      proxyPathsByAssetId: proxyPathsByAssetId ?? this.proxyPathsByAssetId,
+      proxyGeneratingDone: proxyGeneratingDone ?? this.proxyGeneratingDone,
+      proxyGeneratingTotal: proxyGeneratingTotal ?? this.proxyGeneratingTotal,
       statusMessage: clearStatus ? null : (statusMessage ?? this.statusMessage),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       pendingSharePath:
@@ -122,8 +143,15 @@ class EditorSessionController extends ChangeNotifier {
     required CacheManager cacheManager,
     required this._fontManager,
     required this._logger,
+    ProxyService? proxyService,
   })  : _repo = repository,
-        _cache = cacheManager;
+        _cache = cacheManager,
+        _proxyService = proxyService ??
+            ProxyService(
+              ffmpeg: _ffmpeg,
+              cache: cacheManager,
+              logger: _logger,
+            );
 
   final String projectId;
   final ProjectRepository _repo;
@@ -132,6 +160,10 @@ class EditorSessionController extends ChangeNotifier {
   final CacheManager _cache;
   final FontManagerService _fontManager;
   final LocalLogger _logger;
+  final ProxyService _proxyService;
+
+  FfmpegCancelToken? _proxyCancelToken;
+  bool _autoGenerateHighResProxies = true;
 
   List<InstalledFont> get availableFonts => _fontManager.availableFonts;
   final Uuid _uuid = const Uuid();
@@ -187,6 +219,10 @@ class EditorSessionController extends ChangeNotifier {
         }
       }
 
+      final readyProxies =
+          await _proxyService.listReadyProxies(dir, project.assets);
+      _autoGenerateHighResProxies = settings.autoGenerateHighResProxies;
+
       _state = EditorState(
         project: project,
         projectDir: dir,
@@ -194,10 +230,22 @@ class EditorSessionController extends ChangeNotifier {
         lastSavedAt: DateTime.now(),
         thumbnailsByAssetId: thumbs,
         waveformsByAssetId: waves,
+        proxyModeEnabled: settings.proxyModeEnabled,
+        proxyPathsByAssetId: readyProxies,
       );
       _loading = false;
       _startPeriodicAutoSave();
       notifyListeners();
+
+      if (settings.proxyModeEnabled) {
+        unawaited(_ensureProxiesForAssets(project.assets));
+      } else if (settings.autoGenerateHighResProxies) {
+        final highRes =
+            project.assets.where(ProxyService.isHighResolutionVideo).toList();
+        if (highRes.isNotEmpty) {
+          unawaited(_ensureProxiesForAssets(highRes));
+        }
+      }
 
       final missingCover = !File(_cache.coverPath(dir)).existsSync();
       var coverScheduled = !missingCover;
@@ -622,6 +670,22 @@ class EditorSessionController extends ChangeNotifier {
         final shouldMakeCover = !coverRequested && asset.isVisual;
         if (shouldMakeCover) coverRequested = true;
         unawaited(_extractAssetCache(asset, generateCover: shouldMakeCover));
+      }
+
+      final curState = _state;
+      if (curState != null) {
+        final proxyTargets = curState.proxyModeEnabled
+            ? addedAssets
+                .where((a) => a.type == MediaAssetType.video && !a.isMissing)
+                .toList()
+            : (_autoGenerateHighResProxies
+                ? addedAssets
+                    .where(ProxyService.isHighResolutionVideo)
+                    .toList()
+                : const <MediaAsset>[]);
+        if (proxyTargets.isNotEmpty) {
+          unawaited(_ensureProxiesForAssets(proxyTargets));
+        }
       }
     }
 
@@ -1268,6 +1332,49 @@ class EditorSessionController extends ChangeNotifier {
     }
     _commitProject(res.project, selection: res.newSelection);
     _state = _state?.copyWith(statusMessage: 'Audio detached to Audio track.');
+    notifyListeners();
+  }
+
+  /// Applies offline Auto Silence Remover kept speech segments to a Video or
+  /// Audio clip in ONE single undoable transaction, rippling remaining segments
+  /// cleanly with zero gaps.
+  void applySilenceRemoval({
+    required SelectedClipRef target,
+    required List<TimeIntervalMs> keptSegments,
+  }) {
+    final s = _state;
+    if (s == null || keptSegments.isEmpty) return;
+
+    final tuples = keptSegments
+        .map((seg) => (startMs: seg.startMs, endMs: seg.endMs))
+        .toList(growable: false);
+
+    final res = switch (target.track) {
+      TrackKind.video => TimelineOps.applySilenceRemovalToVideoClip(
+          project: s.project,
+          clipId: target.clipId,
+          keptSourceSegments: tuples,
+          idGenerator: (_) => _uuid.v4(),
+        ),
+      TrackKind.audio => TimelineOps.applySilenceRemovalToAudioClip(
+          project: s.project,
+          clipId: target.clipId,
+          keptSourceSegments: tuples,
+          idGenerator: (_) => _uuid.v4(),
+        ),
+      _ => null,
+    };
+
+    if (res == null) return;
+    _commitProject(
+      res.project,
+      recordUndo: true,
+      selection: res.newSelection,
+    );
+    _state = _state?.copyWith(
+      statusMessage:
+          'Removed silence — kept ${tuples.length} ${tuples.length == 1 ? 'segment' : 'segments'}.',
+    );
     notifyListeners();
   }
 
@@ -2001,9 +2108,152 @@ class EditorSessionController extends ChangeNotifier {
     unawaited(_ensureReversedCachesForProject());
   }
 
+  /// Toggles 540p Proxy Editing Mode for smooth 4K preview playback and
+  /// persists the preference to `settings.json`. Export ALWAYS renders from
+  /// original full-resolution assets regardless of this toggle.
+  Future<void> toggleProxyMode() async {
+    final s = _state;
+    if (s == null || _disposed) return;
+    await setProxyMode(!s.proxyModeEnabled);
+  }
+
+  Future<void> setProxyMode(bool enabled) async {
+    final s = _state;
+    if (s == null || _disposed) return;
+
+    _state = s.copyWith(proxyModeEnabled: enabled);
+    notifyListeners();
+
+    try {
+      final current = await _repo.loadSettings();
+      _autoGenerateHighResProxies = current.autoGenerateHighResProxies;
+      if (current.proxyModeEnabled != enabled) {
+        await _repo.saveSettings(current.copyWith(proxyModeEnabled: enabled));
+      }
+    } catch (_) {
+      // Non-fatal settings persistence failure.
+    }
+
+    if (enabled) {
+      final ready = await _proxyService.listReadyProxies(
+        s.projectDir,
+        s.project.assets,
+      );
+      if (_disposed || _state == null) return;
+      _state = _state!.copyWith(proxyPathsByAssetId: ready);
+      notifyListeners();
+      unawaited(_ensureProxiesForAssets(_state!.project.assets));
+    } else {
+      _proxyCancelToken?.cancel();
+      _proxyCancelToken = null;
+      if (!_disposed && _state != null) {
+        _state = _state!.copyWith(
+          proxyGeneratingDone: 0,
+          proxyGeneratingTotal: 0,
+        );
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Syncs Proxy Mode settings if toggled while visiting Settings from Editor.
+  Future<void> syncProxySettingsFromDisk() async {
+    final s = _state;
+    if (s == null || _disposed) return;
+    try {
+      final settings = await _repo.loadSettings();
+      _autoGenerateHighResProxies = settings.autoGenerateHighResProxies;
+      if (settings.proxyModeEnabled != s.proxyModeEnabled) {
+        await setProxyMode(settings.proxyModeEnabled);
+      } else if (settings.proxyModeEnabled) {
+        final ready = await _proxyService.listReadyProxies(
+          s.projectDir,
+          s.project.assets,
+        );
+        if (!_disposed && _state != null) {
+          _state = _state!.copyWith(proxyPathsByAssetId: ready);
+          notifyListeners();
+          unawaited(_ensureProxiesForAssets(_state!.project.assets));
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _ensureProxiesForAssets(Iterable<MediaAsset> assets) async {
+    final s = _state;
+    if (s == null || _disposed) return;
+
+    final pending = <MediaAsset>[];
+    for (final asset in assets) {
+      if (asset.type != MediaAssetType.video || asset.isMissing) continue;
+      if (!File(asset.path).existsSync()) continue;
+      if (await _proxyService.hasReadyProxy(s.projectDir, asset.id)) {
+        final path = _proxyService.proxyPathFor(s.projectDir, asset.id);
+        if (_state != null && _state!.proxyPathsByAssetId[asset.id] != path) {
+          final nextMap = Map<String, String>.from(_state!.proxyPathsByAssetId);
+          nextMap[asset.id] = path;
+          _state = _state!.copyWith(proxyPathsByAssetId: nextMap);
+          notifyListeners();
+        }
+        continue;
+      }
+      pending.add(asset);
+    }
+
+    if (pending.isEmpty || _disposed || _state == null) return;
+
+    _proxyCancelToken?.cancel();
+    final token = FfmpegCancelToken();
+    _proxyCancelToken = token;
+
+    _state = _state!.copyWith(
+      proxyGeneratingDone: 0,
+      proxyGeneratingTotal: pending.length,
+    );
+    notifyListeners();
+
+    var done = 0;
+    for (final asset in pending) {
+      if (_disposed || token.isCancelled) break;
+      try {
+        final proxyPath = await _proxyService.generateProxy(
+          projectDir: s.projectDir,
+          asset: asset,
+          cancelToken: token,
+        );
+        done++;
+        if (_disposed || token.isCancelled || _state == null) break;
+        final nextMap = Map<String, String>.from(_state!.proxyPathsByAssetId);
+        nextMap[asset.id] = proxyPath;
+        _state = _state!.copyWith(
+          proxyPathsByAssetId: nextMap,
+          proxyGeneratingDone: done,
+          proxyGeneratingTotal: done >= pending.length ? 0 : pending.length,
+        );
+        notifyListeners();
+      } on CutkelException catch (e) {
+        if (e.code == CutkelErrorCode.ffmpegCancelled) break;
+        done++;
+        _logger.warn('Proxy', 'Proxy generation skipped for ${asset.displayName}: ${e.message}');
+      } catch (e) {
+        done++;
+        _logger.warn('Proxy', 'Proxy generation failed for ${asset.displayName}: $e');
+      }
+    }
+
+    if (!_disposed && _state != null) {
+      _state = _state!.copyWith(
+        proxyGeneratingDone: 0,
+        proxyGeneratingTotal: 0,
+      );
+      notifyListeners();
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _proxyCancelToken?.cancel();
     ColorAdjustments.removeLutCacheListener(_onLutCacheUpdated);
     _saveDebounce?.cancel();
     _periodicAutoSave?.cancel();

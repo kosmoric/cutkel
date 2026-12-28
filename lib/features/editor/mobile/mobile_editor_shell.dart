@@ -35,6 +35,8 @@ class MobileEditorShell extends StatefulWidget {
     required this.onExport,
     required this.onOpenMediaSheet,
     this.onOpenTtsForTextClip,
+    this.onOpenSilenceRemover,
+    this.onToggleProxyMode,
   });
 
   final EditorSessionController controller;
@@ -44,6 +46,8 @@ class MobileEditorShell extends StatefulWidget {
   final VoidCallback onExport;
   final void Function(int tab) onOpenMediaSheet;
   final void Function(TextClip clip)? onOpenTtsForTextClip;
+  final void Function(SelectedClipRef target)? onOpenSilenceRemover;
+  final VoidCallback? onToggleProxyMode;
 
   @override
   State<MobileEditorShell> createState() => _MobileEditorShellState();
@@ -162,6 +166,11 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
         if (sel != null && sel.track == TrackKind.video) {
           widget.controller.detachAudioFromVideo(sel.clipId);
         }
+      case 'silence':
+        if (sel != null &&
+            (sel.track == TrackKind.video || sel.track == TrackKind.audio)) {
+          widget.onOpenSilenceRemover?.call(sel);
+        }
       case 'duplicate':
         widget.controller.duplicateSelected();
       case 'delete':
@@ -209,7 +218,7 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
             color: AppTheme.background,
             child: SafeArea(
               bottom: false,
-              child: _buildTopBar(project),
+              child: _buildTopBar(project, state),
             ),
           ),
 
@@ -317,6 +326,8 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                                       widget.previewEngine
                                           .seekTo(targetMs, exact: true),
                                     ),
+                                    onOpenSilenceRemover:
+                                        widget.onOpenSilenceRemover,
                                     onDone: _closeTool,
                                   ),
                                 ),
@@ -371,7 +382,11 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
     );
   }
 
-  Widget _buildTopBar(CutkelProject project) {
+  Widget _buildTopBar(CutkelProject project, EditorState state) {
+    final l10n = context.l10n;
+    final proxyOn = state.proxyModeEnabled;
+    final proxyBusy = state.isGeneratingProxies;
+
     return SizedBox(
       height: 48,
       child: Padding(
@@ -389,6 +404,66 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
               ),
             ),
             const Spacer(),
+            if (widget.onToggleProxyMode != null) ...<Widget>[
+              TactileScale(
+                child: Tooltip(
+                  message: proxyOn ? l10n.proxyTooltipOn : l10n.proxyTooltipOff,
+                  child: InkWell(
+                    key: const ValueKey<String>('mobile_proxy_toggle'),
+                    borderRadius: BorderRadius.circular(7),
+                    onTap: widget.onToggleProxyMode,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      decoration: BoxDecoration(
+                        color: proxyOn ? AppTheme.accent : AppTheme.surface,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: proxyOn
+                              ? AppTheme.accent
+                              : AppTheme.borderStrong,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (proxyBusy) ...<Widget>[
+                            SizedBox(
+                              width: 10,
+                              height: 10,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.6,
+                                color: proxyOn
+                                    ? AppTheme.onAccent
+                                    : AppTheme.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                          ],
+                          Text(
+                            proxyBusy
+                                ? l10n.proxyGenerating(
+                                    state.proxyGeneratingDone,
+                                    state.proxyGeneratingTotal,
+                                  )
+                                : l10n.proxyPill,
+                            style: AppTheme.monoStyle.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: proxyOn
+                                  ? AppTheme.onAccent
+                                  : AppTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
             TactileScale(
               child: KosmoricGlass(
                 height: 30,

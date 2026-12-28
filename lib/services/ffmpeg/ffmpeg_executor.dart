@@ -109,4 +109,15 @@ abstract class FfmpegExecutor {
   Future<({String? videoCodec, String? audioCodec})> probeCodecs(
     String filePath,
   );
+
+  /// Runs an audio-only FFmpeg filtergraph (e.g. `silencedetect`) over
+  /// `[sourceInMs, sourceOutMs]` writing to `-f null -` and returns the
+  /// diagnostic log output for pure offline DSP parsing.
+  Future<String> runAudioFilterLog({
+    required String sourcePath,
+    required String audioFilter,
+    int? sourceInMs,
+    int? sourceOutMs,
+    FfmpegCancelToken? cancelToken,
+  });
 }

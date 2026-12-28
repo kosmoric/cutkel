@@ -292,7 +292,7 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.5.1 · MIT License'), findsOneWidget);
+    expect(find.text('v1.6.0 · MIT License'), findsOneWidget);
     expect(
       find.text('Built by Kosmoric — Free, Open-Source & Offline'),
       findsOneWidget,
@@ -1111,11 +1111,12 @@ void main() {
     expect(find.text('Quick Trim'), findsOneWidget);
     expect(find.text('Resize'), findsOneWidget);
     expect(find.text('Text to Speech'), findsOneWidget);
+    expect(find.text('Remove Silence'), findsOneWidget);
     expect(find.text('Format Converter'), findsOneWidget);
     expect(find.text('Burn Subtitles'), findsOneWidget);
     expect(find.textContaining('Video to GIF'), findsNothing);
     expect(find.textContaining('GIF'), findsNothing);
-    expect(MediaToolKind.values.length, 12);
+    expect(MediaToolKind.values.length, 13);
 
     // Category capsule scrolls smoothly forward (Compress -> Convert) and back (Convert -> Compress).
     final scrollWidget = tester.widget<SingleChildScrollView>(

@@ -65,6 +65,13 @@ abstract class PreviewEngine {
   void setPreviewMuted(bool muted);
   bool get previewMuted;
 
+  /// Updates Proxy Editing Mode state for live preview playback.
+  /// Export NEVER reads proxy paths — always uses original full-res assets.
+  void setProxyConfig({
+    required bool enabled,
+    required Map<String, String> proxyPathsByAssetId,
+  });
+
   void attachTicker(TickerProvider vsync);
   Future<void> dispose();
 }

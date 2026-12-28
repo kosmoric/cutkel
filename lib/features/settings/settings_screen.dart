@@ -191,7 +191,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       _buildLanguageCard(settings, activeLanguage),
                       const SizedBox(height: 28),
 
-                      // 2. LOCAL STORAGE USED
+                      // 2. PROXY EDITING (Smooth 4K / High-Res Preview)
+                      _sectionHeader(l10n.sectionProxyEditing),
+                      const SizedBox(height: 10),
+                      _buildProxyEditingCard(settings),
+                      const SizedBox(height: 28),
+
+                      // 3. LOCAL STORAGE USED
                       _sectionHeader(l10n.sectionLocalStorage),
                       const SizedBox(height: 10),
                       _buildStorageCard(),
@@ -589,6 +595,99 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  Widget _buildProxyEditingCard(CutkelSettings settings) {
+    final l10n = context.l10n;
+    return _cardContainer(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        l10n.proxyModeTitle,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        l10n.proxyModeSubtitle,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          height: 1.4,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Switch(
+                  key: const ValueKey<String>('settings_proxy_mode_switch'),
+                  value: settings.proxyModeEnabled,
+                  onChanged: (enabled) => ref
+                      .read(settingsProvider.notifier)
+                      .updateSettings(
+                        settings.copyWith(proxyModeEnabled: enabled),
+                      ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.hubHairline),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        l10n.autoProxyHighResTitle,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        l10n.autoProxyHighResSubtitle,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Switch(
+                  key: const ValueKey<String>('settings_auto_proxy_switch'),
+                  value: settings.autoGenerateHighResProxies,
+                  onChanged: (enabled) => ref
+                      .read(settingsProvider.notifier)
+                      .updateSettings(
+                        settings.copyWith(autoGenerateHighResProxies: enabled),
+                      ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMoreByKosmoricCard() {
     return _cardContainer(
       padding: EdgeInsets.zero,
@@ -599,6 +698,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             name: 'Kynstel',
             description: 'AI platform by Kosmoric',
             url: 'kynstel.pages.dev',
+            iconPadding: 6.0,
           ),
           const Divider(height: 1, color: AppTheme.hubHairline),
           _buildEcosystemRow(
@@ -670,6 +770,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required String name,
     required String description,
     required String url,
+    double iconPadding = 0.0,
   }) {
     final isDesktop = MediaQuery.sizeOf(context).width >= 720;
     return InkWell(
@@ -681,6 +782,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             Container(
               width: 44,
               height: 44,
+              padding: EdgeInsets.all(iconPadding),
               decoration: BoxDecoration(
                 color: AppTheme.background,
                 borderRadius: BorderRadius.circular(10),
@@ -688,12 +790,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               clipBehavior: Clip.antiAlias,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(iconPadding > 0 ? 6 : 9),
                 child: Image.asset(
                   assetPath,
-                  width: 44,
-                  height: 44,
-                  fit: BoxFit.cover,
+                  width: 44 - (iconPadding * 2),
+                  height: 44 - (iconPadding * 2),
+                  fit: iconPadding > 0 ? BoxFit.contain : BoxFit.cover,
                 ),
               ),
             ),

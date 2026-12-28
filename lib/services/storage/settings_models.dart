@@ -8,6 +8,8 @@ class CutkelSettings {
     this.defaultExportDirectory,
     this.snapEnabled = true,
     this.languageCode = 'en',
+    this.proxyModeEnabled = false,
+    this.autoGenerateHighResProxies = true,
   });
 
   final String? customFfmpegPath;
@@ -18,6 +20,14 @@ class CutkelSettings {
   /// UI language code: `'en'` (English), `'ckb'` (Kurdish Sorani), or `'ar'` (Arabic).
   final String languageCode;
 
+  /// When `true`, live preview seamlessly plays lightweight 540p editing
+  /// proxies when available while Export ALWAYS renders from original media.
+  final bool proxyModeEnabled;
+
+  /// When `true` alongside [proxyModeEnabled], automatically builds editing
+  /// proxies for imported `>1080p` (2K/4K) videos in the background.
+  final bool autoGenerateHighResProxies;
+
   CutkelSettings copyWith({
     String? customFfmpegPath,
     bool clearCustomFfmpegPath = false,
@@ -27,6 +37,8 @@ class CutkelSettings {
     bool clearDefaultExportDirectory = false,
     bool? snapEnabled,
     String? languageCode,
+    bool? proxyModeEnabled,
+    bool? autoGenerateHighResProxies,
   }) {
     return CutkelSettings(
       customFfmpegPath: clearCustomFfmpegPath
@@ -40,6 +52,9 @@ class CutkelSettings {
           : (defaultExportDirectory ?? this.defaultExportDirectory),
       snapEnabled: snapEnabled ?? this.snapEnabled,
       languageCode: languageCode ?? this.languageCode,
+      proxyModeEnabled: proxyModeEnabled ?? this.proxyModeEnabled,
+      autoGenerateHighResProxies:
+          autoGenerateHighResProxies ?? this.autoGenerateHighResProxies,
     );
   }
 
@@ -49,6 +64,8 @@ class CutkelSettings {
         'defaultExportDirectory': defaultExportDirectory,
         'snapEnabled': snapEnabled,
         'languageCode': languageCode,
+        'proxyModeEnabled': proxyModeEnabled,
+        'autoGenerateHighResProxies': autoGenerateHighResProxies,
       };
 
   factory CutkelSettings.fromJson(Map<String, dynamic> json) => CutkelSettings(
@@ -57,6 +74,9 @@ class CutkelSettings {
         defaultExportDirectory: json['defaultExportDirectory'] as String?,
         snapEnabled: json['snapEnabled'] as bool? ?? true,
         languageCode: _normalizeLanguageCode(json['languageCode'] as String?),
+        proxyModeEnabled: json['proxyModeEnabled'] as bool? ?? false,
+        autoGenerateHighResProxies:
+            json['autoGenerateHighResProxies'] as bool? ?? true,
       );
 
   static String _normalizeLanguageCode(String? raw) {

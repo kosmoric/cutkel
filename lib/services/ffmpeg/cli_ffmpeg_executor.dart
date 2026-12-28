@@ -830,6 +830,87 @@ class CliFfmpegExecutor implements FfmpegExecutor {
     }
   }
 
+  @override
+  Future<String> runAudioFilterLog({
+    required String sourcePath,
+    required String audioFilter,
+    int? sourceInMs,
+    int? sourceOutMs,
+    FfmpegCancelToken? cancelToken,
+  }) async {
+    final paths = await _requirePaths();
+    final args = <String>['-hide_banner', '-nostats'];
+
+    final inMs = math.max(0, sourceInMs ?? 0);
+    final hasRange = sourceOutMs != null && sourceOutMs > inMs;
+    String effectiveAf = audioFilter;
+
+    if (hasRange) {
+      const seekMarginMs = 2000;
+      final fastSeekMs = inMs > seekMarginMs ? inMs - seekMarginMs : 0;
+      final localInMs = inMs - fastSeekMs;
+      final localOutMs = sourceOutMs - fastSeekMs;
+      if (fastSeekMs > 0) {
+        args.addAll(<String>[
+          '-ss',
+          (fastSeekMs / 1000.0).toStringAsFixed(3),
+        ]);
+      }
+      final inSec = (localInMs / 1000.0).toStringAsFixed(3);
+      final outSec = (localOutMs / 1000.0).toStringAsFixed(3);
+      effectiveAf = 'atrim=start=$inSec:end=$outSec,asetpts=PTS-STARTPTS,$audioFilter';
+    }
+
+    args.addAll(<String>[
+      '-i',
+      sourcePath,
+      '-vn',
+      '-af',
+      effectiveAf,
+      '-f',
+      'null',
+      '-',
+    ]);
+
+    final process = await Process.start(
+      paths.ffmpegPath,
+      args,
+      runInShell: false,
+    );
+
+    var cancelled = false;
+    cancelToken?.onCancel(() {
+      cancelled = true;
+      process.kill();
+    });
+
+    final buf = StringBuffer();
+    final stdoutSub = process.stdout.drain<void>();
+    final stderrSub = process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(buf.writeln);
+
+    final exitCode = await process.exitCode;
+    await stdoutSub;
+    await stderrSub.cancel();
+
+    if (cancelled || (cancelToken?.isCancelled ?? false)) {
+      throw const CutkelException(
+        CutkelErrorCode.ffmpegCancelled,
+        'Audio analysis cancelled.',
+      );
+    }
+    if (exitCode != 0) {
+      throw CutkelException(
+        CutkelErrorCode.ffmpegFailed,
+        'Audio analysis failed (exit code $exitCode).',
+        details: buf.toString().trim(),
+      );
+    }
+    return buf.toString();
+  }
+
   static double? _parseFrameRate(String? raw) {
     if (raw == null || raw.isEmpty || raw == '0/0') return null;
     if (raw.contains('/')) {

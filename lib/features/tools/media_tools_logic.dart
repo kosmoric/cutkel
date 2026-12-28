@@ -19,7 +19,7 @@ enum MediaToolCategory {
   String get label => sectionTitle;
 }
 
-/// All 12 standalone offline media tools in Cutkel v1.5.1.
+/// All 13 standalone offline media tools in Cutkel v1.6.0.
 /// Note: Video-to-GIF intentionally stays inside the full Editor Export dialog
 /// only and is NOT listed in the Tools Hub.
 enum MediaToolKind {
@@ -87,6 +87,12 @@ enum MediaToolKind {
     title: 'Mute Video',
     shortLabel: 'Mute Video',
     description: 'Strip audio track losslessly in under a second.',
+    category: MediaToolCategory.audio,
+  ),
+  removeSilence(
+    title: 'Remove Silence',
+    shortLabel: 'Remove Silence',
+    description: 'Detect and jump-cut dead air cleanly via offline DSP.',
     category: MediaToolCategory.audio,
   ),
   formatConverter(

@@ -8,6 +8,7 @@ import '../models/overlay_clip.dart';
 import '../models/project.dart';
 import '../models/subtitle_entry.dart';
 import '../models/text_clip.dart';
+import '../models/transform_keyframe.dart';
 import '../models/video_clip.dart';
 
 /// Positioned slot computed for a clip on the magnetic Video track.
@@ -1053,5 +1054,212 @@ abstract final class TimelineOps {
           newSelection: SelectedClipRef(track: TrackKind.audio, clipId: newClipId),
         );
     }
+  }
+
+  /// Splits a [VideoClip] into kept audible segments `[startMs, endMs)` (in
+  /// source media milliseconds), removes silent gaps, ripples the magnetic
+  /// Video track tightly, and remaps per-clip keyframes into each segment.
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      applySilenceRemovalToVideoClip({
+    required CutkelProject project,
+    required String clipId,
+    required List<({int startMs, int endMs})> keptSourceSegments,
+    required String Function(int index) idGenerator,
+  }) {
+    final idx = project.videoClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0 || keptSourceSegments.isEmpty) return null;
+
+    final orig = project.videoClips[idx];
+    final valid = <({int startMs, int endMs})>[];
+    for (final seg in keptSourceSegments) {
+      final s = seg.startMs.clamp(orig.sourceInMs, orig.sourceOutMs);
+      final e = seg.endMs.clamp(orig.sourceInMs, orig.sourceOutMs);
+      if (e - s >= EditorConstants.minClipDurationMs) {
+        valid.add((startMs: s, endMs: e));
+      }
+    }
+    if (valid.isEmpty) return null;
+
+    final speed = orig.clampedSpeed;
+    final replacement = <VideoClip>[];
+    for (var i = 0; i < valid.length; i++) {
+      final seg = valid[i];
+      final isFirst = i == 0;
+      final isLast = i == valid.length - 1;
+      final segStartLocalMs = ((seg.startMs - orig.sourceInMs) / speed).round();
+      final segDurLocalMs = ((seg.endMs - seg.startMs) / speed).round();
+      final segEndLocalMs = segStartLocalMs + segDurLocalMs;
+
+      final segKfs = _sliceKeyframesForSegment(
+        orig.keyframes,
+        segStartLocalMs: segStartLocalMs,
+        segEndLocalMs: segEndLocalMs,
+        idPrefix: 'skf_${i}_',
+      );
+
+      replacement.add(
+        orig.copyWith(
+          id: isFirst ? orig.id : idGenerator(i),
+          sourceInMs: seg.startMs,
+          sourceOutMs: seg.endMs,
+          fadeInMs: isFirst ? orig.fadeInMs : 0,
+          fadeOutMs: isLast ? orig.fadeOutMs : 0,
+          transitionOut: isLast ? orig.transitionOut : ClipTransition.none,
+          keyframes: segKfs,
+          isReversed: false,
+          clearReversedCache: true,
+        ),
+      );
+    }
+
+    final updated = List<VideoClip>.from(project.videoClips)
+      ..removeAt(idx)
+      ..insertAll(idx, replacement);
+
+    return (
+      project: project.copyWith(videoClips: updated),
+      newSelection: SelectedClipRef(
+        track: TrackKind.video,
+        clipId: replacement.first.id,
+      ),
+    );
+  }
+
+  /// Splits an [AudioClip] into kept audible segments `[startMs, endMs)` (in
+  /// source media milliseconds), packs them tightly starting at the original
+  /// `timelineStartMs`, and ripples subsequent audio clips left cleanly.
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      applySilenceRemovalToAudioClip({
+    required CutkelProject project,
+    required String clipId,
+    required List<({int startMs, int endMs})> keptSourceSegments,
+    required String Function(int index) idGenerator,
+  }) {
+    final idx = project.audioClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0 || keptSourceSegments.isEmpty) return null;
+
+    final orig = project.audioClips[idx];
+    final valid = <({int startMs, int endMs})>[];
+    for (final seg in keptSourceSegments) {
+      final s = seg.startMs.clamp(orig.sourceInMs, orig.sourceOutMs);
+      final e = seg.endMs.clamp(orig.sourceInMs, orig.sourceOutMs);
+      if (e - s >= EditorConstants.minClipDurationMs) {
+        valid.add((startMs: s, endMs: e));
+      }
+    }
+    if (valid.isEmpty) return null;
+
+    var cursorMs = orig.timelineStartMs;
+    final replacement = <AudioClip>[];
+    for (var i = 0; i < valid.length; i++) {
+      final seg = valid[i];
+      final isFirst = i == 0;
+      final isLast = i == valid.length - 1;
+      final nextClip = orig.copyWith(
+        id: isFirst ? orig.id : idGenerator(i),
+        timelineStartMs: cursorMs,
+        sourceInMs: seg.startMs,
+        sourceOutMs: seg.endMs,
+        fadeInMs: isFirst ? orig.fadeInMs : 0,
+        fadeOutMs: isLast ? orig.fadeOutMs : 0,
+      );
+      replacement.add(nextClip);
+      cursorMs += nextClip.timelineDurationMs;
+    }
+
+    final removedTimelineMs = math.max(0, orig.timelineEndMs - cursorMs);
+    final updated = <AudioClip>[];
+    for (var i = 0; i < project.audioClips.length; i++) {
+      if (i == idx) {
+        updated.addAll(replacement);
+        continue;
+      }
+      final other = project.audioClips[i];
+      if (removedTimelineMs > 0 && other.timelineStartMs >= orig.timelineEndMs) {
+        updated.add(
+          other.copyWith(
+            timelineStartMs: math.max(0, other.timelineStartMs - removedTimelineMs),
+          ),
+        );
+      } else {
+        updated.add(other);
+      }
+    }
+    updated.sort((a, b) => a.timelineStartMs.compareTo(b.timelineStartMs));
+
+    return (
+      project: project.copyWith(audioClips: updated),
+      newSelection: SelectedClipRef(
+        track: TrackKind.audio,
+        clipId: replacement.first.id,
+      ),
+    );
+  }
+
+  static List<TransformKeyframe> _sliceKeyframesForSegment(
+    List<TransformKeyframe> sourceKfs, {
+    required int segStartLocalMs,
+    required int segEndLocalMs,
+    required String idPrefix,
+  }) {
+    if (sourceKfs.isEmpty) return const <TransformKeyframe>[];
+    final segDur = math.max(1, segEndLocalMs - segStartLocalMs);
+    final inside = sourceKfs
+        .where(
+          (k) =>
+              k.timeOffsetMs >= segStartLocalMs &&
+              k.timeOffsetMs <= segEndLocalMs,
+        )
+        .map(
+          (k) => k.copyWith(
+            id: '$idPrefix${k.id}',
+            timeOffsetMs: (k.timeOffsetMs - segStartLocalMs).clamp(0, segDur),
+          ),
+        )
+        .toList();
+    if (inside.isNotEmpty) return inside;
+
+    // Preserve interpolated transform state when original keyframes span
+    // outside this cut segment.
+    final startEval = KeyframeEvaluator.evaluate(sourceKfs, segStartLocalMs);
+    final endEval = KeyframeEvaluator.evaluate(sourceKfs, segEndLocalMs);
+    final sameStartEnd = (startEval.scale - endEval.scale).abs() < 0.001 &&
+        (startEval.positionX - endEval.positionX).abs() < 0.001 &&
+        (startEval.positionY - endEval.positionY).abs() < 0.001 &&
+        (startEval.rotationDeg - endEval.rotationDeg).abs() < 0.05 &&
+        (startEval.opacity - endEval.opacity).abs() < 0.001;
+    if (sameStartEnd) {
+      return <TransformKeyframe>[
+        TransformKeyframe(
+          id: '${idPrefix}0',
+          timeOffsetMs: 0,
+          scale: startEval.scale,
+          positionX: startEval.positionX,
+          positionY: startEval.positionY,
+          rotationDeg: startEval.rotationDeg,
+          opacity: startEval.opacity,
+        ),
+      ];
+    }
+    return <TransformKeyframe>[
+      TransformKeyframe(
+        id: '${idPrefix}start',
+        timeOffsetMs: 0,
+        scale: startEval.scale,
+        positionX: startEval.positionX,
+        positionY: startEval.positionY,
+        rotationDeg: startEval.rotationDeg,
+        opacity: startEval.opacity,
+      ),
+      TransformKeyframe(
+        id: '${idPrefix}end',
+        timeOffsetMs: segDur,
+        scale: endEval.scale,
+        positionX: endEval.positionX,
+        positionY: endEval.positionY,
+        rotationDeg: endEval.rotationDeg,
+        opacity: endEval.opacity,
+      ),
+    ];
   }
 }

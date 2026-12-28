@@ -54,6 +54,7 @@ class MobileToolPanel extends StatefulWidget {
     required this.playheadMs,
     this.transitionClipId,
     this.onSeek,
+    this.onOpenSilenceRemover,
     required this.onDone,
   });
 
@@ -63,6 +64,7 @@ class MobileToolPanel extends StatefulWidget {
   final int playheadMs;
   final String? transitionClipId;
   final ValueChanged<int>? onSeek;
+  final void Function(SelectedClipRef target)? onOpenSilenceRemover;
   final VoidCallback onDone;
 
   @override
@@ -479,6 +481,15 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
                   normalizeAudio: !c.normalizeAudio,
                 ),
               ),
+              if (widget.onOpenSilenceRemover != null &&
+                  (project.assetById(c.assetId)?.hasAudio ?? false))
+                _chip(
+                  l10n.toolRemoveSilence,
+                  false,
+                  () => widget.onOpenSilenceRemover!(
+                    SelectedClipRef(track: TrackKind.video, clipId: c.id),
+                  ),
+                ),
             ],
           ),
         ],
@@ -532,6 +543,14 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
                   normalizeAudio: !c.normalizeAudio,
                 ),
               ),
+              if (widget.onOpenSilenceRemover != null)
+                _chip(
+                  l10n.toolRemoveSilence,
+                  false,
+                  () => widget.onOpenSilenceRemover!(
+                    SelectedClipRef(track: TrackKind.audio, clipId: c.id),
+                  ),
+                ),
             ],
           ),
         ],

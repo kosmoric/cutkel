@@ -205,6 +205,12 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
               label: l10n.edDetach,
               enabled: canDetachAudio,
             ),
+            MobileToolItem(
+              id: 'silence',
+              icon: Icons.graphic_eq_outlined,
+              label: l10n.edRemoveSilence,
+              enabled: canDetachAudio,
+            ),
           ],
           MobileToolItem(
             id: 'duplicate',
@@ -232,6 +238,11 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
             id: 'fade',
             icon: Icons.graphic_eq,
             label: l10n.edFade,
+          ),
+          MobileToolItem(
+            id: 'silence',
+            icon: Icons.graphic_eq_outlined,
+            label: l10n.edRemoveSilence,
           ),
           MobileToolItem(
             id: 'speed',

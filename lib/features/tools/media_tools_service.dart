@@ -13,6 +13,7 @@ import '../../domain/models/media_asset.dart';
 import '../../domain/models/project.dart';
 import '../../domain/models/subtitle_entry.dart';
 import '../../domain/models/video_clip.dart';
+import '../../services/audio/silence_detector.dart';
 import '../../services/ffmpeg/ffmpeg_executor.dart';
 import '../../services/ffmpeg/text_overlay_rasterizer.dart';
 import '../../services/media_import/media_picker_service.dart';
@@ -944,6 +945,105 @@ class MediaToolsService {
         await Process.start('xdg-open', <String>[folder]);
       }
     } catch (_) {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // C10) Auto Silence Remover (Offline DSP Jump-Cut Export)
+  // ---------------------------------------------------------------------------
+
+  Future<ToolOutputResult> removeSilenceJumpCut({
+    required MediaAsset asset,
+    required List<TimeIntervalMs> keptSegments,
+    void Function(ExportProgress progress)? onProgress,
+    FfmpegCancelToken? cancelToken,
+  }) async {
+    if (keptSegments.isEmpty) {
+      throw const CutkelException(
+        CutkelErrorCode.exportInvalidTimeline,
+        'No audible segments remaining to export.',
+      );
+    }
+
+    final isVideo = asset.type == MediaAssetType.video;
+    final originalBytes = await File(asset.path).length();
+    final baseName = '${p.basenameWithoutExtension(asset.path)}_nosilence';
+    final srcExt = p.extension(asset.path).replaceFirst('.', '').toLowerCase();
+    final outExt = isVideo ? 'mp4' : (srcExt == 'wav' ? 'wav' : 'mp3');
+    final outPath = await stagePath(baseName, outExt);
+
+    final keptDurationMs =
+        keptSegments.fold<int>(0, (sum, seg) => sum + seg.durationMs);
+    final filterComplex = SilenceDetector.buildJumpCutFiltergraph(
+      keptSegments: keptSegments,
+      hasVideo: isVideo,
+      hasAudio: true,
+    );
+
+    final args = <String>[
+      '-i',
+      asset.path,
+      '-filter_complex',
+      filterComplex,
+      if (isVideo) ...<String>[
+        '-map',
+        '[vout]',
+        '-map',
+        '[aout]',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '19',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
+      ] else ...<String>[
+        '-map',
+        '[aout]',
+        if (outExt == 'wav') ...<String>[
+          '-c:a',
+          'pcm_s16le',
+        ] else ...<String>[
+          '-c:a',
+          'libmp3lame',
+          '-b:a',
+          '192k',
+        ],
+      ],
+    ];
+
+    final res = await ffmpeg.runCustomFfmpeg(
+      argsBeforeOutput: args,
+      outputPath: outPath,
+      expectedDurationMs: math.max(500, keptDurationMs),
+      activeStage: 'Cutting silent gaps...',
+      finalizingStage: 'Finalizing ${outExt.toUpperCase()}...',
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+
+    final mime = switch (outExt) {
+      'wav' => 'audio/wav',
+      'mp3' => 'audio/mpeg',
+      _ => 'video/mp4',
+    };
+
+    return ToolOutputResult(
+      outputPath: res.outputPath,
+      fileName: '$baseName.$outExt',
+      mimeType: mime,
+      outputBytes: res.fileSizeBytes,
+      originalBytes: originalBytes,
+      durationMs: keptDurationMs,
+      elapsed: res.elapsed,
+      summaryNote: '${keptSegments.length} speech segments joined',
+    );
   }
 
   Future<ExportResult> _runVerifiedImageEncode({

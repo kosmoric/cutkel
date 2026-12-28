@@ -238,6 +238,8 @@ class CutkelLocalizations {
       _pick(en: 'Extract Frame', ckb: 'دەرهێنانی وێنە', ar: 'استخراج إطار');
   String get toolBurnSubtitles =>
       _pick(en: 'Burn Subtitles', ckb: 'ژێرنووس چەسپاندن', ar: 'دمج الترجمة');
+  String get toolRemoveSilence =>
+      _pick(en: 'Remove Silence', ckb: 'لابردنی بێدەنگی', ar: 'إزالة الصمت');
 
   // ---------------------------------------------------------------------------
   // Settings Screen
@@ -344,6 +346,96 @@ class CutkelLocalizations {
   String get edDenoise => _pick(en: 'Denoise', ckb: 'لابردنی ژاوەژاو', ar: 'إزالة الضوضاء');
   String get edNormalize =>
       _pick(en: 'Normalize', ckb: 'هاوسەنگکردن', ar: 'موازنة الصوت');
+
+  // Auto Silence Remover (v1.6.0)
+  String get edRemoveSilence =>
+      _pick(en: 'Silence', ckb: 'بێدەنگی', ar: 'الصمت');
+  String get silenceRemoverTitle => _pick(
+        en: 'Auto Silence Remover',
+        ckb: 'لابردنی بێدەنگی خۆکار',
+        ar: 'إزالة الصمت تلقائيًا',
+      );
+  String get silenceRemoverSubtitle => _pick(
+        en: '100% offline DSP — detects and cuts dead air cleanly',
+        ckb: '١٠٠٪ ئۆفلاین — بێدەنگی و بۆشاییە زیادەکان دەدۆزێتەوە و دەبڕێت',
+        ar: 'معالجة صوتية 100% دون إنترنت — كشف وقص الفراغات الصامتة بدقة',
+      );
+  String get silenceThreshold =>
+      _pick(en: 'Silence Threshold', ckb: 'ئاستی بێدەنگی', ar: 'عتبة الصمت');
+  String get minSilenceDuration => _pick(
+        en: 'Min Silence Duration',
+        ckb: 'کەمترین ماوەی بێدەنگی',
+        ar: 'أقل مدة للصمت',
+      );
+  String get speechPadding =>
+      _pick(en: 'Speech Padding', ckb: 'پەراوێزی قسەکردن', ar: 'هامش الكلام');
+  String get speechPaddingHint => _pick(
+        en: 'Keep before & after speech so words never clip',
+        ckb: 'پێش و دوای قسەکردن دەهێڵێتەوە تا وشەکان نەبڕێن',
+        ar: 'الإبقاء على هامش قبل وبعد الكلام لمنع قص الكلمات',
+      );
+  String get detectSilence =>
+      _pick(en: 'Analyze Audio', ckb: 'شیکردنەوەی دەنگ', ar: 'تحليل الصوت');
+  String get analyzingSilence => _pick(
+        en: 'Analyzing audio levels...',
+        ckb: 'شیکردنەوەی ئاستی دەنگ...',
+        ar: 'جاري تحليل مستويات الصوت...',
+      );
+  String get applyRemoveSilence =>
+      _pick(en: 'Remove Silence', ckb: 'لابردنی بێدەنگی', ar: 'إزالة الصمت');
+  String get noSilenceDetected => _pick(
+        en: 'No silence detected at current threshold.',
+        ckb: 'هیچ بێدەنگییەک نەدۆزرایەوە لەم ئاستەدا.',
+        ar: 'لم يتم اكتشاف أي صمت عند العتبة الحالية.',
+      );
+  String silenceSummary(
+    int gapCount,
+    String removedSec,
+    String beforeDur,
+    String afterDur,
+  ) =>
+      _pick(
+        en: 'Found $gapCount silent ${gapCount == 1 ? 'gap' : 'gaps'} · Removes $removedSec ($beforeDur → $afterDur)',
+        ckb: '$gapCount بۆشایی بێدەنگ دۆزرایەوە · $removedSec لادەبرێت ($beforeDur → $afterDur)',
+        ar: 'تم العثور على $gapCount فجوة صامتة · إزالة $removedSec ($beforeDur → $afterDur)',
+      );
+
+  // Proxy Editing Mode (v1.6.0)
+  String get sectionProxyEditing =>
+      _pick(en: 'PROXY EDITING', ckb: 'مۆدی پڕۆکسی', ar: 'وضع البروكسي');
+  String get proxyModeTitle =>
+      _pick(en: 'Proxy Mode (540p Preview)', ckb: 'مۆدی پڕۆکسی (پیشاندانی 540p)', ar: 'وضع البروكسي (معاينة 540p)');
+  String get proxyModeSubtitle => _pick(
+        en: 'Play lightweight editing proxies for smooth 4K scrubbing. Export always renders original full-resolution media.',
+        ckb: 'فایلە سووکەکان بۆ گەڕانی نەرم لەسەر 4K بەکاردێنێت. هەناردەکردن هەمیشە بە کوالێتی سەرەکی دەمێنێتەوە.',
+        ar: 'تشغيل نسخ خفيفة لتصفح سلس لملفات 4K. يتم التصدير دائمًا من الملفات الأصلية بالدقة الكاملة.',
+      );
+  String get autoProxyHighResTitle => _pick(
+        en: 'Auto-generate for 4K / >1080p videos',
+        ckb: 'دروستکردنی خۆکار بۆ ڤیدیۆی 4K / سەروو 1080p',
+        ar: 'توليد تلقائي لفيديوهات 4K / أعلى من 1080p',
+      );
+  String get autoProxyHighResSubtitle => _pick(
+        en: 'Automatically build editing proxies when importing high-res clips',
+        ckb: 'دروستکردنی پڕۆکسی بە خۆکار لە کاتی هاوردەکردنی ڤیدیۆی کوالێتی بەرز',
+        ar: 'إنشاء ملفات بروكسي تلقائيًا عند استيراد مقاطع عالية الدقة',
+      );
+  String get proxyPill => _pick(en: 'PROXY', ckb: 'پڕۆکسی', ar: 'بروكسي');
+  String proxyGenerating(int done, int total) => _pick(
+        en: 'PROXY $done/$total',
+        ckb: 'پڕۆکسی $done/$total',
+        ar: 'بروكسي $done/$total',
+      );
+  String get proxyTooltipOn => _pick(
+        en: 'Proxy Mode ON — Preview uses 540p proxies; Export always uses original media',
+        ckb: 'مۆدی پڕۆکسی چالاکە — پیشاندان بە 540p؛ هەناردەکردن هەمیشە بە کوالێتی سەرەکی',
+        ar: 'وضع البروكسي مفعّل — المعاينة بدقة 540p والتصدير دائمًا بالجودة الأصلية',
+      );
+  String get proxyTooltipOff => _pick(
+        en: 'Enable Proxy Mode for smoother 4K timeline playback',
+        ckb: 'چالاککردنی مۆدی پڕۆکسی بۆ لێدانی نەرمتری 4K',
+        ar: 'تفعيل وضع البروكسي لتشغيل أكثر سلاسة بدقة 4K',
+      );
 }
 
 extension CutkelLocalizationsContext on BuildContext {
