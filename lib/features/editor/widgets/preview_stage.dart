@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/constants/editor_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
+import '../../../domain/models/adjustment_clip.dart';
 import '../../../domain/models/clip_transform.dart';
 import '../../../domain/models/media_asset.dart';
 import '../../../domain/models/overlay_clip.dart';
@@ -79,6 +82,15 @@ class _PreviewStageState extends State<PreviewStage> {
   ];
 
   final GlobalKey _canvasKey = GlobalKey();
+  final BackdropKey _videoBackdropKey = BackdropKey();
+  static final ui.ImageFilter _identityImageFilter = ui.ImageFilter.matrix(
+    Float64List.fromList(<double>[
+      1, 0, 0, 0,
+      0, 1, 0, 0,
+      0, 0, 1, 0,
+      0, 0, 0, 1,
+    ]),
+  );
 
   // Live visual guide / pill feedback.
   bool _snapCenterX = false;
@@ -238,16 +250,24 @@ class _PreviewStageState extends State<PreviewStage> {
         break;
       }
     }
-    final nextKf = TransformKeyframe(
-      id: near?.id ?? 'tkf_${localMs}_${clip.keyframes.length}',
-      timeOffsetMs: near?.timeOffsetMs ?? localMs,
-      scale: (scale ?? ev.scale).clamp(0.1, 4.0),
-      positionX: (positionX ?? ev.positionX).clamp(0.05, 0.95),
-      positionY: (positionY ?? ev.positionY).clamp(0.05, 0.95),
-      rotationDeg: rotationDeg ?? ev.rotationDeg,
-      opacity: ev.opacity,
-      easing: near?.easing ?? KeyframeEasing.linear,
-    );
+    final nextKf = near != null
+        ? near.copyWith(
+            scale: (scale ?? ev.scale).clamp(0.1, 4.0),
+            positionX: (positionX ?? ev.positionX).clamp(0.05, 0.95),
+            positionY: (positionY ?? ev.positionY).clamp(0.05, 0.95),
+            rotationDeg: rotationDeg ?? ev.rotationDeg,
+            opacity: ev.opacity,
+          )
+        : TransformKeyframe(
+            id: 'tkf_${localMs}_${clip.keyframes.length}',
+            timeOffsetMs: localMs,
+            scale: (scale ?? ev.scale).clamp(0.1, 4.0),
+            positionX: (positionX ?? ev.positionX).clamp(0.05, 0.95),
+            positionY: (positionY ?? ev.positionY).clamp(0.05, 0.95),
+            rotationDeg: rotationDeg ?? ev.rotationDeg,
+            opacity: ev.opacity,
+            easing: KeyframeEasing.linear,
+          );
     final nextKfs = KeyframeEvaluator.upsert(clip.keyframes, nextKf);
     widget.controller.updateTextClip(
       clip.id,
@@ -287,16 +307,24 @@ class _PreviewStageState extends State<PreviewStage> {
     final nextRot = totalRotationDeg != null
         ? _normalizeDeg(totalRotationDeg - clip.transform.totalRotationDeg)
         : ev.rotationDeg;
-    final nextKf = TransformKeyframe(
-      id: near?.id ?? 'okf_${localMs}_${clip.keyframes.length}',
-      timeOffsetMs: near?.timeOffsetMs ?? localMs,
-      scale: (scale ?? ev.scale).clamp(0.1, 4.0),
-      positionX: (positionX ?? ev.positionX).clamp(0.0, 1.0),
-      positionY: (positionY ?? ev.positionY).clamp(0.0, 1.0),
-      rotationDeg: nextRot,
-      opacity: ev.opacity,
-      easing: near?.easing ?? KeyframeEasing.linear,
-    );
+    final nextKf = near != null
+        ? near.copyWith(
+            scale: (scale ?? ev.scale).clamp(0.1, 4.0),
+            positionX: (positionX ?? ev.positionX).clamp(0.0, 1.0),
+            positionY: (positionY ?? ev.positionY).clamp(0.0, 1.0),
+            rotationDeg: nextRot,
+            opacity: ev.opacity,
+          )
+        : TransformKeyframe(
+            id: 'okf_${localMs}_${clip.keyframes.length}',
+            timeOffsetMs: localMs,
+            scale: (scale ?? ev.scale).clamp(0.1, 4.0),
+            positionX: (positionX ?? ev.positionX).clamp(0.0, 1.0),
+            positionY: (positionY ?? ev.positionY).clamp(0.0, 1.0),
+            rotationDeg: nextRot,
+            opacity: ev.opacity,
+            easing: KeyframeEasing.linear,
+          );
     final nextKfs = KeyframeEvaluator.upsert(clip.keyframes, nextKf);
     widget.controller.updateOverlayClip(
       clip.id,
@@ -750,8 +778,177 @@ class _PreviewStageState extends State<PreviewStage> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: <Widget>[
-                                widget.previewEngine
-                                    .buildVideoSurface(fit: BoxFit.contain),
+                                // Video + Overlays stack wrapped by any active
+                                // Adjustment Layers (Color Grading / Vignette /
+                                // Deterministic Camera Shake) strictly below
+                                // top-level Text & Subtitles.
+                                ValueListenableBuilder<int>(
+                                  valueListenable:
+                                      widget.previewEngine.playheadMs,
+                                  builder: (context, ms, _) {
+                                    final frame =
+                                        TimelineOps.resolveAt(project, ms);
+                                    final needsVideoBackdropCapture =
+                                        frame.activeOverlays.any((o) {
+                                      if (o.clip.blendMode ==
+                                          OverlayBlendMode.normal) {
+                                        return false;
+                                      }
+                                      return project
+                                              .assetById(o.clip.assetId)
+                                              ?.type ==
+                                          MediaAssetType.video;
+                                    });
+
+                                    Widget compositedScene = BackdropGroup(
+                                      backdropKey: _videoBackdropKey,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: <Widget>[
+                                          widget.previewEngine
+                                              .buildVideoSurface(
+                                            fit: BoxFit.contain,
+                                          ),
+                                          if (needsVideoBackdropCapture)
+                                            Positioned.fill(
+                                              child: IgnorePointer(
+                                                child: BackdropFilter(
+                                                  backdropGroupKey:
+                                                      _videoBackdropKey,
+                                                  filter: _identityImageFilter,
+                                                  blendMode: BlendMode.srcOver,
+                                                  child:
+                                                      const SizedBox.expand(),
+                                                ),
+                                              ),
+                                            ),
+                                          Stack(
+                                            clipBehavior: Clip.none,
+                                            children: frame.activeOverlays
+                                                .map((activeOv) {
+                                              final clip = activeOv.clip;
+                                              final asset = project
+                                                  .assetById(clip.assetId);
+                                              if (asset == null) {
+                                                return const SizedBox.shrink();
+                                              }
+                                              final ref = SelectedClipRef(
+                                                track: TrackKind.overlay,
+                                                clipId: clip.id,
+                                              );
+                                              final selected =
+                                                  widget.editorState.selection ==
+                                                      ref;
+                                              final localOvMs =
+                                                  (ms - clip.timelineStartMs)
+                                                      .clamp(
+                                                0,
+                                                clip.timelineDurationMs,
+                                              );
+                                              final ovEv = clip
+                                                      .keyframes.isNotEmpty
+                                                  ? KeyframeEvaluator.evaluate(
+                                                      clip.keyframes,
+                                                      localOvMs,
+                                                      fallback:
+                                                          EvaluatedTransform(
+                                                        scale: 1.0,
+                                                        positionX:
+                                                            clip.positionX,
+                                                        positionY:
+                                                            clip.positionY,
+                                                        rotationDeg: 0.0,
+                                                        opacity: clip.opacity,
+                                                      ),
+                                                    )
+                                                  : null;
+                                              return _InteractivePipOverlay(
+                                                clip: clip,
+                                                asset: asset,
+                                                playheadMs: ms,
+                                                previewEngine:
+                                                    widget.previewEngine,
+                                                chromaProgram: _chromaProgram,
+                                                backdropKey: _videoBackdropKey,
+                                                identityFilter:
+                                                    _identityImageFilter,
+                                                canvasWidth: canvasW,
+                                                canvasHeight: canvasH,
+                                                selected: selected,
+                                                onTap: () => widget.controller
+                                                    .selectClip(ref),
+                                                onSelectedPointerDown: () {
+                                                  _pointerStartedOnSelectedClip =
+                                                      true;
+                                                },
+                                                onQuickMoveStart: () =>
+                                                    _onQuickMoveStart(
+                                                  ref,
+                                                  ovEv?.positionX ??
+                                                      clip.positionX,
+                                                  ovEv?.positionY ??
+                                                      clip.positionY,
+                                                ),
+                                                onQuickMoveDelta: (dx, dy) =>
+                                                    _onQuickMoveDelta(
+                                                  ref,
+                                                  dx,
+                                                  dy,
+                                                  canvasW,
+                                                  canvasH,
+                                                ),
+                                                onQuickMoveEnd: _onQuickMoveEnd,
+                                                onDelete: () {
+                                                  HapticFeedback.mediumImpact();
+                                                  widget.controller
+                                                      .deleteSelected();
+                                                },
+                                                onCornerHandleStart: (d) =>
+                                                    _beginCornerScaleRotate(
+                                                  ref,
+                                                  d,
+                                                  posX: ovEv?.positionX ??
+                                                      clip.positionX,
+                                                  posY: ovEv?.positionY ??
+                                                      clip.positionY,
+                                                  baseScaleOrFont:
+                                                      ovEv?.scale ?? clip.scale,
+                                                  baseRotDeg: clip.transform
+                                                          .totalRotationDeg +
+                                                      (ovEv?.rotationDeg ??
+                                                          0.0),
+                                                  hasKeyframes:
+                                                      clip.keyframes.isNotEmpty,
+                                                ),
+                                                onCornerHandleUpdate: (d) =>
+                                                    _updateCornerScaleRotate(
+                                                  ref,
+                                                  d,
+                                                ),
+                                                onCornerHandleEnd:
+                                                    _endCornerScaleRotate,
+                                              );
+                                            }).toList(),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+
+                                    for (final adj in frame.activeAdjustments) {
+                                      if (!adj.hasEffects) continue;
+                                      compositedScene =
+                                          _applyAdjustmentLayerPreview(
+                                        child: compositedScene,
+                                        clip: adj,
+                                        playheadMs: ms,
+                                        canvasW: canvasW,
+                                        canvasH: canvasH,
+                                      );
+                                    }
+
+                                    return compositedScene;
+                                  },
+                                ),
 
                                 // Empty or missing-media indicator
                                 ValueListenableBuilder<PreviewVisualState>(
@@ -805,106 +1002,6 @@ class _PreviewStageState extends State<PreviewStage> {
                                       );
                                     }
                                     return const SizedBox.shrink();
-                                  },
-                                ),
-
-                                // Picture-in-Picture Overlays
-                                ValueListenableBuilder<int>(
-                                  valueListenable:
-                                      widget.previewEngine.playheadMs,
-                                  builder: (context, ms, _) {
-                                    final frame =
-                                        TimelineOps.resolveAt(project, ms);
-                                    return Stack(
-                                      clipBehavior: Clip.none,
-                                      children:
-                                          frame.activeOverlays.map((activeOv) {
-                                        final clip = activeOv.clip;
-                                        final asset =
-                                            project.assetById(clip.assetId);
-                                        if (asset == null) {
-                                          return const SizedBox.shrink();
-                                        }
-                                        final ref = SelectedClipRef(
-                                          track: TrackKind.overlay,
-                                          clipId: clip.id,
-                                        );
-                                        final selected =
-                                            widget.editorState.selection == ref;
-                                        final localOvMs =
-                                            (ms - clip.timelineStartMs)
-                                                .clamp(0, clip.timelineDurationMs);
-                                        final ovEv = clip.keyframes.isNotEmpty
-                                            ? KeyframeEvaluator.evaluate(
-                                                clip.keyframes,
-                                                localOvMs,
-                                                fallback: EvaluatedTransform(
-                                                  scale: 1.0,
-                                                  positionX: clip.positionX,
-                                                  positionY: clip.positionY,
-                                                  rotationDeg: 0.0,
-                                                  opacity: clip.opacity,
-                                                ),
-                                              )
-                                            : null;
-                                        return _InteractivePipOverlay(
-                                          clip: clip,
-                                          asset: asset,
-                                          playheadMs: ms,
-                                          previewEngine: widget.previewEngine,
-                                          chromaProgram: _chromaProgram,
-                                          canvasWidth: canvasW,
-                                          canvasHeight: canvasH,
-                                          selected: selected,
-                                          onTap: () =>
-                                              widget.controller.selectClip(ref),
-                                          onSelectedPointerDown: () {
-                                            _pointerStartedOnSelectedClip =
-                                                true;
-                                          },
-                                          onQuickMoveStart: () =>
-                                              _onQuickMoveStart(
-                                            ref,
-                                            ovEv?.positionX ?? clip.positionX,
-                                            ovEv?.positionY ?? clip.positionY,
-                                          ),
-                                          onQuickMoveDelta: (dx, dy) =>
-                                              _onQuickMoveDelta(
-                                            ref,
-                                            dx,
-                                            dy,
-                                            canvasW,
-                                            canvasH,
-                                          ),
-                                          onQuickMoveEnd: _onQuickMoveEnd,
-                                          onDelete: () {
-                                            HapticFeedback.mediumImpact();
-                                            widget.controller.deleteSelected();
-                                          },
-                                          onCornerHandleStart: (d) =>
-                                              _beginCornerScaleRotate(
-                                            ref,
-                                            d,
-                                            posX: ovEv?.positionX ??
-                                                clip.positionX,
-                                            posY: ovEv?.positionY ??
-                                                clip.positionY,
-                                            baseScaleOrFont:
-                                                ovEv?.scale ?? clip.scale,
-                                            baseRotDeg: clip
-                                                    .transform
-                                                    .totalRotationDeg +
-                                                (ovEv?.rotationDeg ?? 0.0),
-                                            hasKeyframes:
-                                                clip.keyframes.isNotEmpty,
-                                          ),
-                                          onCornerHandleUpdate: (d) =>
-                                              _updateCornerScaleRotate(ref, d),
-                                          onCornerHandleEnd:
-                                              _endCornerScaleRotate,
-                                        );
-                                      }).toList(),
-                                    );
                                   },
                                 ),
 
@@ -1131,6 +1228,67 @@ class _PreviewStageState extends State<PreviewStage> {
         ],
       ),
     );
+  }
+
+  Widget _applyAdjustmentLayerPreview({
+    required Widget child,
+    required AdjustmentClip clip,
+    required int playheadMs,
+    required double canvasW,
+    required double canvasH,
+  }) {
+    var out = child;
+    final adj = clip.effectivePreviewColorAdjustments;
+    if (adj.hasColorMatrixAdjustments) {
+      out = ColorFiltered(
+        colorFilter: ColorFilter.matrix(adj.toColorMatrix()),
+        child: out,
+      );
+    }
+    if (adj.vignette >= 0.001) {
+      final vigAlpha = (adj.vignette * 0.78).clamp(0.0, 0.85);
+      out = Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          out,
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  radius: 0.85,
+                  stops: const <double>[0.42, 1.0],
+                  colors: <Color>[
+                    const Color(0x00000000),
+                    Color.fromRGBO(0, 0, 0, vigAlpha),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    if (clip.hasShake) {
+      final shake = clip.evaluateShakeAtTimelineMs(playheadMs);
+      if (!shake.isIdentity) {
+        out = ClipRect(
+          child: Transform.translate(
+            offset: Offset(
+              shake.offsetXNorm * canvasW,
+              shake.offsetYNorm * canvasH,
+            ),
+            child: Transform.rotate(
+              angle: shake.rotationRad,
+              child: Transform.scale(
+                scale: shake.overscanScale,
+                child: out,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    return out;
   }
 
   Widget _buildTransportBar(CutkelProject project) {
@@ -1395,6 +1553,91 @@ class _NormalizedCropClipper extends CustomClipper<Rect> {
       oldClipper.transform != transform;
 }
 
+/// Lightweight GPU/Skia render-object layer applying true [BlendMode]
+/// compositing (`saveLayer`) to a Picture-in-Picture overlay widget.
+class BlendModeLayer extends SingleChildRenderObjectWidget {
+  const BlendModeLayer({
+    super.key,
+    required this.blendMode,
+    this.opacity = 1.0,
+    super.child,
+  });
+
+  final BlendMode blendMode;
+  final double opacity;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return RenderBlendModeLayer(blendMode, opacity);
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant RenderBlendModeLayer renderObject,
+  ) {
+    renderObject
+      ..blendMode = blendMode
+      ..opacity = opacity;
+  }
+}
+
+class RenderBlendModeLayer extends RenderProxyBox {
+  RenderBlendModeLayer(this._blendMode, this._opacity);
+
+  BlendMode _blendMode;
+  double _opacity;
+
+  set blendMode(BlendMode value) {
+    if (_blendMode == value) return;
+    _blendMode = value;
+    markNeedsPaint();
+  }
+
+  set opacity(double value) {
+    if (_opacity == value) return;
+    _opacity = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null || _opacity <= 0.0) return;
+    final paint = Paint()
+      ..blendMode = _blendMode
+      ..color = Color.fromRGBO(255, 255, 255, _opacity.clamp(0.0, 1.0));
+    context.canvas.saveLayer(offset & size, paint);
+    context.paintChild(child!, offset);
+    context.canvas.restore();
+  }
+}
+
+BlendMode? _overlayToFlutterBlendMode(OverlayBlendMode mode) {
+  return switch (mode) {
+    OverlayBlendMode.normal => null,
+    OverlayBlendMode.screen => BlendMode.screen,
+    OverlayBlendMode.add => BlendMode.plus,
+    OverlayBlendMode.multiply => BlendMode.multiply,
+    OverlayBlendMode.overlay => BlendMode.overlay,
+    OverlayBlendMode.lighten => BlendMode.lighten,
+    OverlayBlendMode.darken => BlendMode.darken,
+  };
+}
+
+/// Dual blend mode when blending the cached video backdrop (`src`) over a
+/// composited [TextureLayer] overlay video (`dst`) via [BackdropFilter].
+BlendMode? _overlayToBackdropDualBlendMode(OverlayBlendMode mode) {
+  return switch (mode) {
+    OverlayBlendMode.normal => null,
+    OverlayBlendMode.screen => BlendMode.screen,
+    OverlayBlendMode.add => BlendMode.plus,
+    OverlayBlendMode.multiply => BlendMode.multiply,
+    OverlayBlendMode.overlay => BlendMode.hardLight,
+    OverlayBlendMode.lighten => BlendMode.lighten,
+    OverlayBlendMode.darken => BlendMode.darken,
+  };
+}
+
 class _InteractivePipOverlay extends StatelessWidget {
   const _InteractivePipOverlay({
     required this.clip,
@@ -1402,6 +1645,8 @@ class _InteractivePipOverlay extends StatelessWidget {
     required this.playheadMs,
     required this.previewEngine,
     required this.chromaProgram,
+    required this.backdropKey,
+    required this.identityFilter,
     required this.canvasWidth,
     required this.canvasHeight,
     required this.selected,
@@ -1423,6 +1668,8 @@ class _InteractivePipOverlay extends StatelessWidget {
   final int playheadMs;
   final PreviewEngine previewEngine;
   final ui.FragmentProgram? chromaProgram;
+  final BackdropKey backdropKey;
+  final ui.ImageFilter identityFilter;
   final double canvasWidth;
   final double canvasHeight;
   final bool selected;
@@ -1548,12 +1795,59 @@ class _InteractivePipOverlay extends StatelessWidget {
         // Graceful fallback if shader invocation fails on an older GPU.
       }
     }
-    if (clip.hasCornerMask) {
-      final radiusPx = math.min(pipW, pipH) * clip.cornerRadiusRatio;
-      media = ClipRRect(
-        borderRadius: BorderRadius.circular(radiusPx),
-        child: media,
+    final radiusPx =
+        clip.hasCornerMask ? math.min(pipW, pipH) * clip.cornerRadiusRatio : 0.0;
+    final flutterBlend = _overlayToFlutterBlendMode(clip.blendMode);
+
+    Widget compositedMedia;
+    if (flutterBlend != null && asset.type == MediaAssetType.video) {
+      // Video overlays paint a composited TextureLayer, so blend the cached
+      // underlying video backdrop over the clipped overlay surface via GPU
+      // BackdropFilter using the exact dual blend mode.
+      final dualMode = _overlayToBackdropDualBlendMode(clip.blendMode)!;
+      Widget blendedStack = Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          media,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: BackdropFilter(
+                backdropGroupKey: backdropKey,
+                filter: identityFilter,
+                blendMode: dualMode,
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ],
       );
+      blendedStack = radiusPx > 0
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(radiusPx),
+              child: blendedStack,
+            )
+          : ClipRect(child: blendedStack);
+      compositedMedia = Opacity(
+        opacity: effectiveOpacity,
+        child: blendedStack,
+      );
+    } else {
+      if (radiusPx > 0) {
+        media = ClipRRect(
+          borderRadius: BorderRadius.circular(radiusPx),
+          child: media,
+        );
+      }
+      compositedMedia = flutterBlend != null
+          ? BlendModeLayer(
+              blendMode: flutterBlend,
+              opacity: effectiveOpacity,
+              child: media,
+            )
+          : Opacity(
+              opacity: effectiveOpacity,
+              child: media,
+            );
     }
 
     final innerBox = Container(
@@ -1562,10 +1856,7 @@ class _InteractivePipOverlay extends StatelessWidget {
             ? Border.all(color: AppTheme.accent, width: 1.5)
             : null,
       ),
-      child: Opacity(
-        opacity: effectiveOpacity,
-        child: media,
-      ),
+      child: compositedMedia,
     );
 
     final interactiveInner = selected

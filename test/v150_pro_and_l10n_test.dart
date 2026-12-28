@@ -132,6 +132,7 @@ class _FakeProController extends EditorSessionController {
     double? positionY,
     double? scale,
     double? opacity,
+    OverlayBlendMode? blendMode,
     bool? chromaKeyEnabled,
     int? chromaKeyColorArgb,
     double? chromaKeySimilarity,

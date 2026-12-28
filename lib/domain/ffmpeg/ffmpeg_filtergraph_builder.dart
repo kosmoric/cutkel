@@ -4,9 +4,11 @@ import 'dart:math' as math;
 import '../../core/errors/cutkel_exception.dart';
 import '../../core/utils/atempo_chain.dart';
 import '../../core/utils/timecode_formatter.dart';
+import '../models/adjustment_clip.dart';
 import '../models/canvas_background.dart';
 import '../models/export_settings.dart';
 import '../models/media_asset.dart';
+import '../models/overlay_clip.dart';
 import '../models/project.dart';
 import '../models/text_clip.dart';
 import '../models/transform_keyframe.dart';
@@ -650,6 +652,10 @@ abstract final class FfmpegFiltergraphBuilder {
         prePostLabel = chainParts.toString();
       }
 
+      final String xExpr;
+      final String yExpr;
+      final bool useFrameEval;
+
       if (hasKfs) {
         final animFilters = _buildKeyframeOverlayModifiers(
           keyframes: pip.keyframes,
@@ -680,12 +686,9 @@ abstract final class FfmpegFiltergraphBuilder {
           clipStartSec: startSecNum,
           timeVar: 't',
         );
-        filters.add(
-          '[$currentVideoLabel][$pipLabel]'
-          "overlay=x='($width*($pxExpr))-w/2':y='($height*($pyExpr))-h/2':"
-          "eval=frame:eof_action=pass:enable='between(t,$startSec,$endSec)'"
-          '[$nextLabel]',
-        );
+        xExpr = '($width*($pxExpr))-w/2';
+        yExpr = '($height*($pyExpr))-h/2';
+        useFrameEval = true;
       } else {
         if (maskOverlay != null) {
           final opChain = pip.opacity < 0.999
@@ -700,13 +703,147 @@ abstract final class FfmpegFiltergraphBuilder {
         }
         final xPos = _formatNumber(width * pip.positionX);
         final yPos = _formatNumber(height * pip.positionY);
+        xExpr = '$xPos-w/2';
+        yExpr = '$yPos-h/2';
+        useFrameEval = false;
+      }
+
+      final blendFfmpeg = pip.blendMode.ffmpegMode;
+      final evalArg = useFrameEval ? ':eval=frame' : '';
+      if (blendFfmpeg == null) {
         filters.add(
           '[$currentVideoLabel][$pipLabel]'
-          "overlay=x='$xPos-w/2':y='$yPos-h/2':eof_action=pass:enable='between(t,$startSec,$endSec)'"
+          "overlay=x='$xExpr':y='$yExpr'$evalArg:"
+          "eof_action=pass:enable='between(t,$startSec,$endSec)'"
           '[$nextLabel]',
+        );
+      } else {
+        // Alpha-preserving, canvas-safe GPU-equivalent blend compositing:
+        // 1. Place transformed/keyframed RGBA overlay onto a full-canvas
+        //    transparent timeline frame so outer canvas alpha stays 0.
+        // 2. Blend full RGB canvas against the base stream using `blend`.
+        // 3. Re-attach the exact overlay alpha (bounds + corner mask + chroma
+        //    key + opacity) via `alphamerge` and composite over the untouched
+        //    base frame so non-overlapping pixels are NEVER darkened/corrupted.
+        filters.add(
+          '[$currentVideoLabel]format=gbrp,split=2[bOrig$ovIdx][bBlend$ovIdx]',
+        );
+        filters.add(
+          'color=c=black@0.0:s=${width}x$height:r=$fps:d=$totalSec,'
+          'format=rgba[ovBg$ovIdx]',
+        );
+        filters.add(
+          '[ovBg$ovIdx][$pipLabel]'
+          "overlay=x='$xExpr':y='$yExpr'$evalArg:"
+          "eof_action=pass:enable='between(t,$startSec,$endSec)',"
+          'format=rgba,split=2[ovRgbIn$ovIdx][ovAlpIn$ovIdx]',
+        );
+        filters.add('[ovAlpIn$ovIdx]alphaextract[ovAlpha$ovIdx]');
+        filters.add('[ovRgbIn$ovIdx]format=gbrp[ovRgb$ovIdx]');
+        filters.add(
+          '[bBlend$ovIdx][ovRgb$ovIdx]'
+          'blend=all_mode=$blendFfmpeg:shortest=1,format=rgba[ovBlended$ovIdx]',
+        );
+        filters.add(
+          '[ovBlended$ovIdx][ovAlpha$ovIdx]alphamerge[ovMasked$ovIdx]',
+        );
+        filters.add('[bOrig$ovIdx]format=rgba[bOrigRgba$ovIdx]');
+        filters.add(
+          '[bOrigRgba$ovIdx][ovMasked$ovIdx]'
+          "overlay=0:0:eof_action=pass:enable='between(t,$startSec,$endSec)',"
+          'format=yuv420p[$nextLabel]',
         );
       }
       currentVideoLabel = nextLabel;
+    }
+
+    // 4.5. Adjustment Layers (global Color Grading / LUT / Vignette / Sharpen
+    // + deterministic sinusoidal Camera Shake applied over composited Video +
+    // Overlays, strictly below top-level Text & Subtitles).
+    var adjIdx = 0;
+    for (final adj in project.adjustmentClips) {
+      if (!adj.hasEffects) continue;
+      if (adj.timelineStartMs >= totalDurationMs) continue;
+      if (adj.durationMs <= 0) continue;
+
+      final startMs = adj.timelineStartMs < 0 ? 0 : adj.timelineStartMs;
+      final clampedEndMs =
+          adj.timelineEndMs > totalDurationMs ? totalDurationMs : adj.timelineEndMs;
+      if (clampedEndMs <= startMs) continue;
+
+      final startSec = TimecodeFormatter.formatFfmpegSeconds(startMs);
+      final endSec = TimecodeFormatter.formatFfmpegSeconds(clampedEndMs);
+
+      if (adj.hasColorGrading) {
+        final colorFrag = adj.colorAdjustments.toFfmpegFilter();
+        if (colorFrag.isNotEmpty) {
+          final colOut = 'vac$adjIdx';
+          final opSuffix = adj.opacity < 0.999
+              ? ',colorchannelmixer=aa=${_formatNumber(adj.opacity)}'
+              : '';
+          filters.add(
+            '[$currentVideoLabel]split=2[aco$adjIdx][acp$adjIdx]',
+          );
+          filters.add(
+            '[acp$adjIdx]$colorFrag,format=rgba$opSuffix[acfx$adjIdx]',
+          );
+          filters.add(
+            '[aco$adjIdx][acfx$adjIdx]'
+            "overlay=0:0:eof_action=pass:enable='between(t,$startSec,$endSec)',"
+            'format=yuv420p[$colOut]',
+          );
+          currentVideoLabel = colOut;
+        }
+      }
+
+      if (adj.hasShake) {
+        final shkOut = 'vas$adjIdx';
+        final overscan = adj.overscanScale;
+        final rawOsW = ((width * overscan) / 2.0).ceil() * 2;
+        final rawOsH = ((height * overscan) / 2.0).ceil() * 2;
+        final osW = math.max(width + 4, rawOsW);
+        final osH = math.max(height + 4, rawOsH);
+        final freq = _formatNumber(adj.clampedFrequencyHz);
+        final ampX = _formatNumber(
+          AdjustmentClip.maxTranslationNorm *
+              adj.effectiveShakeIntensity *
+              width,
+        );
+        final ampY = _formatNumber(
+          AdjustmentClip.maxTranslationNorm *
+              adj.effectiveShakeIntensity *
+              height,
+        );
+        final shakeStages = <String>['scale=$osW:$osH'];
+        if (adj.effectiveShakeRotationDeg > 0.01) {
+          final rotAmp =
+              _formatNumber(adj.effectiveShakeRotationDeg * math.pi / 180.0);
+          shakeStages.add(
+            "rotate='($rotAmp)*(0.7*sin(2*PI*$freq*0.83*t+0.7)+0.3*cos(2*PI*$freq*1.61*t))':"
+            'ow=iw:oh=ih:fillcolor=black',
+          );
+        }
+        shakeStages.add(
+          "crop=w=$width:h=$height:"
+          "x='clip((iw-$width)/2-($ampX)*(0.65*sin(2*PI*$freq*t)+0.35*sin(2*PI*$freq*1.73*t+1.1)),0,iw-$width)':"
+          "y='clip((ih-$height)/2-($ampY)*(0.65*cos(2*PI*$freq*1.19*t+0.5)+0.35*sin(2*PI*$freq*2.11*t+2.3)),0,ih-$height)'",
+        );
+
+        filters.add(
+          '[$currentVideoLabel]split=2[aso$adjIdx][asp$adjIdx]',
+        );
+        filters.add(
+          '[asp$adjIdx]${shakeStages.join(',')}[asfx$adjIdx]',
+        );
+        filters.add(
+          '[aso$adjIdx][asfx$adjIdx]'
+          "overlay=0:0:eof_action=pass:enable='between(t,$startSec,$endSec)',"
+          'format=yuv420p[$shkOut]',
+        );
+        currentVideoLabel = shkOut;
+      }
+
+      adjIdx++;
     }
 
     // 5. Rasterized transparent PNG text overlays (top-most visual layer).
@@ -1095,6 +1232,8 @@ abstract final class FfmpegFiltergraphBuilder {
           fallbackValue: fallbackOpacity,
           clipStartSec: clipStartSec,
           timeVar: 'T',
+          clampMin: 0.0,
+          clampMax: 1.0,
         );
         stages.add(
           "geq=lum='p(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*($opExpr)'",
@@ -1109,6 +1248,8 @@ abstract final class FfmpegFiltergraphBuilder {
         fallbackValue: fallbackScale,
         clipStartSec: clipStartSec,
         timeVar: timeVar,
+        clampMin: 0.05,
+        clampMax: 6.0,
       );
       stages.add(
         "scale=w='max(16,trunc(iw*($scaleExpr)/2)*2)':"

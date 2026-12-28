@@ -3,6 +3,32 @@ import 'clip_transform.dart';
 import 'color_adjustments.dart';
 import 'transform_keyframe.dart';
 
+/// Real-time & FFmpeg compositing blend modes for Picture-in-Picture overlays.
+enum OverlayBlendMode {
+  normal(label: 'Normal', ffmpegMode: null),
+  screen(label: 'Screen', ffmpegMode: 'screen'),
+  add(label: 'Add', ffmpegMode: 'addition'),
+  multiply(label: 'Multiply', ffmpegMode: 'multiply'),
+  overlay(label: 'Overlay', ffmpegMode: 'overlay'),
+  lighten(label: 'Lighten', ffmpegMode: 'lighten'),
+  darken(label: 'Darken', ffmpegMode: 'darken');
+
+  const OverlayBlendMode({
+    required this.label,
+    required this.ffmpegMode,
+  });
+
+  final String label;
+  final String? ffmpegMode;
+
+  static OverlayBlendMode fromName(String? name) {
+    for (final mode in values) {
+      if (mode.name == name) return mode;
+    }
+    return OverlayBlendMode.normal;
+  }
+}
+
 /// Secondary Picture-in-Picture video or image overlay clip placed freely
 /// above the main Video track (below Text overlays).
 class OverlayClip {
@@ -17,6 +43,7 @@ class OverlayClip {
     this.positionY = 0.24,
     this.scale = 0.34,
     this.opacity = 1.0,
+    this.blendMode = OverlayBlendMode.normal,
     this.chromaKeyEnabled = false,
     this.chromaKeyColorArgb = 0xFF00FF00,
     this.chromaKeySimilarity = 0.18,
@@ -43,6 +70,9 @@ class OverlayClip {
 
   /// Opacity (`0.0..1.0`).
   final double opacity;
+
+  /// Compositing blend mode (`normal`, `screen`, `add`, `multiply`, etc.).
+  final OverlayBlendMode blendMode;
 
   /// Offline Chroma Key color-removal settings (Green / Blue / Black / custom).
   final bool chromaKeyEnabled;
@@ -92,6 +122,7 @@ class OverlayClip {
     double? positionY,
     double? scale,
     double? opacity,
+    OverlayBlendMode? blendMode,
     bool? chromaKeyEnabled,
     int? chromaKeyColorArgb,
     double? chromaKeySimilarity,
@@ -112,6 +143,7 @@ class OverlayClip {
       positionY: (positionY ?? this.positionY).clamp(0.05, 0.95),
       scale: (scale ?? this.scale).clamp(0.1, 1.0),
       opacity: (opacity ?? this.opacity).clamp(0.0, 1.0),
+      blendMode: blendMode ?? this.blendMode,
       chromaKeyEnabled: chromaKeyEnabled ?? this.chromaKeyEnabled,
       chromaKeyColorArgb: chromaKeyColorArgb ?? this.chromaKeyColorArgb,
       chromaKeySimilarity:
@@ -137,6 +169,7 @@ class OverlayClip {
         'positionY': positionY,
         'scale': scale,
         'opacity': opacity,
+        if (blendMode != OverlayBlendMode.normal) 'blendMode': blendMode.name,
         'chromaKeyEnabled': chromaKeyEnabled,
         'chromaKeyColorArgb': chromaKeyColorArgb,
         'chromaKeySimilarity': chromaKeySimilarity,
@@ -162,6 +195,7 @@ class OverlayClip {
             ((json['positionY'] as num?)?.toDouble() ?? 0.24).clamp(0.05, 0.95),
         scale: ((json['scale'] as num?)?.toDouble() ?? 0.34).clamp(0.1, 1.0),
         opacity: ((json['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0),
+        blendMode: OverlayBlendMode.fromName(json['blendMode'] as String?),
         chromaKeyEnabled: json['chromaKeyEnabled'] as bool? ?? false,
         chromaKeyColorArgb:
             (json['chromaKeyColorArgb'] as num?)?.toInt() ?? 0xFF00FF00,

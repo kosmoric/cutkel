@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/constants/editor_constants.dart';
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
 import '../../../domain/models/media_asset.dart';
@@ -93,32 +94,49 @@ class _MediaBinPanelState extends State<MediaBinPanel> {
         ),
         Padding(
           padding: const EdgeInsets.all(14),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: widget.editorState.isImporting
-                  ? null
-                  : () => widget.controller.importMedia(
-                        filter: MediaImportFilter.all,
-                        autoAddToTimeline: false,
-                        playheadMs: widget.currentPlayheadMs(),
-                      ),
-              icon: widget.editorState.isImporting
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: AppTheme.onAccent,
-                      ),
-                    )
-                  : const Icon(Icons.add, size: 17),
-              label: Text(
-                widget.editorState.isImporting
-                    ? 'Importing...'
-                    : 'Import Local Media',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              FilledButton.icon(
+                onPressed: widget.editorState.isImporting
+                    ? null
+                    : () => widget.controller.importMedia(
+                          filter: MediaImportFilter.all,
+                          autoAddToTimeline: false,
+                          playheadMs: widget.currentPlayheadMs(),
+                        ),
+                icon: widget.editorState.isImporting
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppTheme.onAccent,
+                        ),
+                      )
+                    : const Icon(Icons.add, size: 17),
+                label: Text(
+                  widget.editorState.isImporting
+                      ? 'Importing...'
+                      : 'Import Local Media',
+                ),
               ),
-            ),
+              if (!widget.fullWidth) ...<Widget>[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => widget.controller.addAdjustmentLayer(
+                    atMs: widget.currentPlayheadMs(),
+                  ),
+                  icon: const Icon(Icons.auto_fix_high_outlined, size: 15),
+                  label: Text(
+                    context.l10n.edAddAdjustmentLayer,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         Expanded(

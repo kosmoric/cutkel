@@ -320,195 +320,327 @@ class MediaKitPreviewEngine implements PreviewEngine {
     return ValueListenableBuilder<PreviewVisualState>(
       valueListenable: visualState,
       builder: (context, state, _) {
-        final showImage = state.imagePath != null;
-
-        // Background layer matching project CanvasBackgroundMode.
-        Widget backgroundLayer;
-        switch (state.canvasBackground) {
-          case CanvasBackgroundMode.solidBlack:
-            backgroundLayer = const ColoredBox(color: Color(0xFF000000));
-          case CanvasBackgroundMode.solidWhite:
-            backgroundLayer = const ColoredBox(color: Color(0xFFFFFFFF));
-          case CanvasBackgroundMode.blurredVideo:
-            backgroundLayer = state.hasContent && !state.isMissingMedia
-                ? ImageFiltered(
-                    imageFilter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                    child: Transform.scale(
-                      scale: 1.15,
-                      child: showImage
-                          ? Image.file(
-                              File(state.imagePath!),
-                              fit: BoxFit.cover,
-                              gaplessPlayback: true,
-                              errorBuilder: (_, _, _) =>
-                                  const ColoredBox(color: Color(0xFF000000)),
-                            )
-                          : Video(
-                              controller:
-                                  _videoSlots[state.activeSlotIndex].controller,
-                              fit: BoxFit.cover,
-                              controls: NoVideoControls,
-                              wakelock: false,
-                              fill: const Color(0xFF000000),
-                            ),
-                    ),
-                  )
-                : const ColoredBox(color: Color(0xFF000000));
+        if (state.isDualTransition) {
+          return _buildDualTransitionSurface(state, fit);
         }
 
-        // Foreground media layer.
-        Widget fg = Stack(
+        final primaryLayer = PreviewLayerState(
+          imagePath: state.imagePath,
+          slotIndex: state.activeSlotIndex,
+          isMissingMedia: state.isMissingMedia,
+          hasContent: state.hasContent,
+          colorAdjustments: state.colorAdjustments,
+          clipTransform: state.clipTransform,
+          evaluatedTransform: state.evaluatedTransform,
+        );
+
+        final showImage = state.imagePath != null;
+        final standbyIndex = 1 - state.activeSlotIndex;
+
+        return Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            for (final slot in _videoSlots)
+            // Keep standby video slot warm offstage for instant cut/transition handoff.
+            Offstage(
+              offstage: true,
+              child: Video(
+                key: ValueKey<String>('video_slot_$standbyIndex'),
+                controller: _videoSlots[standbyIndex].controller,
+                fit: fit,
+                controls: NoVideoControls,
+                wakelock: false,
+                fill: Colors.transparent,
+              ),
+            ),
+            if (showImage || !state.hasContent || state.isMissingMedia)
               Offstage(
-                offstage: showImage ||
-                    !state.hasContent ||
-                    state.isMissingMedia ||
-                    state.activeSlotIndex != slot.index,
+                offstage: true,
                 child: Video(
-                  controller: slot.controller,
+                  key: ValueKey<String>('video_slot_${state.activeSlotIndex}'),
+                  controller: _videoSlots[state.activeSlotIndex].controller,
                   fit: fit,
                   controls: NoVideoControls,
                   wakelock: false,
                   fill: Colors.transparent,
                 ),
               ),
-            if (showImage && !state.isMissingMedia)
-              Image.file(
-                File(state.imagePath!),
-                fit: fit,
-                gaplessPlayback: true,
-                errorBuilder: (context, error, stack) =>
-                    const SizedBox.shrink(),
-              ),
-          ],
-        );
-
-        // Apply per-clip crop, flip H/V, and rotation.
-        final ct = state.clipTransform;
-        if (ct.hasCrop) {
-          fg = ClipRect(
-            clipper: _NormalizedCropClipper(ct),
-            child: fg,
-          );
-        }
-        if (ct.flipHorizontal || ct.flipVertical) {
-          fg = Transform.scale(
-            scaleX: ct.flipHorizontal ? -1.0 : 1.0,
-            scaleY: ct.flipVertical ? -1.0 : 1.0,
-            child: fg,
-          );
-        }
-        if (ct.totalRotationDeg.abs() >= 0.05) {
-          fg = Transform.rotate(
-            angle: ct.totalRotationDeg * math.pi / 180.0,
-            child: fg,
-          );
-        }
-
-        // Live 60 fps color adjustment matrix + optional radial vignette overlay.
-        if (state.colorAdjustments.hasColorMatrixAdjustments) {
-          fg = ColorFiltered(
-            colorFilter:
-                ColorFilter.matrix(state.colorAdjustments.toColorMatrix()),
-            child: fg,
-          );
-        }
-        if (state.colorAdjustments.vignette >= 0.001) {
-          final vigAlpha =
-              (state.colorAdjustments.vignette * 0.78).clamp(0.0, 0.85);
-          fg = Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              fg,
-              IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      radius: 0.85,
-                      stops: const <double>[0.42, 1.0],
-                      colors: <Color>[
-                        const Color(0x00000000),
-                        Color.fromRGBO(0, 0, 0, vigAlpha),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-        }
-
-        // Live keyframed transform & opacity.
-        final kf = state.evaluatedTransform;
-        if (!kf.isIdentity) {
-          fg = LayoutBuilder(
-            builder: (context, constraints) {
-              final dx = (kf.positionX - 0.5) * constraints.maxWidth;
-              final dy = (kf.positionY - 0.5) * constraints.maxHeight;
-              return Opacity(
-                opacity: kf.opacity.clamp(0.0, 1.0),
-                child: Transform.translate(
-                  offset: Offset(dx, dy),
-                  child: Transform.rotate(
-                    angle: kf.rotationDeg * math.pi / 180.0,
-                    child: Transform.scale(
-                      scale: kf.scale.clamp(0.1, 4.0),
-                      child: fg,
-                    ),
-                  ),
-                ),
-              );
-            },
-          );
-        }
-
-        // Live transition visual feedback at clip boundaries.
-        final t = state.transitionProgress.clamp(0.0, 1.0);
-        switch (state.transitionType) {
-          case TransitionType.none:
-            break;
-          case TransitionType.crossfade:
-            final opacity =
-                (t < 0.5 ? 1.0 - (t * 2) : (t - 0.5) * 2).clamp(0.08, 1.0);
-            fg = Opacity(opacity: opacity, child: fg);
-          case TransitionType.fadeToBlack:
-            final blackAlpha =
-                (t < 0.5 ? t * 2.0 : (1.0 - t) * 2.0).clamp(0.0, 1.0);
-            fg = Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                fg,
-                IgnorePointer(
-                  child: ColoredBox(
-                    color: Color.fromRGBO(0, 0, 0, blackAlpha),
-                  ),
-                ),
-              ],
-            );
-          case TransitionType.slideLeft:
-            final dx = t < 0.5 ? -t * 0.45 : (1.0 - t) * 0.45;
-            fg = FractionalTranslation(
-              translation: Offset(dx, 0),
-              child: fg,
-            );
-          case TransitionType.slideRight:
-            final dx = t < 0.5 ? t * 0.45 : -(1.0 - t) * 0.45;
-            fg = FractionalTranslation(
-              translation: Offset(dx, 0),
-              child: fg,
-            );
-        }
-
-        return Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            backgroundLayer,
-            fg,
+            _buildComposedLayer(
+              layer: primaryLayer,
+              bgMode: state.canvasBackground,
+              fit: fit,
+            ),
           ],
         );
       },
+    );
+  }
+
+  Widget _buildDualTransitionSurface(PreviewVisualState state, BoxFit fit) {
+    final fromLayer = state.transitionFromLayer!;
+    final toLayer = state.transitionToLayer!;
+    final t = state.transitionProgress.clamp(0.0, 1.0);
+
+    final fromWidget = _buildComposedLayer(
+      layer: fromLayer,
+      bgMode: state.canvasBackground,
+      fit: fit,
+    );
+    final toWidget = _buildComposedLayer(
+      layer: toLayer,
+      bgMode: state.canvasBackground,
+      fit: fit,
+    );
+
+    final activeVideoSlots = <int>{
+      if (fromLayer.hasContent &&
+          !fromLayer.isMissingMedia &&
+          fromLayer.imagePath == null)
+        fromLayer.slotIndex,
+      if (toLayer.hasContent &&
+          !toLayer.isMissingMedia &&
+          toLayer.imagePath == null)
+        toLayer.slotIndex,
+    };
+
+    Widget composite;
+    switch (state.transitionType) {
+      case TransitionType.none:
+        composite = t < 0.5 ? fromWidget : toWidget;
+      case TransitionType.crossfade:
+        // Exact linear cross-dissolve `(1 - t) * A + t * B` matching FFmpeg
+        // `xfade=transition=fade` with zero background brightness dip.
+        composite = Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            fromWidget,
+            Opacity(opacity: t, child: toWidget),
+          ],
+        );
+      case TransitionType.slideLeft:
+        composite = ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              FractionalTranslation(
+                translation: Offset(-t, 0),
+                child: fromWidget,
+              ),
+              FractionalTranslation(
+                translation: Offset(1.0 - t, 0),
+                child: toWidget,
+              ),
+            ],
+          ),
+        );
+      case TransitionType.slideRight:
+        composite = ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              FractionalTranslation(
+                translation: Offset(t, 0),
+                child: fromWidget,
+              ),
+              FractionalTranslation(
+                translation: Offset(t - 1.0, 0),
+                child: toWidget,
+              ),
+            ],
+          ),
+        );
+      case TransitionType.fadeToBlack:
+        final blackAlpha =
+            (t < 0.5 ? t * 2.0 : (1.0 - t) * 2.0).clamp(0.0, 1.0);
+        composite = Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Offstage(offstage: t >= 0.5, child: fromWidget),
+            Offstage(offstage: t < 0.5, child: toWidget),
+            IgnorePointer(
+              child: ColoredBox(
+                color: Color.fromRGBO(0, 0, 0, blackAlpha),
+              ),
+            ),
+          ],
+        );
+      case TransitionType.fadeToWhite:
+        final whiteAlpha =
+            (t < 0.5 ? t * 2.0 : (1.0 - t) * 2.0).clamp(0.0, 1.0);
+        composite = Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Offstage(offstage: t >= 0.5, child: fromWidget),
+            Offstage(offstage: t < 0.5, child: toWidget),
+            IgnorePointer(
+              child: ColoredBox(
+                color: Color.fromRGBO(255, 255, 255, whiteAlpha),
+              ),
+            ),
+          ],
+        );
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        for (final slot in _videoSlots)
+          if (!activeVideoSlots.contains(slot.index))
+            Offstage(
+              offstage: true,
+              child: Video(
+                key: ValueKey<String>('video_slot_${slot.index}'),
+                controller: slot.controller,
+                fit: fit,
+                controls: NoVideoControls,
+                wakelock: false,
+                fill: Colors.transparent,
+              ),
+            ),
+        composite,
+      ],
+    );
+  }
+
+  Widget _buildComposedLayer({
+    required PreviewLayerState layer,
+    required CanvasBackgroundMode bgMode,
+    required BoxFit fit,
+  }) {
+    final showImage = layer.imagePath != null;
+
+    Widget backgroundLayer;
+    switch (bgMode) {
+      case CanvasBackgroundMode.solidBlack:
+        backgroundLayer = const ColoredBox(color: Color(0xFF000000));
+      case CanvasBackgroundMode.solidWhite:
+        backgroundLayer = const ColoredBox(color: Color(0xFFFFFFFF));
+      case CanvasBackgroundMode.blurredVideo:
+        backgroundLayer = layer.hasContent && !layer.isMissingMedia
+            ? ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                child: Transform.scale(
+                  scale: 1.15,
+                  child: showImage
+                      ? Image.file(
+                          File(layer.imagePath!),
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, _, _) =>
+                              const ColoredBox(color: Color(0xFF000000)),
+                        )
+                      : Video(
+                          controller: _videoSlots[layer.slotIndex].controller,
+                          fit: BoxFit.cover,
+                          controls: NoVideoControls,
+                          wakelock: false,
+                          fill: const Color(0xFF000000),
+                        ),
+                ),
+              )
+            : const ColoredBox(color: Color(0xFF000000));
+    }
+
+    Widget fg;
+    if (!layer.hasContent || layer.isMissingMedia) {
+      fg = const SizedBox.shrink();
+    } else if (showImage) {
+      fg = Image.file(
+        File(layer.imagePath!),
+        fit: fit,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+      );
+    } else {
+      fg = Video(
+        key: ValueKey<String>('video_slot_${layer.slotIndex}'),
+        controller: _videoSlots[layer.slotIndex].controller,
+        fit: fit,
+        controls: NoVideoControls,
+        wakelock: false,
+        fill: Colors.transparent,
+      );
+    }
+
+    final ct = layer.clipTransform;
+    if (ct.hasCrop) {
+      fg = ClipRect(
+        clipper: _NormalizedCropClipper(ct),
+        child: fg,
+      );
+    }
+    if (ct.flipHorizontal || ct.flipVertical) {
+      fg = Transform.scale(
+        scaleX: ct.flipHorizontal ? -1.0 : 1.0,
+        scaleY: ct.flipVertical ? -1.0 : 1.0,
+        child: fg,
+      );
+    }
+    if (ct.totalRotationDeg.abs() >= 0.05) {
+      fg = Transform.rotate(
+        angle: ct.totalRotationDeg * math.pi / 180.0,
+        child: fg,
+      );
+    }
+
+    if (layer.colorAdjustments.hasColorMatrixAdjustments) {
+      fg = ColorFiltered(
+        colorFilter: ColorFilter.matrix(layer.colorAdjustments.toColorMatrix()),
+        child: fg,
+      );
+    }
+    if (layer.colorAdjustments.vignette >= 0.001) {
+      final vigAlpha = (layer.colorAdjustments.vignette * 0.78).clamp(0.0, 0.85);
+      fg = Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          fg,
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  radius: 0.85,
+                  stops: const <double>[0.42, 1.0],
+                  colors: <Color>[
+                    const Color(0x00000000),
+                    Color.fromRGBO(0, 0, 0, vigAlpha),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final kf = layer.evaluatedTransform;
+    if (!kf.isIdentity) {
+      fg = LayoutBuilder(
+        builder: (context, constraints) {
+          final dx = (kf.positionX - 0.5) * constraints.maxWidth;
+          final dy = (kf.positionY - 0.5) * constraints.maxHeight;
+          return Opacity(
+            opacity: kf.opacity.clamp(0.0, 1.0),
+            child: Transform.translate(
+              offset: Offset(dx, dy),
+              child: Transform.rotate(
+                angle: kf.rotationDeg * math.pi / 180.0,
+                child: Transform.scale(
+                  scale: kf.scale.clamp(0.05, 6.0),
+                  child: fg,
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        backgroundLayer,
+        fg,
+      ],
     );
   }
 
@@ -727,7 +859,52 @@ class MediaKitPreviewEngine implements PreviewEngine {
       final videoSlot = frame.videoSlot;
       final trans = frame.activeTransition;
 
-      if (videoSlot == null) {
+      if (trans != null && trans.type != TransitionType.none) {
+        // Simultaneous dual-slot A -> B transition playback & compositing.
+        final fromSlot = trans.fromSlot;
+        final toSlot = trans.toSlot;
+        final fromIdx = _resolveTransitionFromSlotIndex(
+          fromSlot.clip.id,
+          toSlot.clip.id,
+        );
+        final toIdx = 1 - fromIdx;
+
+        final fromLayer = await _syncSingleVideoSlot(
+          project: project,
+          videoSlot: fromSlot,
+          timelineMs: timelineMs,
+          slotIndex: fromIdx,
+          forceSeek: forceSeek,
+          allowPlay: allowPlay,
+          audioMixWeight: (1.0 - trans.progress).clamp(0.0, 1.0),
+        );
+        final toLayer = await _syncSingleVideoSlot(
+          project: project,
+          videoSlot: toSlot,
+          timelineMs: timelineMs,
+          slotIndex: toIdx,
+          forceSeek: forceSeek,
+          allowPlay: allowPlay,
+          audioMixWeight: trans.progress.clamp(0.0, 1.0),
+        );
+
+        final dominant = trans.progress < 0.5 ? fromLayer : toLayer;
+        _activeSlotIdx = dominant.slotIndex;
+        visualState.value = PreviewVisualState(
+          hasContent: fromLayer.hasContent || toLayer.hasContent,
+          imagePath: dominant.imagePath,
+          activeSlotIndex: _activeSlotIdx,
+          isMissingMedia: fromLayer.isMissingMedia && toLayer.isMissingMedia,
+          colorAdjustments: dominant.colorAdjustments,
+          clipTransform: dominant.clipTransform,
+          evaluatedTransform: dominant.evaluatedTransform,
+          canvasBackground: project.canvasBackground,
+          transitionType: trans.type,
+          transitionProgress: trans.progress,
+          transitionFromLayer: fromLayer,
+          transitionToLayer: toLayer,
+        );
+      } else if (videoSlot == null) {
         for (final s in _videoSlots) {
           await s.player.pause();
         }
@@ -736,135 +913,64 @@ class MediaKitPreviewEngine implements PreviewEngine {
           canvasBackground: project.canvasBackground,
         );
       } else {
-        final localOffsetMs =
-            (timelineMs - videoSlot.timelineStartMs).clamp(0, videoSlot.timelineDurationMs);
-        final evaluatedKf = KeyframeEvaluator.evaluate(
-          videoSlot.clip.keyframes,
-          localOffsetMs,
+        final currentSlot = _selectSlotForClip(videoSlot.clip.id);
+        final standbySlot = _videoSlots[1 - currentSlot.index];
+        await standbySlot.player.pause();
+
+        final layer = await _syncSingleVideoSlot(
+          project: project,
+          videoSlot: videoSlot,
+          timelineMs: timelineMs,
+          slotIndex: currentSlot.index,
+          forceSeek: forceSeek,
+          allowPlay: allowPlay,
+          audioMixWeight: 1.0,
         );
-        final asset = project.assetById(videoSlot.clip.assetId);
 
-        if (asset == null || asset.isMissing || !File(asset.path).existsSync()) {
-          for (final s in _videoSlots) {
-            await s.player.pause();
-          }
-          visualState.value = PreviewVisualState(
-            hasContent: true,
-            isMissingMedia: true,
-            canvasBackground: project.canvasBackground,
-          );
-        } else if (asset.type == MediaAssetType.image) {
-          for (final s in _videoSlots) {
-            await s.player.pause();
-          }
-          visualState.value = PreviewVisualState(
-            hasContent: true,
-            imagePath: asset.path,
-            activeSlotIndex: _activeSlotIdx,
-            colorAdjustments: videoSlot.clip.colorAdjustments,
-            clipTransform: videoSlot.clip.transform,
-            evaluatedTransform: evaluatedKf,
-            canvasBackground: project.canvasBackground,
-            transitionType: trans?.type ?? TransitionType.none,
-            transitionProgress: trans?.progress ?? 0.0,
-          );
-        } else {
-          final useReversedCache = videoSlot.clip.hasValidReversedCache &&
-              File(videoSlot.clip.reversedCachePath!).existsSync();
-          final playPath = resolvePreviewMediaPath(
-            asset: asset,
-            proxyModeEnabled: _proxyModeEnabled,
-            proxyPathsByAssetId: _proxyPathsByAssetId,
-            reversedCachePath: videoSlot.clip.reversedCachePath,
-            useReversedCache: useReversedCache,
-          );
-          final currentSlot = _selectSlotForClip(videoSlot.clip.id);
-          final standbySlot = _videoSlots[1 - currentSlot.index];
-          await standbySlot.player.pause();
+        _activeSlotIdx = currentSlot.index;
+        visualState.value = PreviewVisualState(
+          hasContent: layer.hasContent,
+          imagePath: layer.imagePath,
+          activeSlotIndex: _activeSlotIdx,
+          isMissingMedia: layer.isMissingMedia,
+          colorAdjustments: layer.colorAdjustments,
+          clipTransform: layer.clipTransform,
+          evaluatedTransform: layer.evaluatedTransform,
+          canvasBackground: project.canvasBackground,
+          transitionType: TransitionType.none,
+          transitionProgress: 0.0,
+        );
 
-          final clipChanged = currentSlot.loadedClipId != videoSlot.clip.id ||
-              currentSlot.loadedPath != playPath;
-          await currentSlot.openIfNeeded(videoSlot.clip.id, playPath);
-          await currentSlot.player.setRate(videoSlot.clip.clampedSpeed);
-
-          final fadeGain = videoSlot.clip.fadeGainAt(localOffsetMs);
-          final vol =
-              (_previewMuted || project.videoTrackMuted || !asset.hasAudio)
-                  ? 0.0
-                  : videoSlot.clip.effectiveVolume * fadeGain;
-          await currentSlot.applyVolume(vol);
-          await currentSlot.applyAudioDsp(
-            denoiseEnabled: videoSlot.clip.denoiseEnabled,
-            normalizeAudio: videoSlot.clip.normalizeAudio,
-          );
-
-          final rawSourceMs =
-              frame.videoSourceTimeMs ?? videoSlot.clip.sourceInMs;
-          final targetSourceMs = useReversedCache
-              ? (rawSourceMs - videoSlot.clip.sourceInMs)
-                  .clamp(0, videoSlot.clip.sourceDurationMs)
-              : rawSourceMs;
-          final currentPosMs = currentSlot.player.state.position.inMilliseconds;
-          final driftMs = (currentPosMs - targetSourceMs).abs();
-
-          if (forceSeek || clipChanged || driftMs > 280) {
-            await currentSlot.player
-                .seek(Duration(milliseconds: targetSourceMs));
-          }
-
-          if (allowPlay) {
-            if (!currentSlot.player.state.playing) {
-              await currentSlot.player.play();
-            }
-          } else {
-            if (currentSlot.player.state.playing) {
-              await currentSlot.player.pause();
-            }
-          }
-
-          _activeSlotIdx = currentSlot.index;
-          visualState.value = PreviewVisualState(
-            hasContent: true,
-            activeSlotIndex: _activeSlotIdx,
-            colorAdjustments: videoSlot.clip.colorAdjustments,
-            clipTransform: videoSlot.clip.transform,
-            evaluatedTransform: evaluatedKf,
-            canvasBackground: project.canvasBackground,
-            transitionType: trans?.type ?? TransitionType.none,
-            transitionProgress: trans?.progress ?? 0.0,
-          );
-
-          final nextSlot = frame.nextVideoSlot;
-          if (nextSlot != null &&
-              (videoSlot.timelineEndMs - timelineMs) <= 1500 &&
-              _preloadedNextClipId != nextSlot.clip.id) {
-            final nextAsset = project.assetById(nextSlot.clip.assetId);
-            if (nextAsset != null &&
-                nextAsset.type == MediaAssetType.video &&
-                !nextAsset.isMissing &&
-                File(nextAsset.path).existsSync()) {
-              final nextUseRev = nextSlot.clip.hasValidReversedCache &&
-                  File(nextSlot.clip.reversedCachePath!).existsSync();
-              final nextPath = resolvePreviewMediaPath(
-                asset: nextAsset,
-                proxyModeEnabled: _proxyModeEnabled,
-                proxyPathsByAssetId: _proxyPathsByAssetId,
-                reversedCachePath: nextSlot.clip.reversedCachePath,
-                useReversedCache: nextUseRev,
-              );
-              final nextSeekMs = nextUseRev ? 0 : nextSlot.clip.sourceInMs;
-              _preloadedNextClipId = nextSlot.clip.id;
-              unawaited(
-                standbySlot
-                    .openIfNeeded(nextSlot.clip.id, nextPath)
-                    .then((_) {
-                  if (_disposed) return null;
-                  return standbySlot.player.seek(
-                    Duration(milliseconds: nextSeekMs),
-                  );
-                }).catchError((_) {}),
-              );
-            }
+        final nextSlot = frame.nextVideoSlot;
+        if (nextSlot != null &&
+            (videoSlot.timelineEndMs - timelineMs) <= 1500 &&
+            _preloadedNextClipId != nextSlot.clip.id) {
+          final nextAsset = project.assetById(nextSlot.clip.assetId);
+          if (nextAsset != null &&
+              nextAsset.type == MediaAssetType.video &&
+              !nextAsset.isMissing &&
+              File(nextAsset.path).existsSync()) {
+            final nextUseRev = nextSlot.clip.hasValidReversedCache &&
+                File(nextSlot.clip.reversedCachePath!).existsSync();
+            final nextPath = resolvePreviewMediaPath(
+              asset: nextAsset,
+              proxyModeEnabled: _proxyModeEnabled,
+              proxyPathsByAssetId: _proxyPathsByAssetId,
+              reversedCachePath: nextSlot.clip.reversedCachePath,
+              useReversedCache: nextUseRev,
+            );
+            final nextSeekMs = nextUseRev ? 0 : nextSlot.clip.sourceInMs;
+            _preloadedNextClipId = nextSlot.clip.id;
+            unawaited(
+              standbySlot
+                  .openIfNeeded(nextSlot.clip.id, nextPath)
+                  .then((_) {
+                if (_disposed) return null;
+                return standbySlot.player.seek(
+                  Duration(milliseconds: nextSeekMs),
+                );
+              }).catchError((_) {}),
+            );
           }
         }
       }
@@ -986,6 +1092,113 @@ class MediaKitPreviewEngine implements PreviewEngine {
         );
       }
     }
+  }
+
+  Future<PreviewLayerState> _syncSingleVideoSlot({
+    required CutkelProject project,
+    required VideoClipSlot videoSlot,
+    required int timelineMs,
+    required int slotIndex,
+    required bool forceSeek,
+    required bool allowPlay,
+    required double audioMixWeight,
+  }) async {
+    final slotPlayer = _videoSlots[slotIndex];
+    final localOffsetMs = (timelineMs - videoSlot.timelineStartMs)
+        .clamp(0, videoSlot.timelineDurationMs);
+    final evaluatedKf = KeyframeEvaluator.evaluate(
+      videoSlot.clip.keyframes,
+      localOffsetMs,
+    );
+    final asset = project.assetById(videoSlot.clip.assetId);
+
+    if (asset == null || asset.isMissing || !File(asset.path).existsSync()) {
+      await slotPlayer.player.pause();
+      return PreviewLayerState(
+        slotIndex: slotIndex,
+        hasContent: true,
+        isMissingMedia: true,
+      );
+    }
+
+    if (asset.type == MediaAssetType.image) {
+      await slotPlayer.player.pause();
+      return PreviewLayerState(
+        slotIndex: slotIndex,
+        imagePath: asset.path,
+        hasContent: true,
+        colorAdjustments: videoSlot.clip.colorAdjustments,
+        clipTransform: videoSlot.clip.transform,
+        evaluatedTransform: evaluatedKf,
+      );
+    }
+
+    final useReversedCache = videoSlot.clip.hasValidReversedCache &&
+        File(videoSlot.clip.reversedCachePath!).existsSync();
+    final playPath = resolvePreviewMediaPath(
+      asset: asset,
+      proxyModeEnabled: _proxyModeEnabled,
+      proxyPathsByAssetId: _proxyPathsByAssetId,
+      reversedCachePath: videoSlot.clip.reversedCachePath,
+      useReversedCache: useReversedCache,
+    );
+
+    final clipChanged = slotPlayer.loadedClipId != videoSlot.clip.id ||
+        slotPlayer.loadedPath != playPath;
+    await slotPlayer.openIfNeeded(videoSlot.clip.id, playPath);
+    await slotPlayer.player.setRate(videoSlot.clip.clampedSpeed);
+
+    final fadeGain = videoSlot.clip.fadeGainAt(localOffsetMs);
+    final vol = (_previewMuted || project.videoTrackMuted || !asset.hasAudio)
+        ? 0.0
+        : videoSlot.clip.effectiveVolume * fadeGain * audioMixWeight;
+    await slotPlayer.applyVolume(vol);
+    await slotPlayer.applyAudioDsp(
+      denoiseEnabled: videoSlot.clip.denoiseEnabled,
+      normalizeAudio: videoSlot.clip.normalizeAudio,
+    );
+
+    final rawSourceMs = (videoSlot.clip.sourceInMs +
+            (localOffsetMs * videoSlot.clip.clampedSpeed).round())
+        .clamp(videoSlot.clip.sourceInMs, videoSlot.clip.sourceOutMs);
+    final targetSourceMs = useReversedCache
+        ? (rawSourceMs - videoSlot.clip.sourceInMs)
+            .clamp(0, videoSlot.clip.sourceDurationMs)
+        : rawSourceMs;
+    final currentPosMs = slotPlayer.player.state.position.inMilliseconds;
+    final driftMs = (currentPosMs - targetSourceMs).abs();
+
+    if (forceSeek || clipChanged || driftMs > 280) {
+      await slotPlayer.player.seek(Duration(milliseconds: targetSourceMs));
+    }
+
+    if (allowPlay) {
+      if (!slotPlayer.player.state.playing) {
+        await slotPlayer.player.play();
+      }
+    } else {
+      if (slotPlayer.player.state.playing) {
+        await slotPlayer.player.pause();
+      }
+    }
+
+    return PreviewLayerState(
+      slotIndex: slotIndex,
+      hasContent: true,
+      colorAdjustments: videoSlot.clip.colorAdjustments,
+      clipTransform: videoSlot.clip.transform,
+      evaluatedTransform: evaluatedKf,
+    );
+  }
+
+  int _resolveTransitionFromSlotIndex(String fromClipId, String toClipId) {
+    for (final slot in _videoSlots) {
+      if (slot.loadedClipId == fromClipId) return slot.index;
+    }
+    for (final slot in _videoSlots) {
+      if (slot.loadedClipId == toClipId) return 1 - slot.index;
+    }
+    return _activeSlotIdx;
   }
 
   _VideoSlotPlayer _selectSlotForClip(String clipId) {

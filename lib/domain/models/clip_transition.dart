@@ -3,6 +3,7 @@ enum TransitionType {
   none(label: 'None', ffmpegName: null),
   crossfade(label: 'Crossfade', ffmpegName: 'fade'),
   fadeToBlack(label: 'Fade to Black', ffmpegName: 'fadeblack'),
+  fadeToWhite(label: 'Fade to White', ffmpegName: 'fadewhite'),
   slideLeft(label: 'Slide Left', ffmpegName: 'slideleft'),
   slideRight(label: 'Slide Right', ffmpegName: 'slideright');
 

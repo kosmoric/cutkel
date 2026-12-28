@@ -635,6 +635,13 @@ class _MobileTimelineState extends State<MobileTimeline> {
           _trimBaseB = c.timelineEndMs;
           _trimBaseSpeed = c.clampedSpeed;
         }
+      case TrackKind.adjustment:
+        final c = project.adjustmentClipById(ref.clipId);
+        if (c != null) {
+          _trimBaseA = c.timelineStartMs;
+          _trimBaseB = c.timelineEndMs;
+          _trimBaseSpeed = 1.0;
+        }
       case TrackKind.text:
         final c = project.textClipById(ref.clipId);
         if (c != null) {
@@ -820,6 +827,36 @@ class _MobileTimelineState extends State<MobileTimeline> {
             );
           }
         }
+
+      case TrackKind.adjustment:
+        final cur = project.adjustmentClipById(ref.clipId);
+        if (cur == null) return;
+        if (_trimIsLeft) {
+          final desired = _trimBaseA + totalTimelineDeltaMs;
+          final clamped = desired.clamp(
+            0,
+            _trimBaseB - EditorConstants.minClipDurationMs,
+          );
+          final snapped = _applySnapEdge(clamped, excludeClipId: ref.clipId);
+          widget.controller.trimAdjustmentClip(
+            ref.clipId,
+            newStartMs: snapped.clamp(
+              0,
+              _trimBaseB - EditorConstants.minClipDurationMs,
+            ),
+          );
+        } else {
+          final desired = _trimBaseB + totalTimelineDeltaMs;
+          final minEnd = _trimBaseA + EditorConstants.minClipDurationMs;
+          final snapped = _applySnapEdge(
+            desired < minEnd ? minEnd : desired,
+            excludeClipId: ref.clipId,
+          );
+          widget.controller.trimAdjustmentClip(
+            ref.clipId,
+            newEndMs: snapped < minEnd ? minEnd : snapped,
+          );
+        }
     }
   }
 
@@ -935,6 +972,12 @@ class _MobileTimelineState extends State<MobileTimeline> {
         );
       case TrackKind.overlay:
         widget.controller.updateOverlayClip(
+          ref.clipId,
+          timelineStartMs: nextStartMs,
+          recordUndo: false,
+        );
+      case TrackKind.adjustment:
+        widget.controller.updateAdjustmentClip(
           ref.clipId,
           timelineStartMs: nextStartMs,
           recordUndo: false,

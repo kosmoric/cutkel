@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/editor_constants.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/models/adjustment_clip.dart';
 import '../../domain/models/audio_clip.dart';
 import '../../domain/models/clip_transition.dart';
 import '../../domain/models/media_asset.dart';
@@ -53,10 +55,14 @@ class _TimelinePanelState extends State<TimelinePanel> {
   static const double _rulerHeight = 26;
   static const double _textLaneHeight = 36;
   static const double _subLaneHeight = 32;
+  static const double _adjustmentLaneHeight = 34;
   static const double _overlayLaneHeight = 42;
   static const double _videoLaneHeight = 68;
   static const double _audioLaneHeight = 54;
   static const double _trimHandleWidth = 7;
+
+  bool _showAdjustmentTrack(CutkelProject project) =>
+      !widget.compact || project.adjustmentClips.isNotEmpty;
 
   double get _headerWidth =>
       widget.compact ? _mobileHeaderWidth : _desktopHeaderWidth;
@@ -66,6 +72,11 @@ class _TimelinePanelState extends State<TimelinePanel> {
 
   double _effectiveSubHeight(CutkelProject project) =>
       widget.compact && project.subtitles.isEmpty ? 24 : _subLaneHeight;
+
+  double _effectiveAdjustmentHeight(CutkelProject project) =>
+      widget.compact && project.adjustmentClips.isEmpty
+          ? 24
+          : _adjustmentLaneHeight;
 
   double _effectiveOverlayHeight(CutkelProject project) =>
       widget.compact && project.overlayClips.isEmpty ? 26 : _overlayLaneHeight;
@@ -175,6 +186,16 @@ class _TimelinePanelState extends State<TimelinePanel> {
                                       height: 1,
                                       color: AppTheme.border,
                                     ),
+                                    if (_showAdjustmentTrack(project)) ...<Widget>[
+                                      _buildAdjustmentLane(
+                                        project,
+                                        contentWidth,
+                                      ),
+                                      const Divider(
+                                        height: 1,
+                                        color: AppTheme.border,
+                                      ),
+                                    ],
                                     _buildOverlayLane(project, contentWidth),
                                     const Divider(
                                       height: 1,
@@ -305,7 +326,8 @@ class _TimelinePanelState extends State<TimelinePanel> {
               tooltip: 'Add / update keyframe',
               enabled: hasSelection &&
                   state.selection!.track != TrackKind.audio &&
-                  state.selection!.track != TrackKind.subtitle,
+                  state.selection!.track != TrackKind.subtitle &&
+                  state.selection!.track != TrackKind.adjustment,
               onTap: () => widget.controller
                   .upsertKeyframeAtPlayhead(widget.playheadMs.value),
             ),
@@ -398,12 +420,21 @@ class _TimelinePanelState extends State<TimelinePanel> {
             ),
             const SizedBox(width: 6),
             _toolButton(
+              icon: Icons.auto_fix_high_outlined,
+              label: context.l10n.edAdjustmentShort,
+              tooltip: context.l10n.edAddAdjustmentLayer,
+              onTap: () => widget.controller
+                  .addAdjustmentLayer(atMs: widget.playheadMs.value),
+            ),
+            const SizedBox(width: 6),
+            _toolButton(
               icon: Icons.diamond_outlined,
               label: 'Keyframe',
               tooltip: 'Add / update keyframe at playhead (K)',
               enabled: hasSelection &&
                   state.selection!.track != TrackKind.audio &&
-                  state.selection!.track != TrackKind.subtitle,
+                  state.selection!.track != TrackKind.subtitle &&
+                  state.selection!.track != TrackKind.adjustment,
               onTap: () => widget.controller
                   .upsertKeyframeAtPlayhead(widget.playheadMs.value),
             ),
@@ -540,6 +571,14 @@ class _TimelinePanelState extends State<TimelinePanel> {
             label: 'Sub',
           ),
           const Divider(height: 1, color: AppTheme.border),
+          if (_showAdjustmentTrack(project)) ...<Widget>[
+            _trackHeaderCell(
+              height: _effectiveAdjustmentHeight(project),
+              icon: Icons.auto_fix_high_outlined,
+              label: context.l10n.edAdjustmentShort,
+            ),
+            const Divider(height: 1, color: AppTheme.border),
+          ],
           _trackHeaderCell(
             height: _effectiveOverlayHeight(project),
             icon: Icons.picture_in_picture_alt_outlined,
@@ -812,6 +851,154 @@ class _TimelinePanelState extends State<TimelinePanel> {
                 clipWidth: width,
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdjustmentLane(CutkelProject project, double contentWidth) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTapDown: (details) {
+        widget.controller.selectClip(null);
+        widget.onSeek(
+          _snapIfEnabled(_dxToMs(details.localPosition.dx)),
+          exact: true,
+        );
+      },
+      child: Container(
+        height: _effectiveAdjustmentHeight(project),
+        width: contentWidth,
+        color: AppTheme.timelineTrackBg,
+        child: project.adjustmentClips.isEmpty
+            ? (widget.compact
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.only(left: 14),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        context.l10n.edAdjustmentLaneHint,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
+                    ),
+                  ))
+            : Stack(
+                children: project.adjustmentClips
+                    .map(_buildAdjustmentClipWidget)
+                    .toList(),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildAdjustmentClipWidget(AdjustmentClip clip) {
+    final left = _msToPx(clip.timelineStartMs);
+    final width = math.max(24.0, _msToPx(clip.durationMs));
+    final selected = widget.editorState.selection ==
+        SelectedClipRef(track: TrackKind.adjustment, clipId: clip.id);
+
+    final tags = <String>[
+      if (clip.colorAdjustments.hasLut) 'LUT',
+      if (clip.hasShake) 'SHAKE',
+      if (clip.hasColorGrading && !clip.colorAdjustments.hasLut) 'GRADE',
+    ];
+    final suffix = tags.isEmpty ? '' : ' · ${tags.join('/')}';
+
+    return Positioned(
+      left: left,
+      top: 4,
+      width: width,
+      height: _adjustmentLaneHeight - 8,
+      child: GestureDetector(
+        onTap: () => widget.controller.selectClip(
+          SelectedClipRef(track: TrackKind.adjustment, clipId: clip.id),
+        ),
+        onHorizontalDragStart: (_) {
+          widget.controller.selectClip(
+            SelectedClipRef(track: TrackKind.adjustment, clipId: clip.id),
+          );
+          final current =
+              widget.editorState.project.adjustmentClipById(clip.id);
+          _dragOriginStartMs =
+              current?.timelineStartMs ?? clip.timelineStartMs;
+          _dragAccumulatedDx = 0;
+          widget.controller.beginGesture();
+        },
+        onHorizontalDragUpdate: (d) {
+          final current =
+              widget.editorState.project.adjustmentClipById(clip.id);
+          if (current == null) return;
+          _dragAccumulatedDx += d.delta.dx;
+          final rawStart = _dragOriginStartMs + _dxToMs(_dragAccumulatedDx);
+          final snapped = _snapIfEnabled(
+            rawStart,
+            excludeClipId: clip.id,
+            showGuide: true,
+          );
+          widget.controller.updateAdjustmentClip(
+            clip.id,
+            timelineStartMs: snapped < 0 ? 0 : snapped,
+            recordUndo: false,
+          );
+        },
+        onHorizontalDragEnd: (_) {
+          _clearSnapGuide();
+          widget.controller.endGesture();
+        },
+        child: _ClipFrame(
+          color: AppTheme.elevated,
+          borderColor:
+              selected ? AppTheme.clipSelectedBorder : AppTheme.borderStrong,
+          selected: selected,
+          onTrimLeft: (dx) {
+            final current =
+                widget.editorState.project.adjustmentClipById(clip.id);
+            if (current == null) return;
+            widget.controller.trimAdjustmentClip(
+              clip.id,
+              newStartMs: current.timelineStartMs + _dxToMs(dx),
+            );
+          },
+          onTrimRight: (dx) {
+            final current =
+                widget.editorState.project.adjustmentClipById(clip.id);
+            if (current == null) return;
+            widget.controller.trimAdjustmentClip(
+              clip.id,
+              newEndMs: current.timelineEndMs + _dxToMs(dx),
+            );
+          },
+          onTrimStart: widget.controller.beginGesture,
+          onTrimEnd: widget.controller.endGesture,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: <Widget>[
+                const Icon(
+                  Icons.auto_fix_high_outlined,
+                  size: 12,
+                  color: AppTheme.textPrimary,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    '${clip.name}$suffix',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

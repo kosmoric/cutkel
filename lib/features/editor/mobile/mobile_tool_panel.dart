@@ -909,25 +909,27 @@ class _MobileToolPanelState extends State<MobileToolPanel> {
           ),
         ] else ...<Widget>[
           const SizedBox(height: 10),
-          GlidingGlassSegmentedControl<KeyframeEasing>(
-            enableBlur: false,
-            borderRadius: 8,
-            segmentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            fontSize: 12,
-            selectedValue: (near ?? sorted.first).easing,
-            onSelected: (mode) => mutateActive(
-              (k) => k.copyWith(easing: mode),
-              recordUndo: true,
-            ),
-            segments: KeyframeEasing.values
-                .map(
-                  (mode) => GlidingSegment<KeyframeEasing>(
-                    value: mode,
-                    label: mode.label,
-                  ),
-                )
-                .toList(),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: KeyframeEasing.values
+                .where((m) =>
+                    m != KeyframeEasing.custom ||
+                    (near ?? sorted.first).easing == KeyframeEasing.custom)
+                .map((mode) {
+              final active = (near ?? sorted.first).easing == mode;
+              return _chip(
+                mode.label,
+                active,
+                () {
+                  if (mode == KeyframeEasing.custom) return;
+                  mutateActive(
+                    (k) => k.copyWith(easing: mode),
+                    recordUndo: true,
+                  );
+                },
+              );
+            }).toList(),
           ),
           const SizedBox(height: 10),
           _slider(

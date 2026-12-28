@@ -50,9 +50,11 @@ void main() {
     expect(midLinear.positionX, closeTo(0.5, 0.001));
     expect(midLinear.opacity, closeTo(0.5, 0.001));
 
-    // At 25% into easeInOut segment (1250ms), cubic Hermite u = 0.25^2 * (3 - 0.5) = 0.15625
+    // At 25% into cubic Bezier easeInOut (0.42, 0.0, 0.58, 1.0) at 1250ms:
+    final expectedEaseU =
+        KeyframeEasing.easeInOut.defaultCurve.evaluate(0.25);
     final easeQuarter = KeyframeEvaluator.evaluate(const [k1, k2, k3], 1250);
-    expect(easeQuarter.scale, closeTo(2.0 - 0.15625, 0.001));
+    expect(easeQuarter.scale, closeTo(2.0 - expectedEaseU, 0.001));
 
     final expr = KeyframeEvaluator.buildFfmpegExpr(
       keyframes: const [k1, k2, k3],
@@ -60,7 +62,7 @@ void main() {
       fallbackValue: 1.0,
     );
     expect(expr, contains('if(lte(t,'));
-    expect(expr, contains('pow('));
+    expect(expr, contains('1.125'));
   });
 
   test('ClipTransform handles crop ratios, flip, 90° transpose, and fine angle', () {

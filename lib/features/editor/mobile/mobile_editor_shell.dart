@@ -577,7 +577,8 @@ class _MobileEditorShellState extends State<MobileEditorShell> {
                 ),
                 if (sel != null &&
                     sel.track != TrackKind.audio &&
-                    sel.track != TrackKind.subtitle)
+                    sel.track != TrackKind.subtitle &&
+                    sel.track != TrackKind.adjustment)
                   _tinyIcon(
                     icon: Icons.diamond_outlined,
                     tooltip: 'Keyframe',

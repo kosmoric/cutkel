@@ -276,6 +276,15 @@ class LocalProjectRepository implements ProjectRepository {
           : o;
     }).toList();
 
+    final rewrittenAdjustments = original.adjustmentClips.map((adj) {
+      final nextLut = rewriteProjectPath(adj.colorAdjustments.lutPath);
+      return nextLut != adj.colorAdjustments.lutPath
+          ? adj.copyWith(
+              colorAdjustments: adj.colorAdjustments.copyWith(lutPath: nextLut),
+            )
+          : adj;
+    }).toList();
+
     final copyName = original.name.endsWith(' Copy')
         ? '${original.name} 2'
         : '${original.name} Copy';
@@ -288,6 +297,7 @@ class LocalProjectRepository implements ProjectRepository {
       assets: rewrittenAssets,
       videoClips: cleanedVideos,
       overlayClips: rewrittenOverlays,
+      adjustmentClips: rewrittenAdjustments,
     );
     await saveProject(duplicated);
     _logger.info('Storage', 'Duplicated project "${original.name}" -> "$copyName" ($newId)');

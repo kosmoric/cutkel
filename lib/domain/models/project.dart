@@ -1,5 +1,6 @@
 import '../../core/constants/editor_constants.dart';
 import '../timeline/timeline_ops.dart';
+import 'adjustment_clip.dart';
 import 'aspect_ratio_preset.dart';
 import 'audio_clip.dart';
 import 'canvas_background.dart';
@@ -9,7 +10,7 @@ import 'subtitle_entry.dart';
 import 'text_clip.dart';
 import 'video_clip.dart';
 
-enum TrackKind { video, overlay, text, subtitle, audio }
+enum TrackKind { video, overlay, adjustment, text, subtitle, audio }
 
 /// Lightweight reference identifying the currently selected clip on any track.
 class SelectedClipRef {
@@ -78,6 +79,7 @@ class CutkelProject {
     this.assets = const <MediaAsset>[],
     this.videoClips = const <VideoClip>[],
     this.overlayClips = const <OverlayClip>[],
+    this.adjustmentClips = const <AdjustmentClip>[],
     this.textClips = const <TextClip>[],
     this.subtitles = const <SubtitleEntry>[],
     this.subtitleStyle = SubtitleStyle.defaults,
@@ -98,6 +100,7 @@ class CutkelProject {
   final List<MediaAsset> assets;
   final List<VideoClip> videoClips;
   final List<OverlayClip> overlayClips;
+  final List<AdjustmentClip> adjustmentClips;
   final List<TextClip> textClips;
   final List<SubtitleEntry> subtitles;
   final SubtitleStyle subtitleStyle;
@@ -135,6 +138,9 @@ class CutkelProject {
     for (final clip in overlayClips) {
       if (clip.timelineEndMs > maxMs) maxMs = clip.timelineEndMs;
     }
+    for (final clip in adjustmentClips) {
+      if (clip.timelineEndMs > maxMs) maxMs = clip.timelineEndMs;
+    }
     for (final clip in textClips) {
       if (clip.timelineEndMs > maxMs) maxMs = clip.timelineEndMs;
     }
@@ -163,6 +169,13 @@ class CutkelProject {
 
   OverlayClip? overlayClipById(String id) {
     for (final clip in overlayClips) {
+      if (clip.id == id) return clip;
+    }
+    return null;
+  }
+
+  AdjustmentClip? adjustmentClipById(String id) {
+    for (final clip in adjustmentClips) {
       if (clip.id == id) return clip;
     }
     return null;
@@ -202,6 +215,7 @@ class CutkelProject {
     List<MediaAsset>? assets,
     List<VideoClip>? videoClips,
     List<OverlayClip>? overlayClips,
+    List<AdjustmentClip>? adjustmentClips,
     List<TextClip>? textClips,
     List<SubtitleEntry>? subtitles,
     SubtitleStyle? subtitleStyle,
@@ -222,6 +236,7 @@ class CutkelProject {
       assets: assets ?? this.assets,
       videoClips: videoClips ?? this.videoClips,
       overlayClips: overlayClips ?? this.overlayClips,
+      adjustmentClips: adjustmentClips ?? this.adjustmentClips,
       textClips: textClips ?? this.textClips,
       subtitles: subtitles ?? this.subtitles,
       subtitleStyle: subtitleStyle ?? this.subtitleStyle,
@@ -240,6 +255,7 @@ class CutkelProject {
         durationMs: videoDurationMs,
         clipCount: videoClips.length +
             overlayClips.length +
+            adjustmentClips.length +
             textClips.length +
             subtitles.length +
             audioClips.length,
@@ -264,6 +280,8 @@ class CutkelProject {
         'assets': assets.map((a) => a.toJson()).toList(),
         'videoClips': videoClips.map((c) => c.toJson()).toList(),
         'overlayClips': overlayClips.map((c) => c.toJson()).toList(),
+        if (adjustmentClips.isNotEmpty)
+          'adjustmentClips': adjustmentClips.map((c) => c.toJson()).toList(),
         'textClips': textClips.map((c) => c.toJson()).toList(),
         'subtitles': subtitles.map((s) => s.toJson()).toList(),
         'subtitleStyle': subtitleStyle.toJson(),
@@ -278,6 +296,9 @@ class CutkelProject {
             .cast<Map<String, dynamic>>();
     final overlayJson =
         (json['overlayClips'] as List<dynamic>? ?? const <dynamic>[])
+            .cast<Map<String, dynamic>>();
+    final adjustmentJson =
+        (json['adjustmentClips'] as List<dynamic>? ?? const <dynamic>[])
             .cast<Map<String, dynamic>>();
     final textJson = (json['textClips'] as List<dynamic>? ?? const <dynamic>[])
         .cast<Map<String, dynamic>>();
@@ -304,6 +325,7 @@ class CutkelProject {
       assets: assetsJson.map(MediaAsset.fromJson).toList(),
       videoClips: videoJson.map(VideoClip.fromJson).toList(),
       overlayClips: overlayJson.map(OverlayClip.fromJson).toList(),
+      adjustmentClips: adjustmentJson.map(AdjustmentClip.fromJson).toList(),
       textClips: textJson.map(TextClip.fromJson).toList(),
       subtitles: subJson.map(SubtitleEntry.fromJson).toList(),
       subtitleStyle: SubtitleStyle.fromJson(

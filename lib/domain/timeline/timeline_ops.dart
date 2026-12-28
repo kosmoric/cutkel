@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../../core/constants/editor_constants.dart';
+import '../models/adjustment_clip.dart';
 import '../models/audio_clip.dart';
 import '../models/clip_transition.dart';
 import '../models/media_asset.dart';
@@ -80,6 +81,7 @@ class ActiveTimelineFrame {
     this.nextVideoSlot,
     this.activeTransition,
     this.activeOverlays = const <ActiveOverlayClip>[],
+    this.activeAdjustments = const <AdjustmentClip>[],
     this.activeTexts = const <TextClip>[],
     this.activeSubtitles = const <SubtitleEntry>[],
     this.activeAudio = const <ActiveAudioClip>[],
@@ -91,6 +93,7 @@ class ActiveTimelineFrame {
   final VideoClipSlot? nextVideoSlot;
   final ActiveTransitionState? activeTransition;
   final List<ActiveOverlayClip> activeOverlays;
+  final List<AdjustmentClip> activeAdjustments;
   final List<TextClip> activeTexts;
   final List<SubtitleEntry> activeSubtitles;
   final List<ActiveAudioClip> activeAudio;
@@ -206,6 +209,13 @@ abstract final class TimelineOps {
       }
     }
 
+    final activeAdjustments = <AdjustmentClip>[];
+    for (final adj in project.adjustmentClips) {
+      if (t >= adj.timelineStartMs && t < adj.timelineEndMs) {
+        activeAdjustments.add(adj);
+      }
+    }
+
     final activeTexts = <TextClip>[];
     for (final text in project.textClips) {
       if (t >= text.timelineStartMs && t < text.timelineEndMs) {
@@ -242,6 +252,7 @@ abstract final class TimelineOps {
       nextVideoSlot: next,
       activeTransition: activeTransition,
       activeOverlays: activeOverlays,
+      activeAdjustments: activeAdjustments,
       activeTexts: activeTexts,
       activeSubtitles: activeSubtitles,
       activeAudio: activeAudio,
@@ -263,6 +274,11 @@ abstract final class TimelineOps {
       if (overlay.id == excludeClipId) continue;
       points.add(overlay.timelineStartMs);
       points.add(overlay.timelineEndMs);
+    }
+    for (final adj in project.adjustmentClips) {
+      if (adj.id == excludeClipId) continue;
+      points.add(adj.timelineStartMs);
+      points.add(adj.timelineEndMs);
     }
     for (final text in project.textClips) {
       if (text.id == excludeClipId) continue;
@@ -322,6 +338,14 @@ abstract final class TimelineOps {
           if (split != null) return split;
         case TrackKind.overlay:
           final split = _splitOverlayClip(
+            project: project,
+            clipId: selected.clipId,
+            playheadMs: playheadMs,
+            newClipId: newClipId,
+          );
+          if (split != null) return split;
+        case TrackKind.adjustment:
+          final split = _splitAdjustmentClip(
             project: project,
             clipId: selected.clipId,
             playheadMs: playheadMs,
@@ -493,6 +517,42 @@ abstract final class TimelineOps {
     return (
       project: project.copyWith(audioClips: updated),
       newSelection: SelectedClipRef(track: TrackKind.audio, clipId: newClipId),
+    );
+  }
+
+  static ({CutkelProject project, SelectedClipRef newSelection})?
+      _splitAdjustmentClip({
+    required CutkelProject project,
+    required String clipId,
+    required int playheadMs,
+    required String newClipId,
+  }) {
+    final idx = project.adjustmentClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return null;
+
+    final clip = project.adjustmentClips[idx];
+    final leftMs = playheadMs - clip.timelineStartMs;
+    final rightMs = clip.timelineEndMs - playheadMs;
+    if (leftMs < EditorConstants.minClipDurationMs ||
+        rightMs < EditorConstants.minClipDurationMs) {
+      return null;
+    }
+
+    final left = clip.copyWith(durationMs: leftMs);
+    final right = clip.copyWith(
+      id: newClipId,
+      timelineStartMs: playheadMs,
+      durationMs: rightMs,
+    );
+
+    final updated = List<AdjustmentClip>.from(project.adjustmentClips);
+    updated[idx] = left;
+    updated.insert(idx + 1, right);
+
+    return (
+      project: project.copyWith(adjustmentClips: updated),
+      newSelection:
+          SelectedClipRef(track: TrackKind.adjustment, clipId: newClipId),
     );
   }
 
@@ -889,6 +949,40 @@ abstract final class TimelineOps {
     return project.copyWith(audioClips: updated);
   }
 
+  static CutkelProject trimAdjustmentClip({
+    required CutkelProject project,
+    required String clipId,
+    int? newStartMs,
+    int? newEndMs,
+  }) {
+    final idx = project.adjustmentClips.indexWhere((c) => c.id == clipId);
+    if (idx < 0) return project;
+
+    final clip = project.adjustmentClips[idx];
+    var start = newStartMs ?? clip.timelineStartMs;
+    var end = newEndMs ?? clip.timelineEndMs;
+
+    if (newStartMs != null && newEndMs == null) {
+      start = start.clamp(0, end - EditorConstants.minClipDurationMs);
+    } else if (newEndMs != null && newStartMs == null) {
+      if (end < start + EditorConstants.minClipDurationMs) {
+        end = start + EditorConstants.minClipDurationMs;
+      }
+    } else {
+      start = start < 0 ? 0 : start;
+      if (end < start + EditorConstants.minClipDurationMs) {
+        end = start + EditorConstants.minClipDurationMs;
+      }
+    }
+
+    final updated = List<AdjustmentClip>.from(project.adjustmentClips);
+    updated[idx] = clip.copyWith(
+      timelineStartMs: start,
+      durationMs: end - start,
+    );
+    return project.copyWith(adjustmentClips: updated);
+  }
+
   static CutkelProject trimTextClip({
     required CutkelProject project,
     required String clipId,
@@ -951,6 +1045,11 @@ abstract final class TimelineOps {
           overlayClips:
               project.overlayClips.where((c) => c.id != target.clipId).toList(),
         ),
+      TrackKind.adjustment => project.copyWith(
+          adjustmentClips: project.adjustmentClips
+              .where((c) => c.id != target.clipId)
+              .toList(),
+        ),
       TrackKind.text => project.copyWith(
           textClips:
               project.textClips.where((c) => c.id != target.clipId).toList(),
@@ -1004,6 +1103,23 @@ abstract final class TimelineOps {
           project: project.copyWith(overlayClips: updated),
           newSelection:
               SelectedClipRef(track: TrackKind.overlay, clipId: newClipId),
+        );
+
+      case TrackKind.adjustment:
+        final idx =
+            project.adjustmentClips.indexWhere((c) => c.id == target.clipId);
+        if (idx < 0) return null;
+        final orig = project.adjustmentClips[idx];
+        final clone = orig.copyWith(
+          id: newClipId,
+          timelineStartMs: orig.timelineEndMs,
+        );
+        final updated = List<AdjustmentClip>.from(project.adjustmentClips)
+          ..insert(idx + 1, clone);
+        return (
+          project: project.copyWith(adjustmentClips: updated),
+          newSelection:
+              SelectedClipRef(track: TrackKind.adjustment, clipId: newClipId),
         );
 
       case TrackKind.text:

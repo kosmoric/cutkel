@@ -223,6 +223,23 @@ class _MobileBottomToolbarState extends State<MobileBottomToolbar>
             label: l10n.actionDelete,
           ),
         ],
+      TrackKind.adjustment => <MobileToolItem>[
+          MobileToolItem(
+            id: 'split',
+            icon: Icons.content_cut,
+            label: l10n.edSplit,
+          ),
+          MobileToolItem(
+            id: 'duplicate',
+            icon: Icons.copy_all_outlined,
+            label: l10n.actionDuplicate,
+          ),
+          MobileToolItem(
+            id: 'delete',
+            icon: Icons.delete_outline,
+            label: l10n.actionDelete,
+          ),
+        ],
       TrackKind.audio => <MobileToolItem>[
           MobileToolItem(
             id: 'split',

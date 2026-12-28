@@ -7,6 +7,29 @@ import '../../domain/models/color_adjustments.dart';
 import '../../domain/models/project.dart';
 import '../../domain/models/transform_keyframe.dart';
 
+/// Visual description of a single video/image clip layer on the Preview Stage.
+/// Used for both normal single-clip playback and simultaneous A → B transition
+/// compositing.
+class PreviewLayerState {
+  const PreviewLayerState({
+    this.imagePath,
+    this.slotIndex = 0,
+    this.isMissingMedia = false,
+    this.hasContent = false,
+    this.colorAdjustments = ColorAdjustments.neutral,
+    this.clipTransform = ClipTransform.none,
+    this.evaluatedTransform = const EvaluatedTransform(),
+  });
+
+  final String? imagePath;
+  final int slotIndex;
+  final bool isMissingMedia;
+  final bool hasContent;
+  final ColorAdjustments colorAdjustments;
+  final ClipTransform clipTransform;
+  final EvaluatedTransform evaluatedTransform;
+}
+
 /// Describes which visual state the Preview Stage should render right now.
 class PreviewVisualState {
   const PreviewVisualState({
@@ -20,6 +43,8 @@ class PreviewVisualState {
     this.canvasBackground = CanvasBackgroundMode.solidBlack,
     this.transitionType = TransitionType.none,
     this.transitionProgress = 0.0,
+    this.transitionFromLayer,
+    this.transitionToLayer,
   });
 
   final String? imagePath;
@@ -32,6 +57,17 @@ class PreviewVisualState {
   final CanvasBackgroundMode canvasBackground;
   final TransitionType transitionType;
   final double transitionProgress;
+
+  /// Outgoing clip A layer during an active A → B transition window.
+  final PreviewLayerState? transitionFromLayer;
+
+  /// Incoming clip B layer during an active A → B transition window.
+  final PreviewLayerState? transitionToLayer;
+
+  bool get isDualTransition =>
+      transitionType != TransitionType.none &&
+      transitionFromLayer != null &&
+      transitionToLayer != null;
 }
 
 /// Abstract real-time preview engine interface so platform playback backends
@@ -42,7 +78,7 @@ abstract class PreviewEngine {
   ValueNotifier<PreviewVisualState> get visualState;
 
   /// Builds the live main video/image surface with background fill, crop,
-  /// flip, rotate, color grading, keyframe animation, and transitions.
+  /// flip, rotate, color grading, keyframe animation, and true A → B transitions.
   Widget buildVideoSurface({BoxFit fit = BoxFit.contain});
 
   /// Builds a live muted video surface for a Picture-in-Picture overlay clip.

@@ -436,6 +436,103 @@ class CutkelLocalizations {
         ckb: 'چالاککردنی مۆدی پڕۆکسی بۆ لێدانی نەرمتری 4K',
         ar: 'تفعيل وضع البروكسي لتشغيل أكثر سلاسة بدقة 4K',
       );
+
+  // Desktop Pro Motion & Compositing (v1.7.0)
+  String get edGraphEditor => _pick(
+        en: 'EASING & GRAPH EDITOR',
+        ckb: 'خاوکردنەوە و گراف ئێدیتەر',
+        ar: 'التنعيم ومحرر المنحنيات',
+      );
+  String get edEasingLinear =>
+      _pick(en: 'Linear', ckb: 'هێڵی', ar: 'خطي');
+  String get edEasingEaseInOut =>
+      _pick(en: 'Ease In-Out', ckb: 'نەرم ناو-دەرەوە', ar: 'سلس دخول-خروج');
+  String get edEasingEaseOut =>
+      _pick(en: 'Ease Out', ckb: 'خێرا بۆ خاو', ar: 'تباطؤ تدريجي');
+  String get edEasingEaseIn =>
+      _pick(en: 'Ease In', ckb: 'خاو بۆ خێرا', ar: 'تسارع تدريجي');
+  String get edEasingFastSlowFast =>
+      _pick(en: 'Fast-Slow-Fast', ckb: 'خێرا-خاو-خێرا', ar: 'سريع-بطيء-سريع');
+  String get edEasingOvershoot =>
+      _pick(en: 'Overshoot', ckb: 'تێپەڕاندن', ar: 'تجاوز ارتدادي');
+  String get edEasingCustom =>
+      _pick(en: 'Custom', ckb: 'تایبەت', ar: 'مخصّص');
+
+  String get edBlendModeTitle => _pick(
+        en: 'Blend Mode',
+        ckb: 'مۆدی تێکەڵکردن',
+        ar: 'وضع الدمج',
+      );
+  String get edBlendNormal =>
+      _pick(en: 'Normal', ckb: 'ئاسایی', ar: 'عادي');
+  String get edBlendScreen =>
+      _pick(en: 'Screen', ckb: 'سکرین', ar: 'شاشة');
+  String get edBlendAdd =>
+      _pick(en: 'Add', ckb: 'زیادکردن', ar: 'إضافة');
+  String get edBlendMultiply =>
+      _pick(en: 'Multiply', ckb: 'لێکدان', ar: 'ضرب');
+  String get edBlendOverlay =>
+      _pick(en: 'Overlay', ckb: 'ئۆڤەرلەی', ar: 'تراكب');
+  String get edBlendLighten =>
+      _pick(en: 'Lighten', ckb: 'ڕووناککردنەوە', ar: 'تفتيح');
+  String get edBlendDarken =>
+      _pick(en: 'Darken', ckb: 'تاریککردنەوە', ar: 'تعتيم');
+
+  String get edAdjustmentLayer => _pick(
+        en: 'Adjustment Layer',
+        ckb: 'چینی ڕێکخستن',
+        ar: 'طبقة تعديل',
+      );
+  String get edAdjustmentShort => _pick(
+        en: 'Adjust',
+        ckb: 'ڕێکخستن',
+        ar: 'تعديل',
+      );
+  String get edAddAdjustmentLayer => _pick(
+        en: 'Add Adjustment Layer',
+        ckb: 'زیادکردنی چینی ڕێکخستن',
+        ar: 'إضافة طبقة تعديل',
+      );
+  String get edAdjustmentLaneHint => _pick(
+        en: 'Adjustment layers grade & shake all video + overlays below',
+        ckb: 'چینەکانی ڕێکخستن ڕەنگ و لەرزین دەدەن بە هەموو ڤیدیۆ و ئۆڤەرلەییەکانی خوارەوە',
+        ar: 'تطبّق طبقات التعديل الألوان واهتزاز الكاميرا على الفيديو والتراكبات أسفلها',
+      );
+  String get edAdjustmentScopeHint => _pick(
+        en: 'Applies grading, 3D LUTs & Camera Shake to all Video + Overlays underneath.',
+        ckb: 'ڕێکخستنی ڕەنگ، LUT و لەرزینی کامێرا دەدات بە هەموو ڤیدیۆ و ئۆڤەرلەییەکانی خوارەوە.',
+        ar: 'تطبّق تدرج الألوان وملفات LUT واهتزاز الكاميرا على كل الفيديو والتراكبات أسفلها.',
+      );
+  String get edAdjustmentStrength => _pick(
+        en: 'Strength',
+        ckb: 'هێز',
+        ar: 'القوة',
+      );
+  String get edCameraShakeTitle => _pick(
+        en: 'Camera Shake',
+        ckb: 'لەرزینی کامێرا',
+        ar: 'اهتزاز الكاميرا',
+      );
+  String get edShakeIntensity => _pick(
+        en: 'Intensity',
+        ckb: 'توندی',
+        ar: 'الشدة',
+      );
+  String get edShakeFrequency => _pick(
+        en: 'Frequency',
+        ckb: 'لەرەلەر',
+        ar: 'التردد',
+      );
+  String get edShakeRotation => _pick(
+        en: 'Rotation',
+        ckb: 'سوڕانەوە',
+        ar: 'الدوران',
+      );
+  String get edTransitionFadeWhite => _pick(
+        en: 'Fade to White',
+        ckb: 'کاڵبوونەوە بۆ سپی',
+        ar: 'تلاشي إلى الأبيض',
+      );
 }
 
 extension CutkelLocalizationsContext on BuildContext {

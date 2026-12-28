@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/constants/editor_constants.dart';
 import '../../core/errors/cutkel_exception.dart';
 import '../../core/logging/local_logger.dart';
+import '../../domain/models/adjustment_clip.dart';
 import '../../domain/models/aspect_ratio_preset.dart';
 import '../../domain/models/audio_clip.dart';
 import '../../domain/models/canvas_background.dart';
@@ -269,6 +270,13 @@ class EditorSessionController extends ChangeNotifier {
         }
       }
       for (final clip in project.overlayClips) {
+        if (clip.colorAdjustments.hasLut) {
+          unawaited(
+            ColorAdjustments.preloadLutPreview(clip.colorAdjustments.lutPath),
+          );
+        }
+      }
+      for (final clip in project.adjustmentClips) {
         if (clip.colorAdjustments.hasLut) {
           unawaited(
             ColorAdjustments.preloadLutPreview(clip.colorAdjustments.lutPath),
@@ -871,6 +879,88 @@ class EditorSessionController extends ChangeNotifier {
     );
   }
 
+  void addAdjustmentLayer({
+    required int atMs,
+    int? durationMs,
+    String? name,
+  }) {
+    final s = _state;
+    if (s == null) return;
+    final id = _uuid.v4();
+    final safeStart = atMs < 0 ? 0 : atMs;
+    final remaining = s.project.videoDurationMs - safeStart;
+    final resolvedDuration = (durationMs ??
+            (remaining >= 1500
+                ? remaining.clamp(2000, 6000)
+                : EditorConstants.defaultTextDurationMs))
+        .clamp(EditorConstants.minClipDurationMs, 3600000);
+    final idx = s.project.adjustmentClips.length + 1;
+    final clip = AdjustmentClip(
+      id: id,
+      timelineStartMs: safeStart,
+      durationMs: resolvedDuration,
+      name: (name != null && name.trim().isNotEmpty)
+          ? name.trim()
+          : 'Adjustment $idx',
+    );
+    _commitProject(
+      s.project.copyWith(
+        adjustmentClips: <AdjustmentClip>[...s.project.adjustmentClips, clip],
+      ),
+      selection: SelectedClipRef(track: TrackKind.adjustment, clipId: id),
+    );
+  }
+
+  void trimAdjustmentClip(
+    String clipId, {
+    int? newStartMs,
+    int? newEndMs,
+    bool recordUndo = false,
+  }) {
+    final s = _state;
+    if (s == null) return;
+    final updated = TimelineOps.trimAdjustmentClip(
+      project: s.project,
+      clipId: clipId,
+      newStartMs: newStartMs,
+      newEndMs: newEndMs,
+    );
+    _commitProject(updated, recordUndo: recordUndo);
+  }
+
+  void updateAdjustmentClip(
+    String clipId, {
+    int? timelineStartMs,
+    int? durationMs,
+    String? name,
+    double? opacity,
+    ColorAdjustments? colorAdjustments,
+    double? shakeIntensity,
+    double? shakeFrequencyHz,
+    double? shakeRotationDeg,
+    bool recordUndo = true,
+  }) {
+    final s = _state;
+    if (s == null) return;
+    final updated = s.project.adjustmentClips.map((c) {
+      if (c.id != clipId) return c;
+      return c.copyWith(
+        timelineStartMs: timelineStartMs,
+        durationMs: durationMs,
+        name: name,
+        opacity: opacity,
+        colorAdjustments: colorAdjustments,
+        shakeIntensity: shakeIntensity,
+        shakeFrequencyHz: shakeFrequencyHz,
+        shakeRotationDeg: shakeRotationDeg,
+      );
+    }).toList();
+    _commitProject(
+      s.project.copyWith(adjustmentClips: updated),
+      recordUndo: recordUndo,
+    );
+  }
+
   void addTextOverlay({
     required int atMs,
     String text = 'New Title',
@@ -1089,6 +1179,7 @@ class EditorSessionController extends ChangeNotifier {
     double? positionY,
     double? scale,
     double? opacity,
+    OverlayBlendMode? blendMode,
     bool? chromaKeyEnabled,
     int? chromaKeyColorArgb,
     double? chromaKeySimilarity,
@@ -1113,6 +1204,7 @@ class EditorSessionController extends ChangeNotifier {
         positionY: positionY,
         scale: scale,
         opacity: opacity,
+        blendMode: blendMode,
         chromaKeyEnabled: chromaKeyEnabled,
         chromaKeyColorArgb: chromaKeyColorArgb,
         chromaKeySimilarity: chromaKeySimilarity,
@@ -1141,7 +1233,8 @@ class EditorSessionController extends ChangeNotifier {
   /// selected Video or Overlay clip.
   Future<void> importCubeLutForClip({
     required String clipId,
-    required bool isOverlay,
+    bool isOverlay = false,
+    bool isAdjustment = false,
   }) async {
     final s = _state;
     if (s == null) return;
@@ -1179,7 +1272,15 @@ class EditorSessionController extends ChangeNotifier {
 
       final current = _state;
       if (current == null || _disposed) return;
-      if (isOverlay) {
+      if (isAdjustment) {
+        final clip = current.project.adjustmentClipById(clipId);
+        if (clip == null) return;
+        updateAdjustmentClip(
+          clipId,
+          colorAdjustments: clip.colorAdjustments.copyWith(lutPath: destPath),
+          recordUndo: true,
+        );
+      } else if (isOverlay) {
         final clip = current.project.overlayClipById(clipId);
         if (clip == null) return;
         updateOverlayClip(

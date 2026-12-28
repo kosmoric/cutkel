@@ -9,6 +9,7 @@ import '../../../core/constants/editor_constants.dart';
 import '../../../core/l10n/app_localizations.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/timecode_formatter.dart';
+import '../../../domain/models/adjustment_clip.dart';
 import '../../../domain/models/aspect_ratio_preset.dart';
 import '../../../domain/models/audio_clip.dart';
 import '../../../domain/models/canvas_background.dart';
@@ -26,6 +27,7 @@ import '../../../domain/timeline/timeline_ops.dart';
 import '../../shared/custom_ratio_dialog.dart';
 import '../../shared/glass_widgets.dart';
 import '../editor_controller.dart';
+import 'bezier_graph_editor.dart';
 
 class ClipInspectorPanel extends StatefulWidget {
   const ClipInspectorPanel({
@@ -132,6 +134,14 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             headerTitle = 'PiP Overlay';
             content = _buildOverlayInspector(clip: clip, asset: asset);
           }
+        case TrackKind.adjustment:
+          final clip = state.project.adjustmentClipById(sel.clipId);
+          if (clip == null) {
+            content = _buildProjectSummary(state.project);
+          } else {
+            headerTitle = context.l10n.edAdjustmentLayer;
+            content = _buildAdjustmentInspector(clip);
+          }
         case TrackKind.audio:
           final clip = state.project.audioClipById(sel.clipId);
           if (clip == null) {
@@ -174,15 +184,19 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             ),
             child: Row(
               children: <Widget>[
-                Text(
-                  headerTitle,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
+                Expanded(
+                  child: Text(
+                    headerTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 4),
                 if (sel != null) ...<Widget>[
                   IconButton(
                     tooltip: 'Duplicate clip (Ctrl+D)',
@@ -738,8 +752,8 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
       children: <Widget>[
         Row(
           children: <Widget>[
-            _sectionLabel('CROP, ROTATE & FLIP'),
-            const Spacer(),
+            Expanded(child: _sectionLabel('CROP, ROTATE & FLIP')),
+            const SizedBox(width: 6),
             TextButton(
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -927,9 +941,27 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
 
     TransformKeyframe? prevKf;
     TransformKeyframe? nextKf;
+    TransformKeyframe? segmentOwnerKf;
     for (final k in sorted) {
+      if (k.timeOffsetMs <= localMs + 80) segmentOwnerKf = k;
       if (k.timeOffsetMs < localMs - 80) prevKf = k;
       if (k.timeOffsetMs > localMs + 80 && nextKf == null) nextKf = k;
+    }
+    final easingTarget = near ?? segmentOwnerKf ?? (sorted.isNotEmpty ? sorted.first : null);
+    final activeEasing = easingTarget?.easing ?? KeyframeEasing.linear;
+    final activeCurve =
+        easingTarget?.resolvedCurve ?? CubicBezierPoints.linear;
+
+    void updateEasingTarget(
+      TransformKeyframe Function(TransformKeyframe base) fn, {
+      required bool recordUndo,
+    }) {
+      final target = easingTarget;
+      if (target == null) return;
+      final updated = sorted
+          .map((k) => k.id == target.id ? fn(k) : k)
+          .toList(growable: false);
+      onChanged(updated, recordUndo: recordUndo);
     }
 
     void mutateActive(TransformKeyframe Function(TransformKeyframe base) fn,
@@ -1023,33 +1055,47 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         if (sorted.isNotEmpty) ...<Widget>[
           const SizedBox(height: 10),
           Row(
-            children: KeyframeEasing.values.map((mode) {
-              final activeEasing = (near ?? sorted.first).easing;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: mode == KeyframeEasing.linear ? 6 : 0,
-                  ),
-                  child: _presetChip(
-                    mode.label,
-                    activeEasing == mode,
-                    () {
-                      if (near != null) {
-                        mutateActive(
-                          (k) => k.copyWith(easing: mode),
-                          recordUndo: true,
-                        );
-                      } else {
-                        onChanged(
-                          sorted.map((k) => k.copyWith(easing: mode)).toList(),
-                          recordUndo: true,
-                        );
-                      }
-                    },
-                  ),
+            children: <Widget>[
+              Expanded(child: _sectionLabel(context.l10n.edGraphEditor)),
+              const SizedBox(width: 6),
+              Text(
+                _easingLabel(context.l10n, activeEasing),
+                style: AppTheme.monoStyle.copyWith(
+                  fontSize: 10.5,
+                  color: AppTheme.textSecondary,
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: KeyframeEasing.values
+                .where((m) => m != KeyframeEasing.custom || activeEasing == KeyframeEasing.custom)
+                .map((mode) {
+              return _presetChip(
+                _easingLabel(context.l10n, mode),
+                activeEasing == mode,
+                () {
+                  if (mode == KeyframeEasing.custom) return;
+                  updateEasingTarget(
+                    (k) => k.copyWith(easing: mode),
+                    recordUndo: true,
+                  );
+                },
               );
             }).toList(),
+          ),
+          const SizedBox(height: 8),
+          CubicBezierGraphEditor(
+            curve: activeCurve,
+            onDragStart: () => widget.controller.beginGesture(),
+            onChanged: (nextCurve) => updateEasingTarget(
+              (k) => k.copyWith(customCurve: nextCurve),
+              recordUndo: false,
+            ),
+            onDragEnd: () => widget.controller.endGesture(),
           ),
           const SizedBox(height: 10),
           _labeledSlider(
@@ -1262,6 +1308,10 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
         const SizedBox(height: 12),
         const Divider(color: AppTheme.border),
         const SizedBox(height: 14),
+        _buildOverlayBlendModeSection(clip),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
         _buildOverlayMaskSection(clip),
         const SizedBox(height: 14),
         const Divider(color: AppTheme.border),
@@ -1370,6 +1420,69 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             ),
           ),
         ],
+      ],
+    );
+  }
+
+  String _easingLabel(CutkelLocalizations l10n, KeyframeEasing mode) {
+    return switch (mode) {
+      KeyframeEasing.linear => l10n.edEasingLinear,
+      KeyframeEasing.easeInOut => l10n.edEasingEaseInOut,
+      KeyframeEasing.easeOutExpo => l10n.edEasingEaseOut,
+      KeyframeEasing.easeIn => l10n.edEasingEaseIn,
+      KeyframeEasing.fastSlowFast => l10n.edEasingFastSlowFast,
+      KeyframeEasing.overshoot => l10n.edEasingOvershoot,
+      KeyframeEasing.custom => l10n.edEasingCustom,
+    };
+  }
+
+  String _blendModeLabel(CutkelLocalizations l10n, OverlayBlendMode mode) {
+    return switch (mode) {
+      OverlayBlendMode.normal => l10n.edBlendNormal,
+      OverlayBlendMode.screen => l10n.edBlendScreen,
+      OverlayBlendMode.add => l10n.edBlendAdd,
+      OverlayBlendMode.multiply => l10n.edBlendMultiply,
+      OverlayBlendMode.overlay => l10n.edBlendOverlay,
+      OverlayBlendMode.lighten => l10n.edBlendLighten,
+      OverlayBlendMode.darken => l10n.edBlendDarken,
+    };
+  }
+
+  Widget _buildOverlayBlendModeSection(OverlayClip clip) {
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _sectionLabel(l10n.edBlendModeTitle.toUpperCase()),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              _blendModeLabel(l10n, clip.blendMode),
+              style: AppTheme.monoStyle.copyWith(
+                fontSize: 10.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+        Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          children: OverlayBlendMode.values.map((mode) {
+            return _presetChip(
+              _blendModeLabel(l10n, mode),
+              clip.blendMode == mode,
+              () => widget.controller.updateOverlayClip(
+                clip.id,
+                blendMode: mode,
+              ),
+            );
+          }).toList(),
+        ),
       ],
     );
   }
@@ -1658,9 +1771,155 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
     );
   }
 
+  Widget _buildAdjustmentInspector(AdjustmentClip clip) {
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          clip.name,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          l10n.edAdjustmentScopeHint,
+          style: const TextStyle(
+            fontSize: 11,
+            height: 1.4,
+            color: AppTheme.textMuted,
+          ),
+        ),
+        const SizedBox(height: 14),
+        _sectionLabel(
+          'DURATION (${(clip.durationMs / 1000).toStringAsFixed(1)}s)',
+        ),
+        Slider(
+          value: (clip.durationMs / 1000.0).clamp(0.2, 60.0),
+          min: 0.2,
+          max: 60.0,
+          onChangeStart: (_) => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateAdjustmentClip(
+            clip.id,
+            durationMs: (v * 1000).round(),
+            recordUndo: false,
+          ),
+          onChangeEnd: (_) => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: l10n.edAdjustmentStrength,
+          valueLabel: '${(clip.opacity * 100).round()}%',
+          value: clip.opacity,
+          min: 0.0,
+          max: 1.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateAdjustmentClip(
+            clip.id,
+            opacity: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _sectionLabel(l10n.edCameraShakeTitle.toUpperCase()),
+            ),
+            const SizedBox(width: 6),
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: const Size(0, 24),
+              ),
+              onPressed: clip.hasShake
+                  ? () => widget.controller.updateAdjustmentClip(
+                        clip.id,
+                        shakeIntensity: 0.0,
+                        shakeFrequencyHz: 6.0,
+                        shakeRotationDeg: 0.0,
+                      )
+                  : null,
+              child: Text(
+                l10n.actionReset,
+                style: const TextStyle(fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _labeledSlider(
+          label: l10n.edShakeIntensity,
+          valueLabel: '${(clip.shakeIntensity * 100).round()}%',
+          value: clip.shakeIntensity,
+          min: AdjustmentClip.minShakeIntensity,
+          max: AdjustmentClip.maxShakeIntensity,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateAdjustmentClip(
+            clip.id,
+            shakeIntensity: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: l10n.edShakeFrequency,
+          valueLabel: '${clip.shakeFrequencyHz.toStringAsFixed(1)} Hz',
+          value: clip.shakeFrequencyHz,
+          min: AdjustmentClip.minShakeFrequencyHz,
+          max: AdjustmentClip.maxShakeFrequencyHz,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateAdjustmentClip(
+            clip.id,
+            shakeFrequencyHz: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: l10n.edShakeRotation,
+          valueLabel: '${clip.shakeRotationDeg.toStringAsFixed(1)}°',
+          value: clip.shakeRotationDeg,
+          min: AdjustmentClip.minShakeRotationDeg,
+          max: AdjustmentClip.maxShakeRotationDeg,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) => widget.controller.updateAdjustmentClip(
+            clip.id,
+            shakeRotationDeg: v,
+            recordUndo: false,
+          ),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildColorSection(
+          clipId: clip.id,
+          isOverlay: false,
+          isAdjustment: true,
+          adjustments: clip.colorAdjustments,
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateAdjustmentClip(
+            clip.id,
+            colorAdjustments: next,
+            recordUndo: recordUndo,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildColorSection({
     required String clipId,
     required bool isOverlay,
+    bool isAdjustment = false,
     required ColorAdjustments adjustments,
     required void Function(ColorAdjustments next, {required bool recordUndo})
         onChanged,
@@ -1791,6 +2050,7 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
                 onPressed: () => widget.controller.importCubeLutForClip(
                   clipId: clipId,
                   isOverlay: isOverlay,
+                  isAdjustment: isAdjustment,
                 ),
                 icon: const Icon(Icons.color_lens_outlined, size: 15),
                 label: Text(
