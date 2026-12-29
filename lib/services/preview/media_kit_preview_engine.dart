@@ -37,6 +37,8 @@ class _VideoSlotPlayer {
   String? loadedPath;
   bool configured = false;
   String _lastAf = '';
+  double? _lastRate;
+  double? _lastVolumePct;
 
   Future<void> ensureConfigured() async {
     if (configured) return;
@@ -46,6 +48,12 @@ class _VideoSlotPlayer {
       await platform.setProperty('volume-max', '200');
       await platform.setProperty('keep-open', 'yes');
     }
+  }
+
+  Future<void> applyRate(double speed) async {
+    if (_lastRate != null && (_lastRate! - speed).abs() < 0.001) return;
+    _lastRate = speed;
+    await player.setRate(speed);
   }
 
   Future<void> applyAudioDsp({
@@ -68,6 +76,10 @@ class _VideoSlotPlayer {
   Future<void> applyVolume(double effectiveVolume) async {
     await ensureConfigured();
     final clamped = (effectiveVolume * 100.0).clamp(0.0, 200.0);
+    if (_lastVolumePct != null && (_lastVolumePct! - clamped).abs() < 0.2) {
+      return;
+    }
+    _lastVolumePct = clamped;
     final platform = player.platform;
     if (platform is NativePlayer) {
       await platform.setProperty('volume', clamped.toStringAsFixed(1));
@@ -81,6 +93,8 @@ class _VideoSlotPlayer {
     await ensureConfigured();
     loadedClipId = clipId;
     loadedPath = path;
+    _lastRate = null;
+    _lastVolumePct = null;
     await player.open(Media(path), play: false);
   }
 
@@ -248,6 +262,43 @@ class MediaKitPreviewEngine implements PreviewEngine {
     return asset.path;
   }
 
+  /// Applies evaluated keyframe transform & opacity cleanly without
+  /// `LayoutBuilder` recursion or non-finite matrix values.
+  static Widget applyKeyframeTransform({
+    required Widget child,
+    required EvaluatedTransform evaluatedTransform,
+  }) {
+    if (evaluatedTransform.isIdentity) return child;
+    final safePosX = evaluatedTransform.positionX.isFinite
+        ? evaluatedTransform.positionX.clamp(-2.0, 3.0)
+        : 0.5;
+    final safePosY = evaluatedTransform.positionY.isFinite
+        ? evaluatedTransform.positionY.clamp(-2.0, 3.0)
+        : 0.5;
+    final safeRotDeg = evaluatedTransform.rotationDeg.isFinite
+        ? evaluatedTransform.rotationDeg.clamp(-720.0, 720.0)
+        : 0.0;
+    final safeScale = evaluatedTransform.scale.isFinite
+        ? evaluatedTransform.scale.clamp(0.05, 6.0)
+        : 1.0;
+    final safeOpacity = evaluatedTransform.opacity.isFinite
+        ? evaluatedTransform.opacity.clamp(0.0, 1.0)
+        : 1.0;
+    return Opacity(
+      opacity: safeOpacity,
+      child: FractionalTranslation(
+        translation: Offset(safePosX - 0.5, safePosY - 0.5),
+        child: Transform.rotate(
+          angle: safeRotDeg * math.pi / 180.0,
+          child: Transform.scale(
+            scale: safeScale,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Builds the libmpv `af` filter chain matching FFmpeg Export's Audio DSP
   /// (`denoiseEnabled` -> `highpass=f=80,afftdn=nf=-25`,
   /// `normalizeAudio` -> `dynaudnorm=f=150:g=15`).
@@ -278,6 +329,10 @@ class MediaKitPreviewEngine implements PreviewEngine {
       ValueNotifier<PreviewVisualState>(const PreviewVisualState());
 
   final List<_VideoSlotPlayer> _videoSlots = <_VideoSlotPlayer>[];
+  final List<GlobalKey> _videoSlotKeys = <GlobalKey>[
+    GlobalKey(debugLabel: 'cutkel_video_slot_0'),
+    GlobalKey(debugLabel: 'cutkel_video_slot_1'),
+  ];
   final Map<String, _OverlayVideoPlayer> _overlayPool =
       <String, _OverlayVideoPlayer>{};
   final Map<String, _AudioTrackPlayer> _audioPool =
@@ -344,7 +399,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
             Offstage(
               offstage: true,
               child: Video(
-                key: ValueKey<String>('video_slot_$standbyIndex'),
+                key: _videoSlotKeys[standbyIndex],
                 controller: _videoSlots[standbyIndex].controller,
                 fit: fit,
                 controls: NoVideoControls,
@@ -356,7 +411,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
               Offstage(
                 offstage: true,
                 child: Video(
-                  key: ValueKey<String>('video_slot_${state.activeSlotIndex}'),
+                  key: _videoSlotKeys[state.activeSlotIndex],
                   controller: _videoSlots[state.activeSlotIndex].controller,
                   fit: fit,
                   controls: NoVideoControls,
@@ -488,7 +543,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
             Offstage(
               offstage: true,
               child: Video(
-                key: ValueKey<String>('video_slot_${slot.index}'),
+                key: _videoSlotKeys[slot.index],
                 controller: slot.controller,
                 fit: fit,
                 controls: NoVideoControls,
@@ -552,7 +607,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
       );
     } else {
       fg = Video(
-        key: ValueKey<String>('video_slot_${layer.slotIndex}'),
+        key: _videoSlotKeys[layer.slotIndex],
         controller: _videoSlots[layer.slotIndex].controller,
         fit: fit,
         controls: NoVideoControls,
@@ -612,28 +667,10 @@ class MediaKitPreviewEngine implements PreviewEngine {
       );
     }
 
-    final kf = layer.evaluatedTransform;
-    if (!kf.isIdentity) {
-      fg = LayoutBuilder(
-        builder: (context, constraints) {
-          final dx = (kf.positionX - 0.5) * constraints.maxWidth;
-          final dy = (kf.positionY - 0.5) * constraints.maxHeight;
-          return Opacity(
-            opacity: kf.opacity.clamp(0.0, 1.0),
-            child: Transform.translate(
-              offset: Offset(dx, dy),
-              child: Transform.rotate(
-                angle: kf.rotationDeg * math.pi / 180.0,
-                child: Transform.scale(
-                  scale: kf.scale.clamp(0.05, 6.0),
-                  child: fg,
-                ),
-              ),
-            ),
-          );
-        },
-      );
-    }
+    fg = applyKeyframeTransform(
+      child: fg,
+      evaluatedTransform: layer.evaluatedTransform,
+    );
 
     return Stack(
       fit: StackFit.expand,
@@ -784,14 +821,24 @@ class MediaKitPreviewEngine implements PreviewEngine {
     if (_disposed) return;
     isPlaying.value = false;
     _ticker?.stop();
+    // Cancel any queued play sync so an in-flight tick never restarts mpv.
+    _queuedSyncMs = null;
+    _queuedForceSeek = false;
+    _queuedAllowPlay = false;
     for (final slot in _videoSlots) {
-      await slot.player.pause();
+      if (slot.player.state.playing) {
+        await slot.player.pause();
+      }
     }
     for (final ov in _overlayPool.values) {
-      await ov.player.pause();
+      if (ov.player.state.playing) {
+        await ov.player.pause();
+      }
     }
     for (final audio in _audioPool.values) {
-      await audio.player.pause();
+      if (audio.player.state.playing) {
+        await audio.player.pause();
+      }
     }
   }
 
@@ -915,7 +962,9 @@ class MediaKitPreviewEngine implements PreviewEngine {
       } else {
         final currentSlot = _selectSlotForClip(videoSlot.clip.id);
         final standbySlot = _videoSlots[1 - currentSlot.index];
-        await standbySlot.player.pause();
+        if (standbySlot.player.state.playing) {
+          await standbySlot.player.pause();
+        }
 
         final layer = await _syncSingleVideoSlot(
           project: project,
@@ -1146,7 +1195,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
     final clipChanged = slotPlayer.loadedClipId != videoSlot.clip.id ||
         slotPlayer.loadedPath != playPath;
     await slotPlayer.openIfNeeded(videoSlot.clip.id, playPath);
-    await slotPlayer.player.setRate(videoSlot.clip.clampedSpeed);
+    await slotPlayer.applyRate(videoSlot.clip.clampedSpeed);
 
     final fadeGain = videoSlot.clip.fadeGainAt(localOffsetMs);
     final vol = (_previewMuted || project.videoTrackMuted || !asset.hasAudio)
@@ -1172,7 +1221,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
       await slotPlayer.player.seek(Duration(milliseconds: targetSourceMs));
     }
 
-    if (allowPlay) {
+    if (allowPlay && isPlaying.value) {
       if (!slotPlayer.player.state.playing) {
         await slotPlayer.player.play();
       }

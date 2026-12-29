@@ -782,10 +782,15 @@ class _PreviewStageState extends State<PreviewStage> {
                                 // Adjustment Layers (Color Grading / Vignette /
                                 // Deterministic Camera Shake) strictly below
                                 // top-level Text & Subtitles.
+                                // Pass buildVideoSurface() via `child` so 60fps
+                                // playhead ticks NEVER recreate the Video widget!
                                 ValueListenableBuilder<int>(
                                   valueListenable:
                                       widget.previewEngine.playheadMs,
-                                  builder: (context, ms, _) {
+                                  child: widget.previewEngine.buildVideoSurface(
+                                    fit: BoxFit.contain,
+                                  ),
+                                  builder: (context, ms, videoSurface) {
                                     final frame =
                                         TimelineOps.resolveAt(project, ms);
                                     final needsVideoBackdropCapture =
@@ -805,10 +810,7 @@ class _PreviewStageState extends State<PreviewStage> {
                                       child: Stack(
                                         fit: StackFit.expand,
                                         children: <Widget>[
-                                          widget.previewEngine
-                                              .buildVideoSurface(
-                                            fit: BoxFit.contain,
-                                          ),
+                                          videoSurface!,
                                           if (needsVideoBackdropCapture)
                                             Positioned.fill(
                                               child: IgnorePointer(
@@ -1271,16 +1273,21 @@ class _PreviewStageState extends State<PreviewStage> {
     if (clip.hasShake) {
       final shake = clip.evaluateShakeAtTimelineMs(playheadMs);
       if (!shake.isIdentity) {
+        final dx = (shake.offsetXNorm * canvasW);
+        final dy = (shake.offsetYNorm * canvasH);
+        final safeDx = dx.isFinite ? dx : 0.0;
+        final safeDy = dy.isFinite ? dy : 0.0;
+        final safeRot = shake.rotationRad.isFinite ? shake.rotationRad : 0.0;
+        final safeScale = shake.overscanScale.isFinite
+            ? shake.overscanScale.clamp(1.0, 2.0)
+            : 1.0;
         out = ClipRect(
           child: Transform.translate(
-            offset: Offset(
-              shake.offsetXNorm * canvasW,
-              shake.offsetYNorm * canvasH,
-            ),
+            offset: Offset(safeDx, safeDy),
             child: Transform.rotate(
-              angle: shake.rotationRad,
+              angle: safeRot,
               child: Transform.scale(
-                scale: shake.overscanScale,
+                scale: safeScale,
                 child: out,
               ),
             ),

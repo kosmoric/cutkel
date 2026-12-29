@@ -34,11 +34,13 @@ class CubicBezierPoints {
   bool get isLinear =>
       (x1 - y1).abs() < 0.001 && (x2 - y2).abs() < 0.001;
 
+  static double _finite(double v, double fallback) => v.isFinite ? v : fallback;
+
   CubicBezierPoints clamped() => CubicBezierPoints(
-        x1: x1.clamp(minX, maxX),
-        y1: y1.clamp(minY, maxY),
-        x2: x2.clamp(minX, maxX),
-        y2: y2.clamp(minY, maxY),
+        x1: _finite(x1, 0.0).clamp(minX, maxX),
+        y1: _finite(y1, 0.0).clamp(minY, maxY),
+        x2: _finite(x2, 1.0).clamp(minX, maxX),
+        y2: _finite(y2, 1.0).clamp(minY, maxY),
       );
 
   CubicBezierPoints copyWith({
@@ -48,10 +50,10 @@ class CubicBezierPoints {
     double? y2,
   }) {
     return CubicBezierPoints(
-      x1: (x1 ?? this.x1).clamp(minX, maxX),
-      y1: (y1 ?? this.y1).clamp(minY, maxY),
-      x2: (x2 ?? this.x2).clamp(minX, maxX),
-      y2: (y2 ?? this.y2).clamp(minY, maxY),
+      x1: _finite(x1 ?? this.x1, this.x1).clamp(minX, maxX),
+      y1: _finite(y1 ?? this.y1, this.y1).clamp(minY, maxY),
+      x2: _finite(x2 ?? this.x2, this.x2).clamp(minX, maxX),
+      y2: _finite(y2 ?? this.y2, this.y2).clamp(minY, maxY),
     );
   }
 
@@ -78,9 +80,13 @@ class CubicBezierPoints {
 
   /// Solves `x(u) = t` and returns exact `y(u)` for normalized progress
   /// `t ∈ [0.0, 1.0]`. Uses Newton-Raphson with guaranteed bisection fallback.
+  /// Always returns a finite value.
   double evaluate(double t) {
-    if (t <= 0.0) return 0.0;
+    if (!t.isFinite || t <= 0.0) return 0.0;
     if (t >= 1.0) return 1.0;
+    if (!x1.isFinite || !y1.isFinite || !x2.isFinite || !y2.isFinite) {
+      return t;
+    }
     if (isLinear) return t;
 
     // Fast Newton-Raphson pass.
@@ -88,12 +94,13 @@ class CubicBezierPoints {
     for (var i = 0; i < 8; i++) {
       final err = sampleX(u) - t;
       if (err.abs() < 1e-6) {
-        return sampleY(u);
+        final y = sampleY(u);
+        return y.isFinite ? y : t;
       }
       final d = sampleDerivativeX(u);
-      if (d.abs() < 1e-6) break;
+      if (!d.isFinite || d.abs() < 1e-6) break;
       final next = u - (err / d);
-      if (next < 0.0 || next > 1.0) break;
+      if (!next.isFinite || next < 0.0 || next > 1.0) break;
       u = next;
     }
 
@@ -115,7 +122,8 @@ class CubicBezierPoints {
       }
       u = mid;
     }
-    return sampleY(u);
+    final y = sampleY(u);
+    return y.isFinite ? y : t;
   }
 
   String formatShort() =>
@@ -362,7 +370,10 @@ abstract final class KeyframeEvaluator {
       (k) => (k.timeOffsetMs - next.timeOffsetMs).abs() <= toleranceMs,
     );
     if (idx >= 0) {
-      list[idx] = next.copyWith(id: list[idx].id);
+      list[idx] = next.copyWith(
+        id: list[idx].id,
+        timeOffsetMs: list[idx].timeOffsetMs,
+      );
     } else {
       list.add(next);
     }
@@ -433,11 +444,16 @@ abstract final class KeyframeEvaluator {
         final t = ((timeOffsetMs - a.timeOffsetMs) / span).clamp(0.0, 1.0);
         final u = a.resolvedCurve.evaluate(t);
         return EvaluatedTransform(
-          scale: _lerp(a.scale, b.scale, u).clamp(0.05, 6.0),
-          positionX: _lerp(a.positionX, b.positionX, u),
-          positionY: _lerp(a.positionY, b.positionY, u),
-          rotationDeg: _lerp(a.rotationDeg, b.rotationDeg, u),
-          opacity: _lerp(a.opacity, b.opacity, u).clamp(0.0, 1.0),
+          scale: _safeFinite(_lerp(a.scale, b.scale, u), a.scale).clamp(0.05, 6.0),
+          positionX: _safeFinite(_lerp(a.positionX, b.positionX, u), a.positionX)
+              .clamp(-2.0, 3.0),
+          positionY: _safeFinite(_lerp(a.positionY, b.positionY, u), a.positionY)
+              .clamp(-2.0, 3.0),
+          rotationDeg:
+              _safeFinite(_lerp(a.rotationDeg, b.rotationDeg, u), a.rotationDeg)
+                  .clamp(-720.0, 720.0),
+          opacity:
+              _safeFinite(_lerp(a.opacity, b.opacity, u), a.opacity).clamp(0.0, 1.0),
         );
       }
     }
@@ -545,6 +561,9 @@ abstract final class KeyframeEvaluator {
   }
 
   static double _lerp(double a, double b, double t) => a + (b - a) * t;
+
+  static double _safeFinite(double v, double fallback) =>
+      v.isFinite ? v : (fallback.isFinite ? fallback : 0.0);
 
   static double _clampValue(double v, double? minV, double? maxV) {
     var out = v;

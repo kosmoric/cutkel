@@ -155,129 +155,158 @@ class _TimelinePanelState extends State<TimelinePanel> {
                 _lastViewportWidth = trackViewportWidth;
                 final extentPx = _msToPx(project.timelineExtentMs + 8000);
                 final contentWidth = math.max(trackViewportWidth, extentPx);
+                final totalTracksHeight = _rulerHeight +
+                    _effectiveTextHeight(project) +
+                    1 +
+                    _effectiveSubHeight(project) +
+                    1 +
+                    (_showAdjustmentTrack(project)
+                        ? _effectiveAdjustmentHeight(project) + 1
+                        : 0) +
+                    _effectiveOverlayHeight(project) +
+                    1 +
+                    _videoLaneHeight +
+                    1 +
+                    _audioLaneHeight;
+                final contentHeight =
+                    math.max(constraints.maxHeight, totalTracksHeight);
 
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    _buildTrackHeaders(project),
-                    const VerticalDivider(width: 1, color: AppTheme.border),
-                    Expanded(
-                      child: Scrollbar(
-                        controller: _hScrollCtrl,
-                        thumbVisibility: !widget.compact,
-                        child: SingleChildScrollView(
-                          controller: _hScrollCtrl,
-                          scrollDirection: Axis.horizontal,
-                          child: SizedBox(
-                            width: contentWidth,
-                            child: Stack(
-                              children: <Widget>[
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                return SingleChildScrollView(
+                  child: SizedBox(
+                    height: contentHeight,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        _buildTrackHeaders(project),
+                        const VerticalDivider(width: 1, color: AppTheme.border),
+                        Expanded(
+                          child: Scrollbar(
+                            controller: _hScrollCtrl,
+                            thumbVisibility: !widget.compact,
+                            child: SingleChildScrollView(
+                              controller: _hScrollCtrl,
+                              scrollDirection: Axis.horizontal,
+                              child: SizedBox(
+                                width: contentWidth,
+                                child: Stack(
                                   children: <Widget>[
-                                    _buildRuler(contentWidth, pps),
-                                    _buildTextLane(project, contentWidth),
-                                    const Divider(
-                                      height: 1,
-                                      color: AppTheme.border,
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: <Widget>[
+                                        _buildRuler(contentWidth, pps),
+                                        _buildTextLane(project, contentWidth),
+                                        const Divider(
+                                          height: 1,
+                                          color: AppTheme.border,
+                                        ),
+                                        _buildSubtitleLane(
+                                          project,
+                                          contentWidth,
+                                        ),
+                                        const Divider(
+                                          height: 1,
+                                          color: AppTheme.border,
+                                        ),
+                                        if (_showAdjustmentTrack(project)) ...<Widget>[
+                                          _buildAdjustmentLane(
+                                            project,
+                                            contentWidth,
+                                          ),
+                                          const Divider(
+                                            height: 1,
+                                            color: AppTheme.border,
+                                          ),
+                                        ],
+                                        _buildOverlayLane(
+                                          project,
+                                          contentWidth,
+                                        ),
+                                        const Divider(
+                                          height: 1,
+                                          color: AppTheme.border,
+                                        ),
+                                        _buildVideoLane(
+                                          project,
+                                          slots,
+                                          contentWidth,
+                                        ),
+                                        const Divider(
+                                          height: 1,
+                                          color: AppTheme.border,
+                                        ),
+                                        _buildAudioLane(project, contentWidth),
+                                        const Expanded(
+                                          child: ColoredBox(
+                                            color: AppTheme.timelineTrackBg,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    _buildSubtitleLane(project, contentWidth),
-                                    const Divider(
-                                      height: 1,
-                                      color: AppTheme.border,
-                                    ),
-                                    if (_showAdjustmentTrack(project)) ...<Widget>[
-                                      _buildAdjustmentLane(
-                                        project,
-                                        contentWidth,
-                                      ),
-                                      const Divider(
-                                        height: 1,
-                                        color: AppTheme.border,
-                                      ),
-                                    ],
-                                    _buildOverlayLane(project, contentWidth),
-                                    const Divider(
-                                      height: 1,
-                                      color: AppTheme.border,
-                                    ),
-                                    _buildVideoLane(
-                                      project,
-                                      slots,
-                                      contentWidth,
-                                    ),
-                                    const Divider(
-                                      height: 1,
-                                      color: AppTheme.border,
-                                    ),
-                                    _buildAudioLane(project, contentWidth),
-                                    const Expanded(
-                                      child: ColoredBox(
-                                        color: AppTheme.timelineTrackBg,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                // Subtle white magnetic snap guide line
-                                if (_activeSnapGuideMs != null)
-                                  Positioned(
-                                    left: _msToPx(_activeSnapGuideMs!) - 0.5,
-                                    top: 0,
-                                    bottom: 0,
-                                    child: IgnorePointer(
-                                      child: Container(
-                                        width: 1,
-                                        color: AppTheme.accent
-                                            .withValues(alpha: 0.72),
-                                      ),
-                                    ),
-                                  ),
-                                // Pure white Playhead line & handle
-                                ValueListenableBuilder<int>(
-                                  valueListenable: widget.playheadMs,
-                                  builder: (context, ms, _) {
-                                    final x = _msToPx(ms);
-                                    return Positioned(
-                                      left: x - 6,
-                                      top: 0,
-                                      bottom: 0,
-                                      child: IgnorePointer(
-                                        child: SizedBox(
-                                          width: 12,
-                                          child: Column(
-                                            children: <Widget>[
-                                              Container(
-                                                width: 10,
-                                                height: 11,
-                                                decoration: const BoxDecoration(
-                                                  color: AppTheme.playhead,
-                                                  borderRadius:
-                                                      BorderRadius.vertical(
-                                                    top: Radius.circular(2),
-                                                    bottom: Radius.circular(5),
-                                                  ),
-                                                ),
-                                              ),
-                                              Expanded(
-                                                child: Container(
-                                                  width: 1.5,
-                                                  color: AppTheme.playhead,
-                                                ),
-                                              ),
-                                            ],
+                                    // Subtle white magnetic snap guide line
+                                    if (_activeSnapGuideMs != null)
+                                      Positioned(
+                                        left: _msToPx(_activeSnapGuideMs!) - 0.5,
+                                        top: 0,
+                                        bottom: 0,
+                                        child: IgnorePointer(
+                                          child: Container(
+                                            width: 1,
+                                            color: AppTheme.accent
+                                                .withValues(alpha: 0.72),
                                           ),
                                         ),
                                       ),
-                                    );
-                                  },
+                                    // Pure white Playhead line & handle
+                                    ValueListenableBuilder<int>(
+                                      valueListenable: widget.playheadMs,
+                                      builder: (context, ms, _) {
+                                        final x = _msToPx(ms);
+                                        return Positioned(
+                                          left: x - 6,
+                                          top: 0,
+                                          bottom: 0,
+                                          child: IgnorePointer(
+                                            child: SizedBox(
+                                              width: 12,
+                                              child: Column(
+                                                children: <Widget>[
+                                                  Container(
+                                                    width: 10,
+                                                    height: 11,
+                                                    decoration:
+                                                        const BoxDecoration(
+                                                      color: AppTheme.playhead,
+                                                      borderRadius:
+                                                          BorderRadius.vertical(
+                                                        top: Radius.circular(2),
+                                                        bottom:
+                                                            Radius.circular(5),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  Expanded(
+                                                    child: Container(
+                                                      width: 1.5,
+                                                      color: AppTheme.playhead,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 );
               },
             ),

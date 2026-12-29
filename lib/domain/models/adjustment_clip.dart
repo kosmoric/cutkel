@@ -115,23 +115,24 @@ class AdjustmentClip {
   /// [timelineMs]. Uses the exact same formula emitted to FFmpeg Export.
   EvaluatedCameraShake evaluateShakeAtTimelineMs(int timelineMs) {
     if (!hasShake) return EvaluatedCameraShake.none;
-    final t = timelineMs / 1000.0;
+    final t = (timelineMs < 0 ? 0 : timelineMs) / 1000.0;
     final f = clampedFrequencyHz;
     final amp = maxTranslationNorm * effectiveShakeIntensity;
-    final dxNorm = amp *
+    final dxRaw = amp *
         (0.65 * math.sin(2.0 * math.pi * f * t) +
             0.35 * math.sin(2.0 * math.pi * f * 1.73 * t + 1.1));
-    final dyNorm = amp *
+    final dyRaw = amp *
         (0.65 * math.cos(2.0 * math.pi * f * 1.19 * t + 0.5) +
             0.35 * math.sin(2.0 * math.pi * f * 2.11 * t + 2.3));
-    final rotRad = (effectiveShakeRotationDeg * math.pi / 180.0) *
+    final rotRaw = (effectiveShakeRotationDeg * math.pi / 180.0) *
         (0.70 * math.sin(2.0 * math.pi * f * 0.83 * t + 0.7) +
             0.30 * math.cos(2.0 * math.pi * f * 1.61 * t));
+    final safeOverscan = overscanScale.isFinite ? overscanScale.clamp(1.0, 2.0) : 1.0;
     return EvaluatedCameraShake(
-      offsetXNorm: dxNorm,
-      offsetYNorm: dyNorm,
-      rotationRad: rotRad,
-      overscanScale: overscanScale,
+      offsetXNorm: dxRaw.isFinite ? dxRaw.clamp(-0.25, 0.25) : 0.0,
+      offsetYNorm: dyRaw.isFinite ? dyRaw.clamp(-0.25, 0.25) : 0.0,
+      rotationRad: rotRaw.isFinite ? rotRaw.clamp(-0.5, 0.5) : 0.0,
+      overscanScale: safeOverscan,
     );
   }
 

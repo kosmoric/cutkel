@@ -18,11 +18,14 @@ import 'package:cutkel/domain/timeline/timeline_ops.dart';
 import 'package:cutkel/features/editor/editor_controller.dart';
 import 'package:cutkel/features/editor/widgets/bezier_graph_editor.dart';
 import 'package:cutkel/features/editor/widgets/clip_inspector.dart';
+import 'package:cutkel/features/editor/widgets/media_bin_panel.dart';
 import 'package:cutkel/features/editor/widgets/preview_stage.dart';
+import 'package:cutkel/features/timeline/timeline_panel.dart';
 import 'package:cutkel/services/ffmpeg/cli_ffmpeg_executor.dart';
 import 'package:cutkel/services/ffmpeg/ffmpeg_locator.dart';
 import 'package:cutkel/services/fonts/font_manager_service.dart';
 import 'package:cutkel/services/media_import/media_picker_service.dart';
+import 'package:cutkel/services/preview/media_kit_preview_engine.dart';
 import 'package:cutkel/services/preview/preview_engine.dart';
 import 'package:cutkel/services/storage/cache_manager.dart';
 import 'package:cutkel/services/storage/local_project_repository.dart';
@@ -106,6 +109,51 @@ class _FakeV170Controller extends EditorSessionController {
 
   @override
   void endGesture() {}
+
+  int importMediaCalls = 0;
+
+  @override
+  Future<void> importMedia({
+    MediaImportFilter filter = MediaImportFilter.all,
+    bool autoAddToTimeline = false,
+    bool addAsOverlay = false,
+    int playheadMs = 0,
+  }) async {
+    importMediaCalls++;
+  }
+
+  @override
+  void addAdjustmentLayer({
+    required int atMs,
+    int? durationMs,
+    String? name,
+  }) {
+    final adj = AdjustmentClip(
+      id: 'adj_${_fakeState.project.adjustmentClips.length + 1}',
+      timelineStartMs: atMs < 0 ? 0 : atMs,
+      durationMs: durationMs ?? 4000,
+      name: name ?? 'Adjustment ${_fakeState.project.adjustmentClips.length + 1}',
+    );
+    _fakeState = _fakeState.copyWith(
+      project: _fakeState.project.copyWith(
+        adjustmentClips: <AdjustmentClip>[
+          ..._fakeState.project.adjustmentClips,
+          adj,
+        ],
+      ),
+      selection: SelectedClipRef(track: TrackKind.adjustment, clipId: adj.id),
+    );
+    notifyListeners();
+  }
+
+  @override
+  void selectClip(SelectedClipRef? ref) {
+    _fakeState = _fakeState.copyWith(
+      selection: ref,
+      clearSelection: ref == null,
+    );
+    notifyListeners();
+  }
 
   @override
   void updateVideoClip(
@@ -1011,4 +1059,353 @@ void main() {
       }
     });
   });
+
+  group('v1.7.1 Desktop Keyframe Playback & Click Responsiveness Regressions', () {
+    test('CubicBezierPoints and KeyframeEvaluator never produce NaN/Infinity on extreme or duplicate inputs', () {
+      // Extreme vertical / degenerate control points + NaN/Infinity t values.
+      const extremeCurves = <CubicBezierPoints>[
+        CubicBezierPoints(x1: 0.0, y1: 1.4, x2: 0.0, y2: -0.4),
+        CubicBezierPoints(x1: 1.0, y1: -0.4, x2: 1.0, y2: 1.4),
+        CubicBezierPoints(x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0),
+        CubicBezierPoints(x1: 1.0, y1: 1.0, x2: 1.0, y2: 1.0),
+        CubicBezierPoints(x1: double.nan, y1: double.infinity, x2: double.negativeInfinity, y2: double.nan),
+      ];
+      for (final curve in extremeCurves) {
+        final clamped = curve.clamped();
+        expect(clamped.x1.isFinite, isTrue);
+        expect(clamped.y1.isFinite, isTrue);
+        expect(clamped.x2.isFinite, isTrue);
+        expect(clamped.y2.isFinite, isTrue);
+        for (final t in <double>[-1.0, 0.0, 0.0001, 0.25, 0.5, 0.75, 0.9999, 1.0, 2.0, double.nan, double.infinity, double.negativeInfinity]) {
+          final y = curve.evaluate(t);
+          expect(y.isFinite, isTrue, reason: 'curve=$curve t=$t produced $y');
+        }
+      }
+
+      // Duplicate timestamps & extreme negative overshoot stay safely clamped & finite.
+      final dupKfs = <TransformKeyframe>[
+        const TransformKeyframe(
+          id: 'k0',
+          timeOffsetMs: 1000,
+          scale: 0.2,
+          opacity: 0.0,
+          easing: KeyframeEasing.overshoot,
+        ),
+        const TransformKeyframe(
+          id: 'k1',
+          timeOffsetMs: 1000,
+          scale: 3.0,
+          opacity: 1.0,
+        ),
+        const TransformKeyframe(
+          id: 'k2',
+          timeOffsetMs: 2000,
+          scale: 0.1,
+          opacity: 0.0,
+          easing: KeyframeEasing.custom,
+          bezierX1: 0.2,
+          bezierY1: -0.4,
+          bezierX2: 0.8,
+          bezierY2: 1.4,
+        ),
+      ];
+      for (var ms = 0; ms <= 2500; ms += 50) {
+        final ev = KeyframeEvaluator.evaluate(dupKfs, ms);
+        expect(ev.scale.isFinite, isTrue);
+        expect(ev.scale, inInclusiveRange(0.05, 6.0));
+        expect(ev.positionX.isFinite, isTrue);
+        expect(ev.positionY.isFinite, isTrue);
+        expect(ev.rotationDeg.isFinite, isTrue);
+        expect(ev.opacity.isFinite, isTrue);
+        expect(ev.opacity, inInclusiveRange(0.0, 1.0));
+      }
+
+      // Upsert near an existing keyframe updates in-place without duplicating or shifting timeOffsetMs.
+      final existing = <TransformKeyframe>[
+        const TransformKeyframe(
+          id: 'kf_a',
+          timeOffsetMs: 1000,
+          scale: 1.0,
+          easing: KeyframeEasing.overshoot,
+        ),
+      ];
+      final updated = KeyframeEvaluator.upsert(
+        existing,
+        existing.first.copyWith(timeOffsetMs: 1040, scale: 1.8),
+      );
+      expect(updated.length, 1);
+      expect(updated.single.id, 'kf_a');
+      expect(updated.single.timeOffsetMs, 1000);
+      expect(updated.single.scale, closeTo(1.8, 1e-4));
+      expect(updated.single.easing, KeyframeEasing.overshoot);
+    });
+
+    testWidgets(
+      'Desktop 1280x720: 9:16 27s clip with Zoom keyframes + easing plays without StackOverflow and Pause/Import/Adjust respond cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final project = CutkelProject(
+          id: 'p_repro_v171',
+          name: 'Repro 9x16',
+          createdAtMs: 1,
+          updatedAtMs: 1,
+          aspectRatio: AspectRatioPreset.portrait9x16,
+          assets: const <MediaAsset>[
+            MediaAsset(
+              id: 'a1',
+              type: MediaAssetType.video,
+              path: 'C:/fake/clip_27s.mp4',
+              displayName: 'clip_27s.mp4',
+              durationMs: 27250,
+              width: 720,
+              height: 1280,
+              fps: 30,
+              hasAudio: true,
+            ),
+          ],
+          videoClips: const <VideoClip>[
+            VideoClip(
+              id: 'v1',
+              assetId: 'a1',
+              sourceInMs: 0,
+              sourceOutMs: 27250,
+              keyframes: <TransformKeyframe>[
+                TransformKeyframe(
+                  id: 'k1',
+                  timeOffsetMs: 0,
+                  scale: 1.0,
+                  easing: KeyframeEasing.overshoot,
+                ),
+                TransformKeyframe(
+                  id: 'k2',
+                  timeOffsetMs: 10000,
+                  scale: 2.2,
+                  easing: KeyframeEasing.easeOutExpo,
+                ),
+              ],
+            ),
+          ],
+        );
+
+        final ctrl = _FakeV170Controller(
+          EditorState(
+            project: project,
+            projectDir: r'C:\Cutkel\build\test_tmp\p_repro_v171',
+            selection: const SelectedClipRef(track: TrackKind.video, clipId: 'v1'),
+          ),
+        );
+        final engine = _DesktopPlaybackTestEngine(project);
+        addTearDown(ctrl.dispose);
+        addTearDown(engine.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: ctrl,
+                builder: (_, _) {
+                  final s = ctrl.state!;
+                  return Column(
+                    children: <Widget>[
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            MediaBinPanel(
+                              controller: ctrl,
+                              editorState: s,
+                              activeTab: 0,
+                              onAddText: () {},
+                              onOpenVoiceover: () {},
+                              currentPlayheadMs: () => engine.playheadMs.value,
+                            ),
+                            Expanded(
+                              child: PreviewStage(
+                                previewEngine: engine,
+                                controller: ctrl,
+                                editorState: s,
+                              ),
+                            ),
+                            ValueListenableBuilder<int>(
+                              valueListenable: engine.playheadMs,
+                              builder: (_, ms, _) => ClipInspectorPanel(
+                                controller: ctrl,
+                                editorState: s,
+                                playheadMs: ms,
+                                onSeek: (t) => engine.seekTo(t),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(
+                        height: 348,
+                        child: TimelinePanel(
+                          controller: ctrl,
+                          editorState: s,
+                          playheadMs: engine.playheadMs,
+                          onSeek: (ms, {exact = true}) => engine.seekTo(ms),
+                          onSplit: () {},
+                          onAddText: () {},
+                          onImportQuick: () {},
+                          onOpenVoiceover: () {},
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Press Play and step through non-identity Zoom keyframe frames
+        // (regression test for v1.7.0 self-referential LayoutBuilder StackOverflow).
+        await tester.tap(find.byIcon(Icons.play_arrow));
+        await tester.pump();
+        expect(engine.isPlaying.value, isTrue);
+
+        for (final ms in <int>[100, 2500, 6500, 10000, 18000]) {
+          engine.advanceTo(ms);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+
+        // Video surface is still mounted and painted with non-identity transform!
+        expect(find.byKey(const ValueKey<String>('fake_video_frame')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 2) While actively playing, clicking Import Local Media, Adjust, and Pause MUST all respond!
+        await tester.tap(find.text('Import Local Media'));
+        await tester.pump();
+        expect(ctrl.importMediaCalls, 1);
+
+        await tester.tap(find.text('Adjust').first);
+        await tester.pump();
+        expect(ctrl.state!.project.adjustmentClips.length, 1);
+
+        await tester.tap(find.byIcon(Icons.pause));
+        await tester.pump();
+        expect(engine.isPlaying.value, isFalse);
+        expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      },
+    );
+  });
+}
+
+class _DesktopPlaybackTestEngine implements PreviewEngine {
+  _DesktopPlaybackTestEngine(this._project) {
+    _updateVisual(0);
+  }
+
+  CutkelProject _project;
+
+  @override
+  final ValueNotifier<int> playheadMs = ValueNotifier<int>(0);
+
+  @override
+  final ValueNotifier<bool> isPlaying = ValueNotifier<bool>(false);
+
+  @override
+  final ValueNotifier<PreviewVisualState> visualState =
+      ValueNotifier<PreviewVisualState>(const PreviewVisualState());
+
+  bool _muted = false;
+
+  void _updateVisual(int ms) {
+    final clip = _project.videoClips.first;
+    final ev = KeyframeEvaluator.evaluate(clip.keyframes, ms);
+    visualState.value = PreviewVisualState(
+      hasContent: true,
+      evaluatedTransform: ev,
+      colorAdjustments: clip.colorAdjustments,
+      clipTransform: clip.transform,
+      canvasBackground: _project.canvasBackground,
+    );
+  }
+
+  void advanceTo(int ms) {
+    playheadMs.value = ms;
+    _updateVisual(ms);
+  }
+
+  @override
+  Widget buildVideoSurface({BoxFit fit = BoxFit.contain}) {
+    return ValueListenableBuilder<PreviewVisualState>(
+      valueListenable: visualState,
+      builder: (_, state, _) {
+        return MediaKitPreviewEngine.applyKeyframeTransform(
+          evaluatedTransform: state.evaluatedTransform,
+          child: const ColoredBox(
+            key: ValueKey<String>('fake_video_frame'),
+            color: Color(0xFFFFEE00),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget buildOverlayVideoSurface(
+    String overlayClipId, {
+    BoxFit fit = BoxFit.contain,
+  }) =>
+      const SizedBox.shrink();
+
+  @override
+  Future<void> syncProject(CutkelProject project) async {
+    _project = project;
+    _updateVisual(playheadMs.value);
+  }
+
+  @override
+  Future<void> seekTo(int timelineMs, {bool exact = true}) async {
+    advanceTo(timelineMs);
+  }
+
+  @override
+  Future<void> play() async {
+    isPlaying.value = true;
+    _updateVisual(playheadMs.value);
+  }
+
+  @override
+  Future<void> pause() async {
+    isPlaying.value = false;
+  }
+
+  @override
+  Future<void> togglePlayPause() async {
+    if (isPlaying.value) {
+      await pause();
+    } else {
+      await play();
+    }
+  }
+
+  @override
+  void setPreviewMuted(bool muted) => _muted = muted;
+
+  @override
+  bool get previewMuted => _muted;
+
+  @override
+  void setProxyConfig({
+    required bool enabled,
+    required Map<String, String> proxyPathsByAssetId,
+  }) {}
+
+  @override
+  void attachTicker(TickerProvider vsync) {}
+
+  @override
+  Future<void> dispose() async {
+    playheadMs.dispose();
+    isPlaying.dispose();
+    visualState.dispose();
+  }
 }

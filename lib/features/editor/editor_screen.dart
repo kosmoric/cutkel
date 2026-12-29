@@ -50,7 +50,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
 
   int _activeDrawerTab = 0; // 0 = Media, 1 = Text, 2 = Audio
   bool _isMediaBinCollapsed = false;
-  double _timelineHeight = 334;
+  double _timelineHeight = 348;
   String? _lastShownError;
   String? _lastShownStatus;
   bool _isPopping = false;
