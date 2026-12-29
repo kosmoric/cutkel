@@ -254,7 +254,7 @@ abstract final class FfmpegFiltergraphBuilder {
               'setpts=PTS-STARTPTS,'
               '$inlineReverseV'
               'setpts=PTS/$speedExpr,'
-              '${prePrefix}fps=$fps,setsar=1'
+              '${prePrefix}fps=$fps,setpts=PTS-STARTPTS,setsar=1'
               '[vraw$i]',
             );
           }
@@ -576,8 +576,9 @@ abstract final class FfmpegFiltergraphBuilder {
         final speedExpr = _formatNumber(pip.clampedSpeed);
         chainParts.write(
           '[$inputIdx:v]trim=start=$inSec:end=$outSec,'
-          'setpts=(PTS-STARTPTS)/$speedExpr+$startSec/TB,'
-          'fps=$fps$extrasChain,scale=$safeBaseW:-2',
+          'setpts=(PTS-STARTPTS)/$speedExpr,'
+          'fps=$fps,setpts=PTS-STARTPTS+$startSec/TB'
+          '$extrasChain,scale=$safeBaseW:-2',
         );
       }
 
@@ -656,6 +657,7 @@ abstract final class FfmpegFiltergraphBuilder {
       final String yExpr;
       final bool useFrameEval;
 
+      final blendFfmpeg = pip.blendMode.ffmpegMode;
       if (hasKfs) {
         final animFilters = _buildKeyframeOverlayModifiers(
           keyframes: pip.keyframes,
@@ -663,6 +665,7 @@ abstract final class FfmpegFiltergraphBuilder {
           fallbackOpacity: pip.opacity,
           fallbackScale: 1.0,
           timeVar: 't',
+          overlayUsesRgb: blendFfmpeg != null,
         );
         if (maskOverlay != null) {
           final mod = animFilters.isEmpty ? 'null' : animFilters;
@@ -708,7 +711,6 @@ abstract final class FfmpegFiltergraphBuilder {
         useFrameEval = false;
       }
 
-      final blendFfmpeg = pip.blendMode.ffmpegMode;
       final evalArg = useFrameEval ? ':eval=frame' : '';
       if (blendFfmpeg == null) {
         filters.add(
@@ -720,7 +722,9 @@ abstract final class FfmpegFiltergraphBuilder {
       } else {
         // Alpha-preserving, canvas-safe GPU-equivalent blend compositing:
         // 1. Place transformed/keyframed RGBA overlay onto a full-canvas
-        //    transparent timeline frame so outer canvas alpha stays 0.
+        //    transparent timeline frame (`format=rgb` preserves RGBA alpha and
+        //    prevents libavfilter from inserting an `auto_scale` after
+        //    `scale=eval=frame`).
         // 2. Blend full RGB canvas against the base stream using `blend`.
         // 3. Re-attach the exact overlay alpha (bounds + corner mask + chroma
         //    key + opacity) via `alphamerge` and composite over the untouched
@@ -734,7 +738,7 @@ abstract final class FfmpegFiltergraphBuilder {
         );
         filters.add(
           '[ovBg$ovIdx][$pipLabel]'
-          "overlay=x='$xExpr':y='$yExpr'$evalArg:"
+          "overlay=x='$xExpr':y='$yExpr'$evalArg:format=rgb:"
           "eof_action=pass:enable='between(t,$startSec,$endSec)',"
           'format=rgba,split=2[ovRgbIn$ovIdx][ovAlpIn$ovIdx]',
         );
@@ -1101,7 +1105,7 @@ abstract final class FfmpegFiltergraphBuilder {
       );
       filters.add(
         '[vfgsrc$index]'
-        'scale=$width:$height:force_original_aspect_ratio=decrease'
+        'scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2'
         '[$fgLabel]',
       );
     } else {
@@ -1113,7 +1117,7 @@ abstract final class FfmpegFiltergraphBuilder {
       );
       filters.add(
         '[$inputLabel]'
-        'scale=$width:$height:force_original_aspect_ratio=decrease'
+        'scale=$width:$height:force_original_aspect_ratio=decrease:force_divisible_by=2'
         '[$fgLabel]',
       );
     }
@@ -1125,9 +1129,9 @@ abstract final class FfmpegFiltergraphBuilder {
       fallbackScale: 1.0,
       timeVar: 't',
     );
-        final animLabel = 'vka$index';
-        final modChain = animChain.isEmpty ? 'null' : animChain;
-        filters.add('[$fgLabel]$modChain[$animLabel]');
+    final animLabel = 'vka$index';
+    final modChain = animChain.isEmpty ? 'null' : animChain;
+    filters.add('[$fgLabel]$modChain[$animLabel]');
 
     final pxExpr = KeyframeEvaluator.buildFfmpegExpr(
       keyframes: keyframes,
@@ -1145,7 +1149,7 @@ abstract final class FfmpegFiltergraphBuilder {
     filters.add(
       '[$bgLabel][$animLabel]'
       "overlay=x='($width*($pxExpr))-w/2':y='($height*($pyExpr))-h/2':"
-      'eval=frame,format=yuv420p,settb=AVTB'
+      'eval=frame:shortest=1,format=yuv420p,settb=AVTB'
       '[$outputLabel]',
     );
   }
@@ -1154,6 +1158,12 @@ abstract final class FfmpegFiltergraphBuilder {
   /// keyframed clip stream. Uses fast C-native `colorchannelmixer` for constant
   /// opacity and `fade=...:alpha=1` for text entrance/exit fades, falling back
   /// to per-pixel `geq` strictly for custom multi-point opacity curves.
+  ///
+  /// CRITICAL: When `hasScale` is true, `scale=...:eval=frame` MUST be the very
+  /// last stage (with NO trailing `format=...` filter). Appending `format=rgba`
+  /// after `scale=eval=frame` prevents `scale` from negotiating `overlay`'s
+  /// native `yuva420p` format, causing libavfilter to auto-insert an
+  /// `auto_scale` (`eval=init`) filter that locks frame dimensions to Frame 0!
   static String _buildKeyframeOverlayModifiers({
     required List<TransformKeyframe> keyframes,
     required double clipStartSec,
@@ -1163,6 +1173,7 @@ abstract final class FfmpegFiltergraphBuilder {
     int? nativeFadeInMs,
     int? nativeFadeOutMs,
     int? nativeClipDurationMs,
+    bool overlayUsesRgb = false,
   }) {
     final stages = <String>[];
     final hasScale =
@@ -1255,10 +1266,8 @@ abstract final class FfmpegFiltergraphBuilder {
         "scale=w='max(16,trunc(iw*($scaleExpr)/2)*2)':"
         "h='max(16,trunc(ih*($scaleExpr)/2)*2)':eval=frame",
       );
-    }
-
-    if (!hasRot && !hasOpacity) {
-      stages.add('format=rgba');
+    } else if (!hasRot && !hasOpacity) {
+      stages.add(overlayUsesRgb ? 'format=rgba' : 'format=yuva420p');
     }
 
     return stages.join(',');

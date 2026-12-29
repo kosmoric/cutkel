@@ -3,12 +3,12 @@
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
-  <p><strong>v1.7.1 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
+  <p><strong>v1.7.2 &middot; Built by Kosmoric — Free, Open-Source &amp; Offline</strong></p>
   <p>Clean, fast, minimalist video editor for Windows, Android, and Linux.</p>
   <p>
     <a href="https://kosmoric.github.io/cutkel/"><strong>Website &amp; Download</strong></a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.7.1 Release</strong></a>
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.7.2 Release</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
@@ -25,7 +25,7 @@
 - **Pure editing** — no built-in music library, no stock media, no templates, no cloud AI.
 - **Strict monochrome UI** — matte black-and-white Kosmoric design system (`#09090B` / `#111113` / `#27272A` / `#FFFFFF`) with restrained subtle smoked-glass chrome, gliding liquid pill controls, and 60–120fps matte preview &amp; timeline surfaces.
 
-## Features (v1.7.1)
+## Features (v1.7.2)
 
 - **Desktop Pro Motion & Compositing** — Interactive **Cubic Bezier Graph Editor** with draggable `P1`/`P2` handles (`Linear`, `Ease In-Out`, `Ease Out`, `Ease In`, `Fast-Slow-Fast`, `Overshoot`, and custom `(x1, y1, x2, y2)` curves matched in Preview and 8-segment FFmpeg Export), **Overlay Blending Modes** (`Normal`, `Screen`, `Add`, `Multiply`, `Overlay`, `Lighten`, `Darken`), dedicated **Adjustment Layer** track (global color grading, `.cube` 3D LUTs, and deterministic overscanned **Camera Shake**), and true dual-slot live **A → B Transition Preview** (`Crossfade`, `Slide Left/Right`, `Fade to Black`, `Fade to White`).
 
