@@ -31,6 +31,30 @@ class PreviewLayerState {
   final VisualEffects visualEffects;
   final ClipTransform clipTransform;
   final EvaluatedTransform evaluatedTransform;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PreviewLayerState &&
+      other.imagePath == imagePath &&
+      other.slotIndex == slotIndex &&
+      other.isMissingMedia == isMissingMedia &&
+      other.hasContent == hasContent &&
+      other.colorAdjustments == colorAdjustments &&
+      other.visualEffects == visualEffects &&
+      other.clipTransform == clipTransform &&
+      other.evaluatedTransform == evaluatedTransform;
+
+  @override
+  int get hashCode => Object.hash(
+        imagePath,
+        slotIndex,
+        isMissingMedia,
+        hasContent,
+        colorAdjustments,
+        visualEffects,
+        clipTransform,
+        evaluatedTransform,
+      );
 }
 
 /// Describes which visual state the Preview Stage should render right now.
@@ -73,6 +97,40 @@ class PreviewVisualState {
       transitionType != TransitionType.none &&
       transitionFromLayer != null &&
       transitionToLayer != null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PreviewVisualState &&
+      other.imagePath == imagePath &&
+      other.activeSlotIndex == activeSlotIndex &&
+      other.isMissingMedia == isMissingMedia &&
+      other.hasContent == hasContent &&
+      other.colorAdjustments == colorAdjustments &&
+      other.visualEffects == visualEffects &&
+      other.clipTransform == clipTransform &&
+      other.evaluatedTransform == evaluatedTransform &&
+      other.canvasBackground == canvasBackground &&
+      other.transitionType == transitionType &&
+      (other.transitionProgress - transitionProgress).abs() < 1e-4 &&
+      other.transitionFromLayer == transitionFromLayer &&
+      other.transitionToLayer == transitionToLayer;
+
+  @override
+  int get hashCode => Object.hash(
+        imagePath,
+        activeSlotIndex,
+        isMissingMedia,
+        hasContent,
+        colorAdjustments,
+        visualEffects,
+        clipTransform,
+        evaluatedTransform,
+        canvasBackground,
+        transitionType,
+        (transitionProgress * 1000).round(),
+        transitionFromLayer,
+        transitionToLayer,
+      );
 }
 
 /// Abstract real-time preview engine interface so platform playback backends

@@ -466,6 +466,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             controller: _controller,
             editorState: state,
             playheadMs: _previewEngine.playheadMs,
+            isPlaying: _previewEngine.isPlaying,
             onSeek: (ms, {exact = true}) =>
                 unawaited(_previewEngine.seekTo(ms, exact: exact)),
             onSplit: () =>
@@ -503,6 +504,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             controller: _controller,
             editorState: state,
             playheadMs: _previewEngine.playheadMs,
+            isPlaying: _previewEngine.isPlaying,
             compact: true,
             onSeek: (ms, {exact = true}) =>
                 unawaited(_previewEngine.seekTo(ms, exact: exact)),

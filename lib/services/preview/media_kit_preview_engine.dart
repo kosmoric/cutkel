@@ -42,6 +42,8 @@ class _VideoSlotPlayer {
   double? _lastRate;
   int _lastRateUpdateMs = 0;
   double? _lastVolumePct;
+  int lastSeekEpochMs = 0;
+  int lastObservedPosMs = -1;
 
   Future<void> ensureConfigured() async {
     if (configured) return;
@@ -107,6 +109,8 @@ class _VideoSlotPlayer {
     loadedPath = path;
     _lastRate = null;
     _lastVolumePct = null;
+    lastSeekEpochMs = 0;
+    lastObservedPosMs = -1;
     await player.open(Media(path), play: false);
   }
 
@@ -131,6 +135,8 @@ class _OverlayVideoPlayer {
   late final VideoController controller;
   String? loadedPath;
   bool configured = false;
+  double? _lastRate;
+  int lastSeekEpochMs = 0;
 
   Future<void> ensureConfigured() async {
     if (configured) return;
@@ -141,6 +147,13 @@ class _OverlayVideoPlayer {
       await platform.setProperty('keep-open', 'yes');
       await platform.setProperty('aid', 'no');
     }
+  }
+
+  Future<void> applyRate(double speed) async {
+    final clamped = speed.clamp(SpeedPoint.minSpeed, SpeedPoint.maxSpeed);
+    if (_lastRate != null && (_lastRate! - clamped).abs() < 0.001) return;
+    _lastRate = clamped;
+    await player.setRate(clamped);
   }
 
   Future<void> dispose() async {
@@ -161,6 +174,9 @@ class _AudioTrackPlayer {
   String? loadedPath;
   bool configured = false;
   String _lastAf = '';
+  double? _lastRate;
+  double? _lastVolumePct;
+  int lastSeekEpochMs = 0;
 
   Future<void> ensureConfigured() async {
     if (configured) return;
@@ -171,6 +187,13 @@ class _AudioTrackPlayer {
       await platform.setProperty('vo', 'null');
       await platform.setProperty('volume-max', '200');
     }
+  }
+
+  Future<void> applyRate(double speed) async {
+    final clamped = speed.clamp(SpeedPoint.minSpeed, SpeedPoint.maxSpeed);
+    if (_lastRate != null && (_lastRate! - clamped).abs() < 0.001) return;
+    _lastRate = clamped;
+    await player.setRate(clamped);
   }
 
   Future<void> applyAudioDsp({
@@ -193,6 +216,10 @@ class _AudioTrackPlayer {
   Future<void> applyVolume(double effectiveVolume) async {
     await ensureConfigured();
     final clamped = (effectiveVolume * 100.0).clamp(0.0, 200.0);
+    if (_lastVolumePct != null && (_lastVolumePct! - clamped).abs() < 0.2) {
+      return;
+    }
+    _lastVolumePct = clamped;
     final platform = player.platform;
     if (platform is NativePlayer) {
       await platform.setProperty('volume', clamped.toStringAsFixed(1));
@@ -257,6 +284,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
     required Map<String, String> proxyPathsByAssetId,
     String? reversedCachePath,
     bool useReversedCache = false,
+    bool Function(String path)? fileExists,
   }) {
     if (useReversedCache &&
         reversedCachePath != null &&
@@ -265,13 +293,80 @@ class MediaKitPreviewEngine implements PreviewEngine {
     }
     if (proxyModeEnabled && asset.type == MediaAssetType.video) {
       final proxyPath = proxyPathsByAssetId[asset.id];
+      final checkExists = fileExists ?? (path) => File(path).existsSync();
       if (proxyPath != null &&
           proxyPath.isNotEmpty &&
-          File(proxyPath).existsSync()) {
+          checkExists(proxyPath)) {
         return proxyPath;
       }
     }
     return asset.path;
+  }
+
+  /// Computes the exact timeline position from a playback wall-clock anchor
+  /// using microsecond elapsed time — zero integer-ms truncation drift across
+  /// 60Hz, 120Hz, 144Hz, and 240Hz refresh rates.
+  static int computeAnchoredTimelineMs({
+    required int anchorTimelineMs,
+    required Duration anchorElapsed,
+    required Duration currentElapsed,
+    required int durationMs,
+  }) {
+    if (durationMs <= 0) return 0;
+    final elapsedUs = (currentElapsed - anchorElapsed).inMicroseconds;
+    if (elapsedUs <= 0) return anchorTimelineMs.clamp(0, durationMs);
+    final nextMs = anchorTimelineMs + (elapsedUs / 1000.0).round();
+    return nextMs.clamp(0, durationMs);
+  }
+
+  /// Decides whether live preview should issue a `player.seek(...)` to correct
+  /// A/V drift, applying startup grace, cooldown, and generous hysteresis so
+  /// continuous `Constant (1x)` playback never micro-seeks backward or stutters.
+  static bool shouldCorrectPlaybackDrift({
+    required bool forceSeek,
+    required bool clipChanged,
+    required bool isPlaying,
+    required bool isRamped,
+    required int driftMs,
+    required int msSincePlayStart,
+    required int msSinceLastSeek,
+    bool isCompleted = false,
+  }) {
+    if (clipChanged) return true;
+    if (forceSeek) {
+      // On Play start when already parked accurately on the target frame
+      // (and not at EOF), skip redundant seek so libmpv starts immediately
+      // without flushing its decoded buffer.
+      if (isPlaying && !isCompleted && driftMs <= 30) return false;
+      return true;
+    }
+    if (!isPlaying) {
+      return driftMs > 40;
+    }
+    final startupGraceMs = isRamped ? 450 : 900;
+    if (msSincePlayStart < startupGraceMs) return false;
+    final cooldownMs = isRamped ? 600 : 1800;
+    if (msSinceLastSeek < cooldownMs) return false;
+    final thresholdMs = isRamped ? 450 : 900;
+    return driftMs > thresholdMs;
+  }
+
+  /// Clamps a video seek target inside `[minSourceMs, maxSourceMs]`, leaving a
+  /// ~1-frame safety margin (`endMarginMs`, default 40ms) before strict EOF so
+  /// `libmpv` decodes and holds the final outro frame instead of triggering
+  /// `eof-reached` or snapping to frame `00:00`.
+  static int clampVideoSeekSourceMs({
+    required int targetSourceMs,
+    required int minSourceMs,
+    required int maxSourceMs,
+    int endMarginMs = 40,
+  }) {
+    final safeMin = minSourceMs < 0 ? 0 : minSourceMs;
+    if (maxSourceMs <= safeMin) return safeMin;
+    final safeMax = (maxSourceMs - endMarginMs) > safeMin
+        ? maxSourceMs - endMarginMs
+        : safeMin;
+    return targetSourceMs.clamp(safeMin, safeMax);
   }
 
   /// Applies evaluated keyframe transform & opacity cleanly without
@@ -352,7 +447,11 @@ class MediaKitPreviewEngine implements PreviewEngine {
 
   CutkelProject? _project;
   Ticker? _ticker;
-  Duration _lastTickElapsed = Duration.zero;
+  int _playAnchorTimelineMs = 0;
+  Duration? _playAnchorElapsed;
+  int _playStartedEpochMs = 0;
+  int _playSessionToken = 0;
+  final Map<String, bool> _fileExistsCache = <String, bool>{};
   Timer? _scrubCoalesceTimer;
   int? _pendingScrubMs;
   bool _previewMuted = false;
@@ -365,6 +464,10 @@ class MediaKitPreviewEngine implements PreviewEngine {
   bool _queuedAllowPlay = false;
   int _activeSlotIdx = 0;
   String? _preloadedNextClipId;
+
+  bool _fileExistsCached(String path) {
+    return _fileExistsCache.putIfAbsent(path, () => File(path).existsSync());
+  }
 
   @override
   bool get previewMuted => _previewMuted;
@@ -723,6 +826,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
   Future<void> syncProject(CutkelProject project) async {
     if (_disposed) return;
     _project = project;
+    _fileExistsCache.clear();
 
     final liveAudioIds = project.audioClips.map((c) => c.id).toSet();
     final staleAudioIds = _audioPool.keys
@@ -773,6 +877,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
     if (_proxyModeEnabled == enabled && !mapChanged) return;
     _proxyModeEnabled = enabled;
     _proxyPathsByAssetId = Map<String, String>.unmodifiable(proxyPathsByAssetId);
+    _fileExistsCache.clear();
     _preloadedNextClipId = null;
     if (!_disposed && _project != null) {
       unawaited(
@@ -794,6 +899,11 @@ class MediaKitPreviewEngine implements PreviewEngine {
         : timelineMs.clamp(0, effectiveDurationMs(project));
 
     playheadMs.value = clamped;
+    if (isPlaying.value) {
+      _playAnchorTimelineMs = clamped;
+      _playAnchorElapsed = null;
+      _playStartedEpochMs = DateTime.now().millisecondsSinceEpoch;
+    }
     if (project == null) return;
 
     if (exact) {
@@ -824,23 +934,35 @@ class MediaKitPreviewEngine implements PreviewEngine {
     final durationMs = effectiveDurationMs(project);
     if (durationMs <= 0) return;
 
+    final token = ++_playSessionToken;
     if (playheadMs.value >= durationMs) {
       playheadMs.value = 0;
     }
 
     isPlaying.value = true;
-    _lastTickElapsed = Duration.zero;
+    _playStartedEpochMs = DateTime.now().millisecondsSinceEpoch;
+
+    // Kick off media_kit seek + play BEFORE starting the timeline clock so
+    // Dart's playhead doesn't sprint ahead while libmpv opens, seeks, and
+    // initializes audio output.
+    await _syncFrameAt(playheadMs.value, forceSeek: true, allowPlay: true);
+    if (_disposed || !isPlaying.value || _playSessionToken != token) return;
+
+    _playAnchorTimelineMs = playheadMs.value;
+    _playAnchorElapsed = null;
+    _playStartedEpochMs = DateTime.now().millisecondsSinceEpoch;
     if (_ticker != null && !_ticker!.isActive) {
       _ticker!.start();
     }
-    await _syncFrameAt(playheadMs.value, forceSeek: true, allowPlay: true);
   }
 
   @override
   Future<void> pause() async {
     if (_disposed) return;
+    _playSessionToken++;
     isPlaying.value = false;
     _ticker?.stop();
+    _playAnchorElapsed = null;
     // Cancel any queued play sync so an in-flight tick never restarts mpv.
     _queuedSyncMs = null;
     _queuedForceSeek = false;
@@ -858,6 +980,32 @@ class MediaKitPreviewEngine implements PreviewEngine {
     for (final audio in _audioPool.values) {
       if (audio.player.state.playing) {
         await audio.player.pause();
+      }
+    }
+  }
+
+  void _finishPlaybackAtEnd() {
+    if (_disposed) return;
+    _playSessionToken++;
+    isPlaying.value = false;
+    _ticker?.stop();
+    _playAnchorElapsed = null;
+    _queuedSyncMs = null;
+    _queuedForceSeek = false;
+    _queuedAllowPlay = false;
+    for (final slot in _videoSlots) {
+      if (slot.player.state.playing) {
+        unawaited(slot.player.pause());
+      }
+    }
+    for (final ov in _overlayPool.values) {
+      if (ov.player.state.playing) {
+        unawaited(ov.player.pause());
+      }
+    }
+    for (final audio in _audioPool.values) {
+      if (audio.player.state.playing) {
+        unawaited(audio.player.pause());
       }
     }
   }
@@ -880,18 +1028,23 @@ class MediaKitPreviewEngine implements PreviewEngine {
       return;
     }
 
-    final deltaMs = _lastTickElapsed == Duration.zero
-        ? 16
-        : (elapsed - _lastTickElapsed).inMilliseconds;
-    _lastTickElapsed = elapsed;
-    if (deltaMs <= 0) return;
+    if (_playAnchorElapsed == null) {
+      _playAnchorElapsed = elapsed;
+      return;
+    }
 
-    final nextMs = playheadMs.value + deltaMs;
+    final nextMs = computeAnchoredTimelineMs(
+      anchorTimelineMs: _playAnchorTimelineMs,
+      anchorElapsed: _playAnchorElapsed!,
+      currentElapsed: elapsed,
+      durationMs: durationMs,
+    );
     if (nextMs >= durationMs) {
       playheadMs.value = durationMs;
       unawaited(pause());
       return;
     }
+    if (nextMs <= playheadMs.value) return;
 
     playheadMs.value = nextMs;
     unawaited(_syncFrameAt(nextMs, forceSeek: false, allowPlay: true));
@@ -944,6 +1097,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
           forceSeek: forceSeek,
           allowPlay: allowPlay,
           audioMixWeight: (1.0 - trans.progress).clamp(0.0, 1.0),
+          inDualTransition: true,
         );
         final toLayer = await _syncSingleVideoSlot(
           project: project,
@@ -953,6 +1107,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
           forceSeek: forceSeek,
           allowPlay: allowPlay,
           audioMixWeight: trans.progress.clamp(0.0, 1.0),
+          inDualTransition: true,
         );
 
         final dominant = trans.progress < 0.5 ? fromLayer : toLayer;
@@ -995,6 +1150,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
           forceSeek: forceSeek,
           allowPlay: allowPlay,
           audioMixWeight: 1.0,
+          inDualTransition: false,
         );
 
         _activeSlotIdx = currentSlot.index;
@@ -1020,15 +1176,16 @@ class MediaKitPreviewEngine implements PreviewEngine {
           if (nextAsset != null &&
               nextAsset.type == MediaAssetType.video &&
               !nextAsset.isMissing &&
-              File(nextAsset.path).existsSync()) {
+              _fileExistsCached(nextAsset.path)) {
             final nextUseRev = nextSlot.clip.hasValidReversedCache &&
-                File(nextSlot.clip.reversedCachePath!).existsSync();
+                _fileExistsCached(nextSlot.clip.reversedCachePath!);
             final nextPath = resolvePreviewMediaPath(
               asset: nextAsset,
               proxyModeEnabled: _proxyModeEnabled,
               proxyPathsByAssetId: _proxyPathsByAssetId,
               reversedCachePath: nextSlot.clip.reversedCachePath,
               useReversedCache: nextUseRev,
+              fileExists: _fileExistsCached,
             );
             final nextSeekMs = nextUseRev ? 0 : nextSlot.clip.sourceInMs;
             _preloadedNextClipId = nextSlot.clip.id;
@@ -1047,6 +1204,8 @@ class MediaKitPreviewEngine implements PreviewEngine {
       }
 
       // Sync active video PiP overlays (muted).
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final isActivelyPlaying = allowPlay && isPlaying.value;
       final activeOverlayIds = frame.activeOverlays.map((o) => o.clip.id).toSet();
       for (final entry in _overlayPool.entries) {
         if (!activeOverlayIds.contains(entry.key) &&
@@ -1059,7 +1218,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
         if (asset == null ||
             asset.type != MediaAssetType.video ||
             asset.isMissing ||
-            !File(asset.path).existsSync()) {
+            !_fileExistsCached(asset.path)) {
           continue;
         }
         final wrap = _overlayPool.putIfAbsent(
@@ -1070,23 +1229,54 @@ class MediaKitPreviewEngine implements PreviewEngine {
           asset: asset,
           proxyModeEnabled: _proxyModeEnabled,
           proxyPathsByAssetId: _proxyPathsByAssetId,
+          fileExists: _fileExistsCached,
         );
         final openedNow = wrap.loadedPath != ovPlayPath;
         if (openedNow) {
           await wrap.ensureConfigured();
           wrap.loadedPath = ovPlayPath;
+          wrap._lastRate = null;
+          wrap.lastSeekEpochMs = 0;
           await wrap.player.open(Media(ovPlayPath), play: false);
         }
-        await wrap.player.setRate(activeOv.clip.clampedSpeed);
+        await wrap.applyRate(activeOv.clip.clampedSpeed);
+        final clampedOvMs = clampVideoSeekSourceMs(
+          targetSourceMs: activeOv.sourceTimeMs,
+          minSourceMs: activeOv.clip.sourceInMs,
+          maxSourceMs: activeOv.clip.sourceOutMs,
+        );
         final driftMs = (wrap.player.state.position.inMilliseconds -
                 activeOv.sourceTimeMs)
             .abs();
-        if (forceSeek || openedNow || driftMs > 280) {
-          await wrap.player.seek(Duration(milliseconds: activeOv.sourceTimeMs));
+        final ovCompleted = wrap.player.state.completed;
+        final ovNearEnd = activeOv.sourceTimeMs >= (activeOv.clip.sourceOutMs - 250);
+        if (ovCompleted && isActivelyPlaying && ovNearEnd && !forceSeek) {
+          // Hold final overlay frame without media_kit resetting it to 00:00.
+          continue;
         }
-        if (allowPlay && !wrap.player.state.playing) {
-          await wrap.player.play();
-        } else if (!allowPlay && wrap.player.state.playing) {
+        final needOvSeek = shouldCorrectPlaybackDrift(
+          forceSeek: forceSeek,
+          clipChanged: openedNow,
+          isPlaying: isActivelyPlaying,
+          isRamped: false,
+          driftMs: driftMs,
+          msSincePlayStart: nowMs - _playStartedEpochMs,
+          msSinceLastSeek: nowMs - wrap.lastSeekEpochMs,
+          isCompleted: ovCompleted,
+        );
+        if (needOvSeek) {
+          wrap.lastSeekEpochMs = nowMs;
+          await wrap.player.seek(Duration(milliseconds: clampedOvMs));
+        }
+        if (isActivelyPlaying && !wrap.player.state.playing) {
+          if (wrap.player.state.completed) {
+            wrap.lastSeekEpochMs = nowMs;
+            await wrap.player.seek(Duration(milliseconds: clampedOvMs));
+          }
+          if (!_disposed && isPlaying.value) {
+            await wrap.player.play();
+          }
+        } else if (!isActivelyPlaying && wrap.player.state.playing) {
           await wrap.player.pause();
         }
       }
@@ -1102,7 +1292,9 @@ class MediaKitPreviewEngine implements PreviewEngine {
 
       for (final activeAudio in frame.activeAudio) {
         final asset = project.assetById(activeAudio.clip.assetId);
-        if (asset == null || asset.isMissing || !File(asset.path).existsSync()) {
+        if (asset == null ||
+            asset.isMissing ||
+            !_fileExistsCached(asset.path)) {
           continue;
         }
         final playerWrap = _audioPool.putIfAbsent(
@@ -1113,10 +1305,13 @@ class MediaKitPreviewEngine implements PreviewEngine {
         if (openedNow) {
           await playerWrap.ensureConfigured();
           playerWrap.loadedPath = asset.path;
+          playerWrap._lastRate = null;
+          playerWrap._lastVolumePct = null;
+          playerWrap.lastSeekEpochMs = 0;
           await playerWrap.player.open(Media(asset.path), play: false);
         }
 
-        await playerWrap.player.setRate(activeAudio.clip.clampedSpeed);
+        await playerWrap.applyRate(activeAudio.clip.clampedSpeed);
         final localAudioMs =
             (timelineMs - activeAudio.clip.timelineStartMs)
                 .clamp(0, activeAudio.clip.timelineDurationMs);
@@ -1133,13 +1328,37 @@ class MediaKitPreviewEngine implements PreviewEngine {
         final driftMs = (playerWrap.player.state.position.inMilliseconds -
                 activeAudio.sourceTimeMs)
             .abs();
-        if (forceSeek || openedNow || driftMs > 280) {
+        final audioCompleted = playerWrap.player.state.completed;
+        final audioNearEnd =
+            activeAudio.sourceTimeMs >= (activeAudio.clip.sourceOutMs - 250);
+        if (audioCompleted && isActivelyPlaying && audioNearEnd && !forceSeek) {
+          continue;
+        }
+        final needAudioSeek = shouldCorrectPlaybackDrift(
+          forceSeek: forceSeek,
+          clipChanged: openedNow,
+          isPlaying: isActivelyPlaying,
+          isRamped: false,
+          driftMs: driftMs,
+          msSincePlayStart: nowMs - _playStartedEpochMs,
+          msSinceLastSeek: nowMs - playerWrap.lastSeekEpochMs,
+          isCompleted: audioCompleted,
+        );
+        if (needAudioSeek) {
+          playerWrap.lastSeekEpochMs = nowMs;
           await playerWrap.player
               .seek(Duration(milliseconds: activeAudio.sourceTimeMs));
         }
-        if (allowPlay && !playerWrap.player.state.playing) {
-          await playerWrap.player.play();
-        } else if (!allowPlay && playerWrap.player.state.playing) {
+        if (isActivelyPlaying && !playerWrap.player.state.playing) {
+          if (playerWrap.player.state.completed) {
+            playerWrap.lastSeekEpochMs = nowMs;
+            await playerWrap.player
+                .seek(Duration(milliseconds: activeAudio.sourceTimeMs));
+          }
+          if (!_disposed && isPlaying.value) {
+            await playerWrap.player.play();
+          }
+        } else if (!isActivelyPlaying && playerWrap.player.state.playing) {
           await playerWrap.player.pause();
         }
       }
@@ -1173,6 +1392,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
     required bool forceSeek,
     required bool allowPlay,
     required double audioMixWeight,
+    required bool inDualTransition,
   }) async {
     final slotPlayer = _videoSlots[slotIndex];
     final localOffsetMs = (timelineMs - videoSlot.timelineStartMs)
@@ -1183,7 +1403,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
     );
     final asset = project.assetById(videoSlot.clip.assetId);
 
-    if (asset == null || asset.isMissing || !File(asset.path).existsSync()) {
+    if (asset == null || asset.isMissing || !_fileExistsCached(asset.path)) {
       await slotPlayer.player.pause();
       return PreviewLayerState(
         slotIndex: slotIndex,
@@ -1206,22 +1426,24 @@ class MediaKitPreviewEngine implements PreviewEngine {
     }
 
     final useReversedCache = videoSlot.clip.hasValidReversedCache &&
-        File(videoSlot.clip.reversedCachePath!).existsSync();
+        _fileExistsCached(videoSlot.clip.reversedCachePath!);
     final playPath = resolvePreviewMediaPath(
       asset: asset,
       proxyModeEnabled: _proxyModeEnabled,
       proxyPathsByAssetId: _proxyPathsByAssetId,
       reversedCachePath: videoSlot.clip.reversedCachePath,
       useReversedCache: useReversedCache,
+      fileExists: _fileExistsCached,
     );
 
     final clipChanged = slotPlayer.loadedClipId != videoSlot.clip.id ||
         slotPlayer.loadedPath != playPath;
     await slotPlayer.openIfNeeded(videoSlot.clip.id, playPath);
     final instantSpeed = videoSlot.clip.instantSpeedAtLocalMs(localOffsetMs);
+    final isRamped = videoSlot.clip.hasSpeedRamp;
     await slotPlayer.applyRate(
       instantSpeed,
-      isRamped: videoSlot.clip.hasSpeedRamp,
+      isRamped: isRamped,
     );
 
     final fadeGain = videoSlot.clip.fadeGainAt(localOffsetMs);
@@ -1235,24 +1457,104 @@ class MediaKitPreviewEngine implements PreviewEngine {
     );
 
     final rawSourceMs = videoSlot.clip.sourceTimeAtLocalMs(localOffsetMs);
-    final targetSourceMs = useReversedCache
+    final minSourceMs = useReversedCache ? 0 : videoSlot.clip.sourceInMs;
+    final maxSourceMs = useReversedCache
+        ? videoSlot.clip.sourceDurationMs
+        : videoSlot.clip.sourceOutMs;
+    final rawTargetSourceMs = useReversedCache
         ? (rawSourceMs - videoSlot.clip.sourceInMs)
             .clamp(0, videoSlot.clip.sourceDurationMs)
         : rawSourceMs;
-    final currentPosMs = slotPlayer.player.state.position.inMilliseconds;
-    final driftMs = (currentPosMs - targetSourceMs).abs();
+    final clampedTargetSourceMs = clampVideoSeekSourceMs(
+      targetSourceMs: rawTargetSourceMs,
+      minSourceMs: minSourceMs,
+      maxSourceMs: maxSourceMs,
+    );
 
-    if (forceSeek || clipChanged || driftMs > 280) {
-      await slotPlayer.player.seek(Duration(milliseconds: targetSourceMs));
+    final currentPosMs = slotPlayer.player.state.position.inMilliseconds;
+    final driftMs = (currentPosMs - rawTargetSourceMs).abs();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final isActivelyPlaying = allowPlay && isPlaying.value;
+    final clipCompleted = slotPlayer.player.state.completed;
+
+    // Gentle hardware-audio clock phase-lock for continuous single-clip
+    // constant-speed playback: keeps Dart's playhead smoothly aligned with
+    // libmpv's true audio clock without EVER triggering backward micro-seeks.
+    if (isActivelyPlaying &&
+        !forceSeek &&
+        !clipChanged &&
+        !isRamped &&
+        !clipCompleted &&
+        !inDualTransition &&
+        slotPlayer.player.state.playing &&
+        (nowMs - _playStartedEpochMs) >= 900 &&
+        (nowMs - slotPlayer.lastSeekEpochMs) >= 900 &&
+        currentPosMs > minSourceMs &&
+        currentPosMs != slotPlayer.lastObservedPosMs) {
+      slotPlayer.lastObservedPosMs = currentPosMs;
+      final speed = videoSlot.clip.clampedSpeed;
+      final mpvTimelineMs = videoSlot.timelineStartMs +
+          ((currentPosMs - minSourceMs) / speed).round();
+      final clockErrorMs = mpvTimelineMs - timelineMs;
+      if (clockErrorMs.abs() >= 80 && clockErrorMs.abs() <= 600) {
+        final nudgeMs = (clockErrorMs * 0.2).round();
+        if (nudgeMs > 0 || (nudgeMs < 0 && clockErrorMs < -120)) {
+          _playAnchorTimelineMs += nudgeMs;
+        }
+      }
     }
 
-    if (allowPlay && isPlaying.value) {
-      if (!slotPlayer.player.state.playing) {
-        await slotPlayer.player.play();
+    final nearClipEnd = rawTargetSourceMs >= (maxSourceMs - 250);
+    if (clipCompleted && isActivelyPlaying && nearClipEnd && !forceSeek) {
+      // libmpv naturally reached EOF at the end of this clip!
+      // NEVER call player.play() here: media_kit's Player.play() automatically
+      // seeks to Duration.zero when state.completed is true, snapping the
+      // preview back to frame 00:00. keep-open=yes holds the final outro frame.
+      final totalDur = effectiveDurationMs(project);
+      if (!inDualTransition && videoSlot.timelineEndMs >= totalDur - 50) {
+        playheadMs.value = totalDur;
+        _finishPlaybackAtEnd();
       }
     } else {
-      if (slotPlayer.player.state.playing) {
-        await slotPlayer.player.pause();
+      final needSeek = shouldCorrectPlaybackDrift(
+        forceSeek: forceSeek,
+        clipChanged: clipChanged,
+        isPlaying: isActivelyPlaying,
+        isRamped: isRamped,
+        driftMs: driftMs,
+        msSincePlayStart: nowMs - _playStartedEpochMs,
+        msSinceLastSeek: nowMs - slotPlayer.lastSeekEpochMs,
+        isCompleted: clipCompleted,
+      );
+
+      if (needSeek) {
+        slotPlayer.lastSeekEpochMs = nowMs;
+        slotPlayer.lastObservedPosMs = -1;
+        await slotPlayer.player.seek(
+          Duration(milliseconds: clampedTargetSourceMs),
+        );
+      }
+
+      if (isActivelyPlaying) {
+        if (!slotPlayer.player.state.playing) {
+          // If media_kit still reports completed (e.g., playing from mid-clip
+          // after a prior EOF), seek to the intended frame first to clear
+          // completed instead of letting Player.play() reset to 00:00.
+          if (slotPlayer.player.state.completed) {
+            slotPlayer.lastSeekEpochMs = nowMs;
+            slotPlayer.lastObservedPosMs = -1;
+            await slotPlayer.player.seek(
+              Duration(milliseconds: clampedTargetSourceMs),
+            );
+          }
+          if (!_disposed && isPlaying.value) {
+            await slotPlayer.player.play();
+          }
+        }
+      } else {
+        if (slotPlayer.player.state.playing) {
+          await slotPlayer.player.pause();
+        }
       }
     }
 

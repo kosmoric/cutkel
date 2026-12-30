@@ -3,12 +3,12 @@
 <div align="center">
   <img src="assets/icons/cutkel_logo.png" width="84" alt="Cutkel logo" />
   <h1>Cutkel</h1>
-  <p><strong>v1.8.0 &middot; Built by Kosmoric — Free, Open-Source &amp; On-Device</strong></p>
+  <p><strong>v1.8.1 &middot; Built by Kosmoric — Free, Open-Source &amp; On-Device</strong></p>
   <p>Clean, fast, minimalist video editor for Windows, Android, and Linux.</p>
   <p>
     <a href="https://kosmoric.github.io/cutkel/"><strong>Website &amp; Download</strong></a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.8.0 Release</strong></a>
+    <a href="https://github.com/kosmoric/cutkel/releases/latest"><strong>v1.8.1 Release</strong></a>
     &nbsp;&middot;&nbsp;
     <a href="https://kynstel.pages.dev">Kynstel</a>
     &nbsp;&middot;&nbsp;
@@ -25,7 +25,7 @@
 - **Pure editing** — no built-in music library, no stock media, no templates, no cloud AI.
 - **Strict monochrome UI** — matte black-and-white Kosmoric design system (`#09090B` / `#111113` / `#27272A` / `#FFFFFF`) with restrained subtle smoked-glass chrome, gliding liquid pill controls, and 60–120fps matte preview &amp; timeline surfaces.
 
-## Features (v1.8.0)
+## Features (v1.8.1)
 
 - **Speed Ramping & Visual Effects (Desktop Pro)** — Interactive **Velocity Curve Editor** (`0.25x–8.0x`, presets `Montage`, `Hero`, `Bullet`, `Jump Cut`, `Flash In`, `Flash Out`, and custom draggable control points with exact live preview & piecewise FFmpeg A/V export), plus **Gaussian Blur**, cinematic **Glow / Bloom**, and **RGB Split** chromatic aberration on Video Clips, Overlays, and Adjustment Layers (powered by native GPU shaders on Impeller with full FFmpeg export parity).
 

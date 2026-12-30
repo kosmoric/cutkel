@@ -216,6 +216,24 @@ class EvaluatedTransform {
       (positionY - 0.5).abs() < 0.001 &&
       rotationDeg.abs() < 0.05 &&
       (opacity - 1.0).abs() < 0.001;
+
+  @override
+  bool operator ==(Object other) =>
+      other is EvaluatedTransform &&
+      (other.scale - scale).abs() < 1e-4 &&
+      (other.positionX - positionX).abs() < 1e-4 &&
+      (other.positionY - positionY).abs() < 1e-4 &&
+      (other.rotationDeg - rotationDeg).abs() < 1e-3 &&
+      (other.opacity - opacity).abs() < 1e-4;
+
+  @override
+  int get hashCode => Object.hash(
+        (scale * 1000).round(),
+        (positionX * 1000).round(),
+        (positionY * 1000).round(),
+        (rotationDeg * 100).round(),
+        (opacity * 1000).round(),
+      );
 }
 
 /// Keyframe storing transform & opacity values relative to a clip's timeline

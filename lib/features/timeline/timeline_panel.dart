@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/editor_constants.dart';
@@ -27,6 +28,7 @@ class TimelinePanel extends StatefulWidget {
     required this.controller,
     required this.editorState,
     required this.playheadMs,
+    this.isPlaying,
     required this.onSeek,
     required this.onSplit,
     required this.onAddText,
@@ -38,12 +40,59 @@ class TimelinePanel extends StatefulWidget {
   final EditorSessionController controller;
   final EditorState editorState;
   final ValueListenable<int> playheadMs;
+  final ValueListenable<bool>? isPlaying;
   final void Function(int ms, {bool exact}) onSeek;
   final VoidCallback onSplit;
   final VoidCallback onAddText;
   final VoidCallback onImportQuick;
   final VoidCallback onOpenVoiceover;
   final bool compact;
+
+  /// Computes the next horizontal scroll offset for continuous smooth
+  /// follow-scrolling during playback without abrupt page jumps.
+  ///
+  /// Once the playhead reaches [followAnchorFraction] of the visible viewport
+  /// (default `72%`), the timeline glides smoothly underneath it pixel-by-pixel
+  /// rather than snapping the playhead back to the left edge. If the playhead
+  /// jumps far out of view (e.g., looping back to `00:00`), it eases smoothly
+  /// across frames via [lerpFactor].
+  static double? computeSmoothFollowScrollOffset({
+    required double playheadPx,
+    required double currentOffset,
+    required double viewportWidth,
+    required double maxScrollExtent,
+    double followAnchorFraction = 0.72,
+    double leftMarginFraction = 0.12,
+    double lerpFactor = 0.18,
+  }) {
+    if (viewportWidth <= 0 || maxScrollExtent <= 0) return null;
+    final anchorPx = viewportWidth * followAnchorFraction;
+    final leftMarginPx = viewportWidth * leftMarginFraction;
+
+    double? desired;
+    if (playheadPx > currentOffset + anchorPx) {
+      desired = (playheadPx - anchorPx).clamp(0.0, maxScrollExtent);
+    } else if (playheadPx < currentOffset + leftMarginPx &&
+        currentOffset > 0.0) {
+      desired = (playheadPx - leftMarginPx).clamp(0.0, maxScrollExtent);
+    } else {
+      return null;
+    }
+
+    final diff = desired - currentOffset;
+    if (diff.abs() < 0.5) return null;
+
+    // Continuous 1:1 tracking once near the anchor; smooth multi-frame ease
+    // when catching up across larger distances (zero page-jump snapping).
+    if (diff.abs() <= 16.0) {
+      return desired;
+    }
+    final step = diff * lerpFactor;
+    final delta = step.abs() < 2.0 ? (diff > 0 ? 2.0 : -2.0) : step;
+    final next = (currentOffset + delta).clamp(0.0, maxScrollExtent);
+    if ((next - currentOffset).abs() < 0.5) return null;
+    return next;
+  }
 
   @override
   State<TimelinePanel> createState() => _TimelinePanelState();
@@ -86,11 +135,63 @@ class _TimelinePanelState extends State<TimelinePanel> {
   int? _activeSnapGuideMs;
   int _dragOriginStartMs = 0;
   double _dragAccumulatedDx = 0;
+  bool _isProgrammaticScroll = false;
+  bool _userPausedAutoFollow = false;
+  bool _isUserInteracting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.playheadMs.addListener(_onPlayheadChanged);
+    widget.isPlaying?.addListener(_onPlayingStateChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant TimelinePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playheadMs != widget.playheadMs) {
+      oldWidget.playheadMs.removeListener(_onPlayheadChanged);
+      widget.playheadMs.addListener(_onPlayheadChanged);
+    }
+    if (oldWidget.isPlaying != widget.isPlaying) {
+      oldWidget.isPlaying?.removeListener(_onPlayingStateChanged);
+      widget.isPlaying?.addListener(_onPlayingStateChanged);
+    }
+  }
 
   @override
   void dispose() {
+    widget.playheadMs.removeListener(_onPlayheadChanged);
+    widget.isPlaying?.removeListener(_onPlayingStateChanged);
     _hScrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onPlayingStateChanged() {
+    if (widget.isPlaying?.value == true) {
+      _userPausedAutoFollow = false;
+      _onPlayheadChanged();
+    }
+  }
+
+  void _onPlayheadChanged() {
+    if (widget.isPlaying?.value != true) return;
+    if (_userPausedAutoFollow || _isUserInteracting) return;
+    if (!_hScrollCtrl.hasClients) return;
+    final position = _hScrollCtrl.position;
+    final nextOffset = TimelinePanel.computeSmoothFollowScrollOffset(
+      playheadPx: _msToPx(widget.playheadMs.value),
+      currentOffset: position.pixels,
+      viewportWidth: _lastViewportWidth,
+      maxScrollExtent: position.maxScrollExtent,
+    );
+    if (nextOffset == null) return;
+    _isProgrammaticScroll = true;
+    try {
+      _hScrollCtrl.jumpTo(nextOffset);
+    } finally {
+      _isProgrammaticScroll = false;
+    }
   }
 
   int _snapIfEnabled(int rawMs, {String? excludeClipId, bool showGuide = false}) {
@@ -183,10 +284,27 @@ class _TimelinePanelState extends State<TimelinePanel> {
                           child: Scrollbar(
                             controller: _hScrollCtrl,
                             thumbVisibility: !widget.compact,
-                            child: SingleChildScrollView(
-                              controller: _hScrollCtrl,
-                              scrollDirection: Axis.horizontal,
-                              child: SizedBox(
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: (notification) {
+                                if (_isProgrammaticScroll) return false;
+                                if ((notification is UserScrollNotification &&
+                                        notification.direction !=
+                                            ScrollDirection.idle) ||
+                                    (notification is ScrollUpdateNotification &&
+                                        (notification.scrollDelta?.abs() ??
+                                                0.0) >
+                                            0.5)) {
+                                  _userPausedAutoFollow = true;
+                                }
+                                return false;
+                              },
+                              child: SingleChildScrollView(
+                                key: const ValueKey<String>(
+                                  'timeline_horizontal_scroll',
+                                ),
+                                controller: _hScrollCtrl,
+                                scrollDirection: Axis.horizontal,
+                                child: SizedBox(
                                 width: contentWidth,
                                 child: Stack(
                                   children: <Widget>[
@@ -301,6 +419,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                                   ],
                                 ),
                               ),
+                            ),
                             ),
                           ),
                         ),
@@ -724,16 +843,26 @@ class _TimelinePanelState extends State<TimelinePanel> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (details) {
+        _userPausedAutoFollow = false;
         final rawMs = _dxToMs(details.localPosition.dx);
         widget.onSeek(_snapIfEnabled(rawMs), exact: true);
+      },
+      onHorizontalDragStart: (_) {
+        _isUserInteracting = true;
+        _userPausedAutoFollow = false;
       },
       onHorizontalDragUpdate: (details) {
         final rawMs = _dxToMs(details.localPosition.dx);
         widget.onSeek(_snapIfEnabled(rawMs, showGuide: true), exact: false);
       },
       onHorizontalDragEnd: (_) {
+        _isUserInteracting = false;
         _clearSnapGuide();
         widget.onSeek(widget.playheadMs.value, exact: true);
+      },
+      onHorizontalDragCancel: () {
+        _isUserInteracting = false;
+        _clearSnapGuide();
       },
       child: MouseRegion(
         cursor: SystemMouseCursors.text,
