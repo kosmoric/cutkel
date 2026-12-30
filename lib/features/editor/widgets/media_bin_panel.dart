@@ -207,7 +207,7 @@ class _MediaBinPanelState extends State<MediaBinPanel> {
               ],
               const SizedBox(height: 10),
               const Text(
-                'Cutkel includes no built-in music or stock audio. Use your own local audio files, mic recordings, or optional offline male Piper voices.',
+                'Cutkel includes no built-in music or stock audio. Use your own local audio files, mic recordings, or optional local male Piper voices.',
                 style: TextStyle(
                   fontSize: 11,
                   height: 1.45,

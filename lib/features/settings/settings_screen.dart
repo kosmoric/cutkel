@@ -704,7 +704,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _buildEcosystemRow(
             assetPath: 'assets/icons/scankel-icon.png',
             name: 'Scankel',
-            description: 'Free, offline document scanner',
+            description: 'Free, open-source document scanner',
             url: 'kosmoric.github.io/scankel',
           ),
         ],

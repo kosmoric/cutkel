@@ -69,6 +69,8 @@ class _StubEditorController extends EditorSessionController {
   void updateVideoClip(
     String clipId, {
     double? speed,
+    dynamic speedRamp,
+    bool clearSpeedRamp = false,
     double? volume,
     bool? isMuted,
     int? fadeInMs,
@@ -77,6 +79,7 @@ class _StubEditorController extends EditorSessionController {
     bool? normalizeAudio,
     int? imageDurationMs,
     ColorAdjustments? colorAdjustments,
+    dynamic visualEffects,
     ClipTransform? transform,
     List<TransformKeyframe>? keyframes,
     dynamic transitionOut,

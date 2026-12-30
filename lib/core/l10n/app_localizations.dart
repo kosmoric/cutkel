@@ -75,9 +75,9 @@ class CutkelLocalizations {
   String get navTools => _pick(en: 'Tools', ckb: 'ئامرازەکان', ar: 'الأدوات');
   String get navSettings => _pick(en: 'Settings', ckb: 'ڕێکخستنەکان', ar: 'الإعدادات');
 
-  String get badgeOffline => _pick(en: 'OFFLINE', ckb: 'ئۆفلاین', ar: 'دون إنترنت');
+  String get badgeOffline => _pick(en: 'ON-DEVICE', ckb: 'لەسەر ئامێر', ar: 'على الجهاز');
   String get badge100Offline =>
-      _pick(en: '100% OFFLINE', ckb: '١٠٠٪ ئۆفلاین', ar: '100% دون إنترنت');
+      _pick(en: 'PRIVATE · NO ADS', ckb: 'تایبەت · بێ ڕیکلام', ar: 'خاص · بلا إعلانات');
 
   // ---------------------------------------------------------------------------
   // Common Actions
@@ -263,14 +263,14 @@ class CutkelLocalizations {
   String get cacheCleared =>
       _pick(en: 'Cache cleared', ckb: 'کاش پاککرایەوە', ar: 'تم مسح الذاكرة المؤقتة');
   String get aboutTagline => _pick(
-        en: 'Built by Kosmoric — Free, Open-Source & Offline',
-        ckb: 'دروستکراوە لەلایەن Kosmoric — بێبەرامبەر، سەرچاوە کراوە و ئۆفلاین',
-        ar: 'من تطوير Kosmoric — مجاني، مفتوح المصدر ودون إنترنت',
+        en: 'Built by Kosmoric — Free, Open-Source & On-Device',
+        ckb: 'دروستکراوە لەلایەن Kosmoric — بێبەرامبەر، سەرچاوە کراوە و لەسەر ئامێر',
+        ar: 'من تطوير Kosmoric — مجاني، مفتوح المصدر وعلى جهازك',
       );
   String get aboutPrinciples => _pick(
-        en: 'Zero ads · Zero watermarks · Zero accounts · 100% offline local storage.',
-        ckb: 'بێ ڕیکلام · بێ نیشانەی ئاوی · بێ هەژمار · ١٠٠٪ ئۆفلاین لەسەر ئامێرەکەت.',
-        ar: 'بدون إعلانات · بدون علامة مائية · بدون حسابات · تخزين محلي 100% دون إنترنت.',
+        en: 'Zero ads · Zero watermarks · Zero accounts · Private on-device storage.',
+        ckb: 'بێ ڕیکلام · بێ نیشانەی ئاوی · بێ هەژمار · بیرگەی تایبەت لەسەر ئامێرەکەت.',
+        ar: 'بدون إعلانات · بدون علامة مائية · بدون حسابات · تخزين محلي خاص على جهازك.',
       );
   String get websiteLabel => _pick(en: 'Website', ckb: 'ماڵپەڕ', ar: 'الموقع الإلكتروني');
   String get githubLabel => _pick(en: 'GitHub', ckb: 'گیتهەب', ar: 'جيت هب');
@@ -342,7 +342,7 @@ class CutkelLocalizations {
       _pick(en: 'Remove LUT', ckb: 'لابردنی LUT', ar: 'إزالة LUT');
 
   String get edAudioDsp =>
-      _pick(en: 'AUDIO CLEANUP (OFFLINE DSP)', ckb: 'پاککردنەوەی دەنگ (ئۆفلاین)', ar: 'تنقية الصوت (دون إنترنت)');
+      _pick(en: 'AUDIO CLEANUP (LOCAL DSP)', ckb: 'پاککردنەوەی دەنگ (ناوخۆیی)', ar: 'تنقية الصوت (معالجة محلية)');
   String get edDenoise => _pick(en: 'Denoise', ckb: 'لابردنی ژاوەژاو', ar: 'إزالة الضوضاء');
   String get edNormalize =>
       _pick(en: 'Normalize', ckb: 'هاوسەنگکردن', ar: 'موازنة الصوت');
@@ -356,9 +356,9 @@ class CutkelLocalizations {
         ar: 'إزالة الصمت تلقائيًا',
       );
   String get silenceRemoverSubtitle => _pick(
-        en: '100% offline DSP — detects and cuts dead air cleanly',
-        ckb: '١٠٠٪ ئۆفلاین — بێدەنگی و بۆشاییە زیادەکان دەدۆزێتەوە و دەبڕێت',
-        ar: 'معالجة صوتية 100% دون إنترنت — كشف وقص الفراغات الصامتة بدقة',
+        en: 'Local DSP — detects and cuts dead air cleanly',
+        ckb: 'چارەسەری ناوخۆیی — بێدەنگی و بۆشاییە زیادەکان دەدۆزێتەوە و دەبڕێت',
+        ar: 'معالجة صوتية محلية — كشف وقص الفراغات الصامتة بدقة',
       );
   String get silenceThreshold =>
       _pick(en: 'Silence Threshold', ckb: 'ئاستی بێدەنگی', ar: 'عتبة الصمت');
@@ -532,6 +532,55 @@ class CutkelLocalizations {
         en: 'Fade to White',
         ckb: 'کاڵبوونەوە بۆ سپی',
         ar: 'تلاشي إلى الأبيض',
+      );
+
+  // Desktop Pro Phase 2: Speed Ramping & Visual Effects (v1.8.0)
+  String get edSpeedRampTitle => _pick(
+        en: 'SPEED RAMP (VELOCITY CURVE)',
+        ckb: 'خێرایی گۆڕاو (چەماوەی خێرایی)',
+        ar: 'منحنى السرعة المتغير',
+      );
+  String get edRampNone =>
+      _pick(en: 'Constant', ckb: 'جێگیر', ar: 'ثابت');
+  String get edRampMontage =>
+      _pick(en: 'Montage', ckb: 'مۆنتاژ', ar: 'مونتاج');
+  String get edRampHero =>
+      _pick(en: 'Hero', ckb: 'قارەمان', ar: 'بطولي');
+  String get edRampBullet =>
+      _pick(en: 'Bullet', ckb: 'گوللە', ar: 'رصاصة');
+  String get edRampJumpCut =>
+      _pick(en: 'Jump Cut', ckb: 'بڕینی خێرا', ar: 'قفزة سريعة');
+  String get edRampFlashIn =>
+      _pick(en: 'Flash In', ckb: 'خێرا لە سەرەتا', ar: 'اندفاع بداية');
+  String get edRampFlashOut =>
+      _pick(en: 'Flash Out', ckb: 'خێرا لە کۆتایی', ar: 'اندفاع نهاية');
+  String get edRampCustom =>
+      _pick(en: 'Custom', ckb: 'تایبەت', ar: 'مخصّص');
+
+  String get edVisualEffectsTitle => _pick(
+        en: 'VISUAL EFFECTS',
+        ckb: 'کاریگەرییە بینراوەکان',
+        ar: 'المؤثرات البصرية',
+      );
+  String get edEffectBlur => _pick(
+        en: 'Gaussian Blur',
+        ckb: 'تەڵخکردن (Blur)',
+        ar: 'تمويه ضبابي',
+      );
+  String get edEffectGlowIntensity => _pick(
+        en: 'Glow Intensity',
+        ckb: 'توندی درەوشانەوە',
+        ar: 'شدة التوهج',
+      );
+  String get edEffectGlowRadius => _pick(
+        en: 'Glow Radius',
+        ckb: 'بازنەی درەوشانەوە',
+        ar: 'نطاق التوهج',
+      );
+  String get edEffectRgbSplit => _pick(
+        en: 'RGB Split',
+        ckb: 'دابەشکردنی RGB',
+        ar: 'انقسام RGB',
       );
 }
 

@@ -594,7 +594,7 @@ class TtsVoiceManager extends ChangeNotifier {
 
   static String _friendlyDownloadError(Object error) {
     if (error is SocketException || error is HandshakeException) {
-      return 'Offline or unable to reach GitHub. Connect once to download this voice pack, then use it 100% offline forever.';
+      return 'Unable to reach GitHub. Connect once to download this voice pack, then run it locally on your device.';
     }
     if (error is TimeoutException) {
       return 'Download timed out. Check your connection and tap Retry.';

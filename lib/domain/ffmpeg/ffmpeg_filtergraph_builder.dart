@@ -10,8 +10,10 @@ import '../models/export_settings.dart';
 import '../models/media_asset.dart';
 import '../models/overlay_clip.dart';
 import '../models/project.dart';
+import '../models/speed_ramp.dart';
 import '../models/text_clip.dart';
 import '../models/transform_keyframe.dart';
+import '../models/visual_effects.dart';
 import '../timeline/timeline_ops.dart';
 
 /// Rasterized transparent PNG overlay descriptor paired with a [TextClip].
@@ -241,22 +243,68 @@ abstract final class FfmpegFiltergraphBuilder {
 
           final inSec = TimecodeFormatter.formatFfmpegSeconds(localInMs);
           final outSec = TimecodeFormatter.formatFfmpegSeconds(localOutMs);
-          final speedExpr = _formatNumber(speed);
           final inlineReverseV =
               clip.isReversed && !useReversedCache ? 'reverse,' : '';
           final inlineReverseA =
               clip.isReversed && !useReversedCache ? 'areverse,' : '';
+          final effectiveSourceDurMs = effectiveOutMs - effectiveInMs;
+          final rampSegments = clip.hasSpeedRamp
+              ? clip.speedRamp!.toExportSegments(effectiveSourceDurMs)
+              : const <SpeedRampExportSegment>[];
+          final usePiecewiseRamp = rampSegments.length > 1;
+          final effectiveSingleSpeed = rampSegments.length == 1
+              ? rampSegments.single.speed
+              : speed;
+          final effectiveSingleSpeedExpr = _formatNumber(effectiveSingleSpeed);
 
           if (!isAudioOnly) {
-            filters.add(
-              '[$inputIdx:v]'
-              'trim=start=$inSec:end=$outSec,'
-              'setpts=PTS-STARTPTS,'
-              '$inlineReverseV'
-              'setpts=PTS/$speedExpr,'
-              '${prePrefix}fps=$fps,setpts=PTS-STARTPTS,setsar=1'
-              '[vraw$i]',
-            );
+            if (usePiecewiseRamp) {
+              final segCount = rampSegments.length;
+              final splitLabels = List<String>.generate(
+                segCount,
+                (s) => '[srv${i}_$s]',
+              ).join();
+              final segOutLabels = StringBuffer();
+              if (clip.isReversed && !useReversedCache) {
+                filters.add(
+                  '[$inputIdx:v]trim=start=$inSec:end=$outSec,'
+                  'setpts=PTS-STARTPTS,reverse,split=$segCount$splitLabels',
+                );
+              } else {
+                filters.add('[$inputIdx:v]split=$segCount$splitLabels');
+              }
+              final baseOffsetMs =
+                  (clip.isReversed && !useReversedCache) ? 0 : localInMs;
+              for (var s = 0; s < segCount; s++) {
+                final seg = rampSegments[s];
+                final segInSec = TimecodeFormatter.formatFfmpegSeconds(
+                  baseOffsetMs + seg.sourceStartMs,
+                );
+                final segOutSec = TimecodeFormatter.formatFfmpegSeconds(
+                  baseOffsetMs + seg.sourceEndMs,
+                );
+                final segSpd = _formatNumber(seg.speed);
+                filters.add(
+                  '[srv${i}_$s]trim=start=$segInSec:end=$segOutSec,'
+                  'setpts=(PTS-STARTPTS)/$segSpd[srvd${i}_$s]',
+                );
+                segOutLabels.write('[srvd${i}_$s]');
+              }
+              filters.add(
+                '${segOutLabels}concat=n=$segCount:v=1:a=0,'
+                '${prePrefix}fps=$fps,setpts=PTS-STARTPTS,setsar=1[vraw$i]',
+              );
+            } else {
+              filters.add(
+                '[$inputIdx:v]'
+                'trim=start=$inSec:end=$outSec,'
+                'setpts=PTS-STARTPTS,'
+                '$inlineReverseV'
+                'setpts=PTS/$effectiveSingleSpeedExpr,'
+                '${prePrefix}fps=$fps,setpts=PTS-STARTPTS,setsar=1'
+                '[vraw$i]',
+              );
+            }
           }
 
           final effectiveVol =
@@ -270,7 +318,6 @@ abstract final class FfmpegFiltergraphBuilder {
               '[a$i]',
             );
           } else {
-            final atempo = buildAtempoChain(speed);
             final dspChain = _buildAudioDspFilter(
               denoiseEnabled: clip.denoiseEnabled,
               normalizeAudio: clip.normalizeAudio,
@@ -282,29 +329,95 @@ abstract final class FfmpegFiltergraphBuilder {
               fadeInMs: clip.fadeInMs,
               fadeOutMs: clip.fadeOutMs,
             );
-            filters.add(
-              '[$inputIdx:a]'
-              'atrim=start=$inSec:end=$outSec,'
-              'asetpts=PTS-STARTPTS,'
-              '$inlineReverseA'
-              '$atempo'
-              '$dspChain,'
-              'volume=$volStr$limiter,'
-              'aresample=48000,'
-              'aformat=sample_fmts=fltp:channel_layouts=stereo,'
-              'apad=whole_dur=$clipTimelineSec,'
-              'atrim=duration=$clipTimelineSec$fadeChain'
-              '[a$i]',
-            );
+            if (usePiecewiseRamp) {
+              final segCount = rampSegments.length;
+              final splitLabels = List<String>.generate(
+                segCount,
+                (s) => '[sra${i}_$s]',
+              ).join();
+              final segOutLabels = StringBuffer();
+              if (clip.isReversed && !useReversedCache) {
+                filters.add(
+                  '[$inputIdx:a]atrim=start=$inSec:end=$outSec,'
+                  'asetpts=PTS-STARTPTS,areverse,asplit=$segCount$splitLabels',
+                );
+              } else {
+                filters.add('[$inputIdx:a]asplit=$segCount$splitLabels');
+              }
+              final baseOffsetMs =
+                  (clip.isReversed && !useReversedCache) ? 0 : localInMs;
+              for (var s = 0; s < segCount; s++) {
+                final seg = rampSegments[s];
+                final segInSec = TimecodeFormatter.formatFfmpegSeconds(
+                  baseOffsetMs + seg.sourceStartMs,
+                );
+                final segOutSec = TimecodeFormatter.formatFfmpegSeconds(
+                  baseOffsetMs + seg.sourceEndMs,
+                );
+                final segAtempo = buildAtempoChain(
+                  seg.speed,
+                  maxSpeed: SpeedPoint.maxSpeed,
+                );
+                filters.add(
+                  '[sra${i}_$s]atrim=start=$segInSec:end=$segOutSec,'
+                  'asetpts=PTS-STARTPTS,$segAtempo[srad${i}_$s]',
+                );
+                segOutLabels.write('[srad${i}_$s]');
+              }
+              filters.add(
+                '${segOutLabels}concat=n=$segCount:v=0:a=1'
+                '$dspChain,'
+                'volume=$volStr$limiter,'
+                'aresample=48000,'
+                'aformat=sample_fmts=fltp:channel_layouts=stereo,'
+                'apad=whole_dur=$clipTimelineSec,'
+                'atrim=duration=$clipTimelineSec$fadeChain'
+                '[a$i]',
+              );
+            } else {
+              final atempo = buildAtempoChain(
+                effectiveSingleSpeed,
+                maxSpeed: SpeedPoint.maxSpeed,
+              );
+              filters.add(
+                '[$inputIdx:a]'
+                'atrim=start=$inSec:end=$outSec,'
+                'asetpts=PTS-STARTPTS,'
+                '$inlineReverseA'
+                '$atempo'
+                '$dspChain,'
+                'volume=$volStr$limiter,'
+                'aresample=48000,'
+                'aformat=sample_fmts=fltp:channel_layouts=stereo,'
+                'apad=whole_dur=$clipTimelineSec,'
+                'atrim=duration=$clipTimelineSec$fadeChain'
+                '[a$i]',
+              );
+            }
           }
         }
 
-        // Fit clip onto canvas with chosen background fill (black / white / blur)
-        // and apply animated keyframes if present.
+        // Apply per-clip Visual Effects (Blur, RGB Split, Glow/Bloom), then
+        // fit clip onto canvas with chosen background fill and keyframes.
         if (!isAudioOnly) {
+          var clipVideoLabel = 'vraw$i';
+          final hasFineRot = clip.transform.fineRotationDeg.abs() >= 0.05;
+          if (clip.visualEffects.hasAny) {
+            final fxOut = 'vfx$i';
+            _emitVisualEffectsChain(
+              filters: filters,
+              inputLabel: clipVideoLabel,
+              outputLabel: fxOut,
+              prefix: 'vfxp$i',
+              effects: clip.visualEffects,
+              heightPx: height,
+              preserveAlpha: hasFineRot,
+            );
+            clipVideoLabel = fxOut;
+          }
           _emitCanvasAndKeyframes(
             filters: filters,
-            inputLabel: 'vraw$i',
+            inputLabel: clipVideoLabel,
             outputLabel: 'v$i',
             index: i,
             width: width,
@@ -313,7 +426,7 @@ abstract final class FfmpegFiltergraphBuilder {
             durationSec: clipTimelineSec,
             bgMode: project.canvasBackground,
             keyframes: clip.keyframes,
-            hasFineRotation: clip.transform.fineRotationDeg.abs() >= 0.05,
+            hasFineRotation: hasFineRot,
           );
         }
       }
@@ -653,6 +766,28 @@ abstract final class FfmpegFiltergraphBuilder {
         prePostLabel = chainParts.toString();
       }
 
+      var preIsLabel = maskOverlay != null;
+      if (pip.visualEffects.hasAny) {
+        final ovFxIn = 'ovfxin$ovIdx';
+        final ovFxOut = 'ovfxout$ovIdx';
+        if (preIsLabel) {
+          filters.add('${prePostLabel}null[$ovFxIn]');
+        } else {
+          filters.add('$prePostLabel[$ovFxIn]');
+        }
+        _emitVisualEffectsChain(
+          filters: filters,
+          inputLabel: ovFxIn,
+          outputLabel: ovFxOut,
+          prefix: 'ovfxp$ovIdx',
+          effects: pip.visualEffects,
+          heightPx: height,
+          preserveAlpha: true,
+        );
+        prePostLabel = '[$ovFxOut]';
+        preIsLabel = true;
+      }
+
       final String xExpr;
       final String yExpr;
       final bool useFrameEval;
@@ -667,7 +802,7 @@ abstract final class FfmpegFiltergraphBuilder {
           timeVar: 't',
           overlayUsesRgb: blendFfmpeg != null,
         );
-        if (maskOverlay != null) {
+        if (preIsLabel) {
           final mod = animFilters.isEmpty ? 'null' : animFilters;
           filters.add('$prePostLabel$mod[$pipLabel]');
         } else {
@@ -693,7 +828,7 @@ abstract final class FfmpegFiltergraphBuilder {
         yExpr = '($height*($pyExpr))-h/2';
         useFrameEval = true;
       } else {
-        if (maskOverlay != null) {
+        if (preIsLabel) {
           final opChain = pip.opacity < 0.999
               ? 'colorchannelmixer=aa=${_formatNumber(pip.opacity)}'
               : 'null';
@@ -798,6 +933,31 @@ abstract final class FfmpegFiltergraphBuilder {
           );
           currentVideoLabel = colOut;
         }
+      }
+
+      if (adj.hasVisualEffects) {
+        final vfxOut = 'vave$adjIdx';
+        final opSuffix = adj.opacity < 0.999
+            ? ',colorchannelmixer=aa=${_formatNumber(adj.opacity)}'
+            : '';
+        filters.add(
+          '[$currentVideoLabel]split=2[aveo$adjIdx][avep$adjIdx]',
+        );
+        _emitVisualEffectsChain(
+          filters: filters,
+          inputLabel: 'avep$adjIdx',
+          outputLabel: 'avefx$adjIdx',
+          prefix: 'ave$adjIdx',
+          effects: adj.visualEffects,
+          heightPx: height,
+        );
+        filters.add('[avefx$adjIdx]format=rgba$opSuffix[aveov$adjIdx]');
+        filters.add(
+          '[aveo$adjIdx][aveov$adjIdx]'
+          "overlay=0:0:eof_action=pass:enable='between(t,$startSec,$endSec)',"
+          'format=yuv420p[$vfxOut]',
+        );
+        currentVideoLabel = vfxOut;
       }
 
       if (adj.hasShake) {
@@ -999,6 +1159,85 @@ abstract final class FfmpegFiltergraphBuilder {
       fps: fps,
       format: settings.format,
     );
+  }
+
+  /// Emits FFmpeg filter stages for [VisualEffects] (Gaussian Blur, RGB Split
+  /// chromatic aberration, and highlight Glow/Bloom) from `[inputLabel]` to
+  /// `[outputLabel]`, preserving alpha when [preserveAlpha] is true.
+  static void _emitVisualEffectsChain({
+    required List<String> filters,
+    required String inputLabel,
+    required String outputLabel,
+    required String prefix,
+    required VisualEffects effects,
+    required int heightPx,
+    bool preserveAlpha = false,
+  }) {
+    if (effects.isNone) {
+      filters.add('[$inputLabel]null[$outputLabel]');
+      return;
+    }
+
+    final preStages = <String>[];
+    if (effects.hasBlur) {
+      final sigma = effects.blurSigmaForHeight(heightPx.toDouble());
+      preStages.add('gblur=sigma=${_formatNumber(sigma)}');
+    }
+    if (effects.hasRgbSplit) {
+      final shiftPx = math.max(
+        1,
+        effects.rgbShiftPxForHeight(heightPx.toDouble()).round(),
+      );
+      preStages.add('format=rgba,rgbashift=rh=$shiftPx:bh=-$shiftPx:edge=smear');
+    }
+
+    if (!effects.hasGlow) {
+      if (!preserveAlpha && effects.hasRgbSplit) {
+        preStages.add('format=yuv420p');
+      }
+      filters.add('[$inputLabel]${preStages.join(',')}[$outputLabel]');
+      return;
+    }
+
+    final glowSigma = _formatNumber(
+      effects.glowSigmaForHeight(heightPx.toDouble()),
+    );
+    final glowOp = _formatNumber(effects.glowIntensity.clamp(0.0, 1.0));
+    final preOut = '${prefix}_pre';
+    if (preStages.isNotEmpty) {
+      filters.add('[$inputLabel]${preStages.join(',')}[$preOut]');
+    } else {
+      filters.add('[$inputLabel]null[$preOut]');
+    }
+
+    if (preserveAlpha) {
+      filters.add('[$preOut]format=rgba,split=2[${prefix}_c][${prefix}_ai]');
+      filters.add('[${prefix}_ai]alphaextract[${prefix}_a]');
+      filters.add(
+        '[${prefix}_c]format=yuv420p,split=2[${prefix}_b][${prefix}_h]',
+      );
+      filters.add(
+        '[${prefix}_h]eq=brightness=-0.12:contrast=1.35,gblur=sigma=$glowSigma'
+        '[${prefix}_bl]',
+      );
+      filters.add(
+        '[${prefix}_b][${prefix}_bl]'
+        'blend=all_mode=screen:all_opacity=$glowOp,format=rgba[${prefix}_m]',
+      );
+      filters.add('[${prefix}_m][${prefix}_a]alphamerge[$outputLabel]');
+    } else {
+      filters.add(
+        '[$preOut]format=yuv420p,split=2[${prefix}_b][${prefix}_h]',
+      );
+      filters.add(
+        '[${prefix}_h]eq=brightness=-0.12:contrast=1.35,gblur=sigma=$glowSigma'
+        '[${prefix}_bl]',
+      );
+      filters.add(
+        '[${prefix}_b][${prefix}_bl]'
+        'blend=all_mode=screen:all_opacity=$glowOp[$outputLabel]',
+      );
+    }
   }
 
   static void _emitCanvasAndKeyframes({

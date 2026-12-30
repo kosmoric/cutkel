@@ -124,7 +124,7 @@ class _VideoCompressorScreenState extends ConsumerState<VideoCompressorScreen> {
 
     return OfflineToolScaffold(
       title: 'Video Compressor',
-      subtitle: '4 graduated tiers or exact target MB · 100% offline',
+      subtitle: '4 graduated tiers or exact target MB · On-device',
       body: _probing
           ? const Center(
               child: CircularProgressIndicator(color: AppTheme.accent),
@@ -132,7 +132,7 @@ class _VideoCompressorScreenState extends ConsumerState<VideoCompressorScreen> {
           : asset == null
               ? ToolFilePickerCard(
                   icon: Icons.video_file_outlined,
-                  title: 'Compress Video Offline',
+                  title: 'Compress Video',
                   description:
                       'Shrink large phone or camera videos dramatically using local FFmpeg H.264/AAC encoding with zero cloud uploads.',
                   buttonLabel: 'Select Video',

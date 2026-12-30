@@ -19,15 +19,18 @@ import '../../../domain/models/color_adjustments.dart';
 import '../../../domain/models/media_asset.dart';
 import '../../../domain/models/overlay_clip.dart';
 import '../../../domain/models/project.dart';
+import '../../../domain/models/speed_ramp.dart';
 import '../../../domain/models/subtitle_entry.dart';
 import '../../../domain/models/text_clip.dart';
 import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/models/video_clip.dart';
+import '../../../domain/models/visual_effects.dart';
 import '../../../domain/timeline/timeline_ops.dart';
 import '../../shared/custom_ratio_dialog.dart';
 import '../../shared/glass_widgets.dart';
 import '../editor_controller.dart';
 import 'bezier_graph_editor.dart';
+import 'speed_ramp_editor.dart';
 
 class ClipInspectorPanel extends StatefulWidget {
   const ClipInspectorPanel({
@@ -454,30 +457,10 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             ),
           ),
           const SizedBox(height: 16),
-          _sectionLabel('SPEED (${_fmtSpeed(clip.clampedSpeed)}x)'),
-          Slider(
-            value: clip.clampedSpeed,
-            min: EditorConstants.minSpeed,
-            max: EditorConstants.maxSpeed,
-            onChangeStart: (_) => widget.controller.beginGesture(),
-            onChanged: (v) => widget.controller.updateVideoClip(
-              clip.id,
-              speed: double.parse(v.toStringAsFixed(2)),
-              recordUndo: false,
-            ),
-            onChangeEnd: (_) => widget.controller.endGesture(),
-          ),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: <double>[0.25, 0.5, 1.0, 1.5, 2.0, 4.0].map((preset) {
-              final active = (clip.clampedSpeed - preset).abs() < 0.01;
-              return _presetChip(
-                '${_fmtSpeed(preset)}x',
-                active,
-                () => widget.controller.updateVideoClip(clip.id, speed: preset),
-              );
-            }).toList(),
+          _buildSpeedRampSection(
+            clip: clip,
+            clipStartMs: clipStartMs,
+            clipDurationMs: clipDurationMs,
           ),
           const SizedBox(height: 16),
           Row(
@@ -697,6 +680,18 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
               widget.controller.updateVideoClip(
             clip.id,
             colorAdjustments: next,
+            recordUndo: recordUndo,
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildVisualEffectsSection(
+          effects: clip.visualEffects,
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateVideoClip(
+            clip.id,
+            visualEffects: next,
             recordUndo: recordUndo,
           ),
         ),
@@ -1364,6 +1359,18 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             recordUndo: recordUndo,
           ),
         ),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildVisualEffectsSection(
+          effects: clip.visualEffects,
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateOverlayClip(
+            clip.id,
+            visualEffects: next,
+            recordUndo: recordUndo,
+          ),
+        ),
       ],
     );
   }
@@ -1911,6 +1918,224 @@ class _ClipInspectorPanelState extends State<ClipInspectorPanel> {
             colorAdjustments: next,
             recordUndo: recordUndo,
           ),
+        ),
+        const SizedBox(height: 14),
+        const Divider(color: AppTheme.border),
+        const SizedBox(height: 14),
+        _buildVisualEffectsSection(
+          effects: clip.visualEffects,
+          onChanged: (next, {required bool recordUndo}) =>
+              widget.controller.updateAdjustmentClip(
+            clip.id,
+            visualEffects: next,
+            recordUndo: recordUndo,
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _speedRampLabel(CutkelLocalizations l10n, SpeedRampPreset preset) =>
+      switch (preset) {
+        SpeedRampPreset.none => l10n.edRampNone,
+        SpeedRampPreset.montage => l10n.edRampMontage,
+        SpeedRampPreset.hero => l10n.edRampHero,
+        SpeedRampPreset.bullet => l10n.edRampBullet,
+        SpeedRampPreset.jumpCut => l10n.edRampJumpCut,
+        SpeedRampPreset.flashIn => l10n.edRampFlashIn,
+        SpeedRampPreset.flashOut => l10n.edRampFlashOut,
+        SpeedRampPreset.custom => l10n.edRampCustom,
+      };
+
+  Widget _buildSpeedRampSection({
+    required VideoClip clip,
+    required int clipStartMs,
+    required int clipDurationMs,
+  }) {
+    final l10n = context.l10n;
+    final activePreset =
+        clip.hasSpeedRamp ? clip.speedRamp!.preset : SpeedRampPreset.none;
+    final localMs = (widget.playheadMs - clipStartMs).clamp(0, clipDurationMs);
+    final playheadSourceFrac = clip.hasSpeedRamp && clip.sourceDurationMs > 0
+        ? clip.speedRamp!
+            .sourceFracAtTimelineMs(localMs, clip.sourceDurationMs)
+        : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _sectionLabel(
+                clip.hasSpeedRamp
+                    ? l10n.edSpeedRampTitle
+                    : 'SPEED (${_fmtSpeed(clip.clampedSpeed)}x)',
+              ),
+            ),
+            if (clip.hasSpeedRamp) ...<Widget>[
+              const SizedBox(width: 6),
+              Text(
+                '${TimecodeFormatter.formatCompact(clip.sourceDurationMs)} → ${TimecodeFormatter.formatCompact(clip.timelineDurationMs)}',
+                style: AppTheme.monoStyle.copyWith(
+                  fontSize: 10,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          children: SpeedRampPreset.values
+              .where((p) =>
+                  p != SpeedRampPreset.custom ||
+                  activePreset == SpeedRampPreset.custom)
+              .map((preset) {
+            final active = activePreset == preset;
+            return _presetChip(
+              _speedRampLabel(l10n, preset),
+              active,
+              () {
+                if (preset == SpeedRampPreset.none) {
+                  widget.controller.updateVideoClip(
+                    clip.id,
+                    clearSpeedRamp: true,
+                  );
+                } else if (preset != SpeedRampPreset.custom) {
+                  widget.controller.updateVideoClip(
+                    clip.id,
+                    speedRamp: SpeedRampCurve.fromPreset(preset),
+                  );
+                }
+              },
+            );
+          }).toList(),
+        ),
+        if (clip.hasSpeedRamp) ...<Widget>[
+          const SizedBox(height: 10),
+          SpeedRampCurveEditor(
+            curve: clip.speedRamp!,
+            playheadSourceFrac: playheadSourceFrac,
+            onDragStart: () => widget.controller.beginGesture(),
+            onChanged: (nextCurve) => widget.controller.updateVideoClip(
+              clip.id,
+              speedRamp: nextCurve,
+              recordUndo: false,
+            ),
+            onDragEnd: () => widget.controller.endGesture(),
+          ),
+        ] else ...<Widget>[
+          Slider(
+            value: clip.clampedSpeed,
+            min: EditorConstants.minSpeed,
+            max: EditorConstants.maxSpeed,
+            onChangeStart: (_) => widget.controller.beginGesture(),
+            onChanged: (v) => widget.controller.updateVideoClip(
+              clip.id,
+              speed: double.parse(v.toStringAsFixed(2)),
+              recordUndo: false,
+            ),
+            onChangeEnd: (_) => widget.controller.endGesture(),
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <double>[0.25, 0.5, 1.0, 1.5, 2.0, 4.0].map((preset) {
+              final active = (clip.clampedSpeed - preset).abs() < 0.01;
+              return _presetChip(
+                '${_fmtSpeed(preset)}x',
+                active,
+                () => widget.controller.updateVideoClip(clip.id, speed: preset),
+              );
+            }).toList(),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildVisualEffectsSection({
+    required VisualEffects effects,
+    required void Function(VisualEffects next, {required bool recordUndo})
+        onChanged,
+  }) {
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(child: _sectionLabel(l10n.edVisualEffectsTitle)),
+            const SizedBox(width: 6),
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: const Size(0, 24),
+              ),
+              onPressed: effects.isNone
+                  ? null
+                  : () => onChanged(VisualEffects.none, recordUndo: true),
+              child: Text(
+                l10n.actionReset,
+                style: const TextStyle(fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _labeledSlider(
+          label: l10n.edEffectBlur,
+          valueLabel: effects.hasBlur
+              ? '${(effects.blurAmount * 100).round()}%'
+              : 'Off',
+          value: effects.blurAmount,
+          min: 0.0,
+          max: 1.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) =>
+              onChanged(effects.copyWith(blurAmount: v), recordUndo: false),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        _labeledSlider(
+          label: l10n.edEffectGlowIntensity,
+          valueLabel: effects.hasGlow
+              ? '${(effects.glowIntensity * 100).round()}%'
+              : 'Off',
+          value: effects.glowIntensity,
+          min: 0.0,
+          max: 1.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) =>
+              onChanged(effects.copyWith(glowIntensity: v), recordUndo: false),
+          onChangeEnd: () => widget.controller.endGesture(),
+        ),
+        if (effects.hasGlow)
+          _labeledSlider(
+            label: l10n.edEffectGlowRadius,
+            valueLabel: '${(effects.glowRadius * 100).round()}%',
+            value: effects.glowRadius,
+            min: 0.0,
+            max: 1.0,
+            onChangeStart: () => widget.controller.beginGesture(),
+            onChanged: (v) =>
+                onChanged(effects.copyWith(glowRadius: v), recordUndo: false),
+            onChangeEnd: () => widget.controller.endGesture(),
+          ),
+        _labeledSlider(
+          label: l10n.edEffectRgbSplit,
+          valueLabel: effects.hasRgbSplit
+              ? '${(effects.rgbSplit * 100).round()}%'
+              : 'Off',
+          value: effects.rgbSplit,
+          min: 0.0,
+          max: 1.0,
+          onChangeStart: () => widget.controller.beginGesture(),
+          onChanged: (v) =>
+              onChanged(effects.copyWith(rgbSplit: v), recordUndo: false),
+          onChangeEnd: () => widget.controller.endGesture(),
         ),
       ],
     );

@@ -791,13 +791,17 @@ class _DesktopGlassSidebar extends StatelessWidget {
                           color: AppTheme.textSecondary,
                         ),
                         const SizedBox(width: 7),
-                        Text(
-                          context.l10n.badge100Offline,
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.8,
-                            color: AppTheme.textSecondary,
+                        Expanded(
+                          child: Text(
+                            context.l10n.badge100Offline,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.7,
+                              color: AppTheme.textSecondary,
+                            ),
                           ),
                         ),
                       ],

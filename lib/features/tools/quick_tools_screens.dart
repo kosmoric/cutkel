@@ -2228,7 +2228,7 @@ class _BurnSubtitlesScreenState extends ConsumerState<BurnSubtitlesScreen> {
 
     return OfflineToolScaffold(
       title: 'Burn Subtitles (.srt)',
-      subtitle: 'Kurdish / Arabic RTL HarfBuzz shaping · 100% offline',
+      subtitle: 'Kurdish / Arabic RTL HarfBuzz shaping · On-device',
       body: _probing
           ? const Center(child: CircularProgressIndicator(color: AppTheme.accent))
           : asset == null

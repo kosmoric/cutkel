@@ -111,7 +111,7 @@ abstract final class TtsVoiceCatalog {
           '${officialReleaseBaseUrl}vits-piper-en_US-ryan-medium.tar.bz2',
       approxArchiveBytes: 67213722,
       approxSizeLabel: '~64 MB',
-      samplePrompt: 'Welcome to Cutkel, your fast offline video editor.',
+      samplePrompt: 'Welcome to Cutkel, your fast local video editor.',
       displaySubtitle: 'US English · Natural',
       gender: TtsVoiceGender.male,
       isRtl: false,

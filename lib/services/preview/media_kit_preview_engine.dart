@@ -14,9 +14,11 @@ import '../../domain/models/clip_transform.dart';
 import '../../domain/models/clip_transition.dart';
 import '../../domain/models/media_asset.dart';
 import '../../domain/models/project.dart';
+import '../../domain/models/speed_ramp.dart';
 import '../../domain/models/transform_keyframe.dart';
 import '../../domain/timeline/timeline_ops.dart';
 import 'preview_engine.dart';
+import 'visual_effects_layer.dart';
 
 class _VideoSlotPlayer {
   _VideoSlotPlayer(this.index)
@@ -38,6 +40,7 @@ class _VideoSlotPlayer {
   bool configured = false;
   String _lastAf = '';
   double? _lastRate;
+  int _lastRateUpdateMs = 0;
   double? _lastVolumePct;
 
   Future<void> ensureConfigured() async {
@@ -50,10 +53,19 @@ class _VideoSlotPlayer {
     }
   }
 
-  Future<void> applyRate(double speed) async {
-    if (_lastRate != null && (_lastRate! - speed).abs() < 0.001) return;
-    _lastRate = speed;
-    await player.setRate(speed);
+  Future<void> applyRate(double speed, {bool isRamped = false}) async {
+    final clamped = speed.clamp(SpeedPoint.minSpeed, SpeedPoint.maxSpeed);
+    final threshold = isRamped ? 0.04 : 0.001;
+    if (_lastRate != null && (_lastRate! - clamped).abs() < threshold) return;
+    if (isRamped && _lastRate != null) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - _lastRateUpdateMs < 75) return;
+      _lastRateUpdateMs = now;
+    } else {
+      _lastRateUpdateMs = DateTime.now().millisecondsSinceEpoch;
+    }
+    _lastRate = clamped;
+    await player.setRate(clamped);
   }
 
   Future<void> applyAudioDsp({
@@ -385,6 +397,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
           isMissingMedia: state.isMissingMedia,
           hasContent: state.hasContent,
           colorAdjustments: state.colorAdjustments,
+          visualEffects: state.visualEffects,
           clipTransform: state.clipTransform,
           evaluatedTransform: state.evaluatedTransform,
         );
@@ -667,6 +680,13 @@ class MediaKitPreviewEngine implements PreviewEngine {
       );
     }
 
+    if (layer.visualEffects.hasAny) {
+      fg = VisualEffectsPreviewComposer.wrap(
+        child: fg,
+        effects: layer.visualEffects,
+      );
+    }
+
     fg = applyKeyframeTransform(
       child: fg,
       evaluatedTransform: layer.evaluatedTransform,
@@ -943,6 +963,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
           activeSlotIndex: _activeSlotIdx,
           isMissingMedia: fromLayer.isMissingMedia && toLayer.isMissingMedia,
           colorAdjustments: dominant.colorAdjustments,
+          visualEffects: dominant.visualEffects,
           clipTransform: dominant.clipTransform,
           evaluatedTransform: dominant.evaluatedTransform,
           canvasBackground: project.canvasBackground,
@@ -983,6 +1004,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
           activeSlotIndex: _activeSlotIdx,
           isMissingMedia: layer.isMissingMedia,
           colorAdjustments: layer.colorAdjustments,
+          visualEffects: layer.visualEffects,
           clipTransform: layer.clipTransform,
           evaluatedTransform: layer.evaluatedTransform,
           canvasBackground: project.canvasBackground,
@@ -1177,6 +1199,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
         imagePath: asset.path,
         hasContent: true,
         colorAdjustments: videoSlot.clip.colorAdjustments,
+        visualEffects: videoSlot.clip.visualEffects,
         clipTransform: videoSlot.clip.transform,
         evaluatedTransform: evaluatedKf,
       );
@@ -1195,7 +1218,11 @@ class MediaKitPreviewEngine implements PreviewEngine {
     final clipChanged = slotPlayer.loadedClipId != videoSlot.clip.id ||
         slotPlayer.loadedPath != playPath;
     await slotPlayer.openIfNeeded(videoSlot.clip.id, playPath);
-    await slotPlayer.applyRate(videoSlot.clip.clampedSpeed);
+    final instantSpeed = videoSlot.clip.instantSpeedAtLocalMs(localOffsetMs);
+    await slotPlayer.applyRate(
+      instantSpeed,
+      isRamped: videoSlot.clip.hasSpeedRamp,
+    );
 
     final fadeGain = videoSlot.clip.fadeGainAt(localOffsetMs);
     final vol = (_previewMuted || project.videoTrackMuted || !asset.hasAudio)
@@ -1207,9 +1234,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
       normalizeAudio: videoSlot.clip.normalizeAudio,
     );
 
-    final rawSourceMs = (videoSlot.clip.sourceInMs +
-            (localOffsetMs * videoSlot.clip.clampedSpeed).round())
-        .clamp(videoSlot.clip.sourceInMs, videoSlot.clip.sourceOutMs);
+    final rawSourceMs = videoSlot.clip.sourceTimeAtLocalMs(localOffsetMs);
     final targetSourceMs = useReversedCache
         ? (rawSourceMs - videoSlot.clip.sourceInMs)
             .clamp(0, videoSlot.clip.sourceDurationMs)
@@ -1235,6 +1260,7 @@ class MediaKitPreviewEngine implements PreviewEngine {
       slotIndex: slotIndex,
       hasContent: true,
       colorAdjustments: videoSlot.clip.colorAdjustments,
+      visualEffects: videoSlot.clip.visualEffects,
       clipTransform: videoSlot.clip.transform,
       evaluatedTransform: evaluatedKf,
     );

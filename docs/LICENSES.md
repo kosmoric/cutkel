@@ -16,8 +16,8 @@ Cutkel's source code is licensed under the **MIT License** (`Copyright (c) 2026 
 - **flutter_riverpod** — MIT.
 - **file_picker** — MIT.
 - **path_provider / path / uuid** — BSD-3-Clause / MIT.
-- **Inter & JetBrains Mono fonts** — SIL Open Font License 1.1 (bundled offline).
+- **Inter & JetBrains Mono fonts** — SIL Open Font License 1.1 (bundled locally).
 
 ## Privacy Guarantee
 
-Cutkel includes **zero** ads, watermarks, analytics, telemetry, login screens, stock libraries, templates, or cloud accounts. Video editing and speech synthesis run 100% offline on your device; internet access is used strictly when you explicitly tap Download on an optional voice pack.
+Cutkel includes **zero** ads, watermarks, analytics, telemetry, login screens, stock libraries, templates, or cloud accounts. Video editing and speech synthesis run locally on your device; internet access is used strictly when you explicitly tap Download on an optional voice pack.

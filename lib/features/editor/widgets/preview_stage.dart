@@ -21,6 +21,7 @@ import '../../../domain/models/transform_keyframe.dart';
 import '../../../domain/timeline/timeline_ops.dart';
 import '../../../services/ffmpeg/text_overlay_rasterizer.dart';
 import '../../../services/preview/preview_engine.dart';
+import '../../../services/preview/visual_effects_layer.dart';
 import '../../shared/glass_widgets.dart';
 import '../editor_controller.dart';
 
@@ -61,6 +62,11 @@ class _PreviewStageState extends State<PreviewStage> {
   void _ensureChromaShaderLoaded() {
     if (_chromaProgramAttempted) return;
     _chromaProgramAttempted = true;
+    unawaited(
+      VisualEffectsPreviewComposer.ensureLoaded().then((prog) {
+        if (prog != null && mounted) setState(() {});
+      }),
+    );
     unawaited(
       ui.FragmentProgram.fromAsset('shaders/chroma_key.frag').then((prog) {
         _chromaProgram = prog;
@@ -1270,6 +1276,13 @@ class _PreviewStageState extends State<PreviewStage> {
         ],
       );
     }
+    if (clip.hasVisualEffects) {
+      out = VisualEffectsPreviewComposer.wrap(
+        child: out,
+        effects: clip.effectiveVisualEffects,
+        referenceHeightPx: canvasH,
+      );
+    }
     if (clip.hasShake) {
       final shake = clip.evaluateShakeAtTimelineMs(playheadMs);
       if (!shake.isIdentity) {
@@ -1801,6 +1814,13 @@ class _InteractivePipOverlay extends StatelessWidget {
       } catch (_) {
         // Graceful fallback if shader invocation fails on an older GPU.
       }
+    }
+    if (clip.visualEffects.hasAny) {
+      media = VisualEffectsPreviewComposer.wrap(
+        child: media,
+        effects: clip.visualEffects,
+        referenceHeightPx: canvasHeight,
+      );
     }
     final radiusPx =
         clip.hasCornerMask ? math.min(pipW, pipH) * clip.cornerRadiusRatio : 0.0;

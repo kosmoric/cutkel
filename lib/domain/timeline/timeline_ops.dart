@@ -168,11 +168,7 @@ abstract final class TimelineOps {
               : (i + 2 < slots.length ? slots[i + 2] : null);
           final localMs =
               (t - current.timelineStartMs).clamp(0, current.timelineDurationMs);
-          videoSourceMs = current.clip.sourceInMs +
-              (localMs * current.clip.clampedSpeed).round();
-          if (videoSourceMs > current.clip.sourceOutMs) {
-            videoSourceMs = current.clip.sourceOutMs;
-          }
+          videoSourceMs = current.clip.sourceTimeAtLocalMs(localMs);
           break;
         }
       }
@@ -182,11 +178,7 @@ abstract final class TimelineOps {
         current = slot;
         final localMs =
             (t - slot.timelineStartMs).clamp(0, slot.timelineDurationMs);
-        videoSourceMs =
-            slot.clip.sourceInMs + (localMs * slot.clip.clampedSpeed).round();
-        if (videoSourceMs > slot.clip.sourceOutMs) {
-          videoSourceMs = slot.clip.sourceOutMs;
-        }
+        videoSourceMs = slot.clip.sourceTimeAtLocalMs(localMs);
         if (i + 1 < slots.length) {
           next = slots[i + 1];
         }
@@ -413,19 +405,26 @@ abstract final class TimelineOps {
     }
 
     final clip = slot.clip;
-    final splitSourceMs =
-        clip.sourceInMs + (leftTimelineMs * clip.clampedSpeed).round();
+    final splitSourceMs = clip.sourceTimeAtLocalMs(leftTimelineMs);
     if (splitSourceMs <= clip.sourceInMs || splitSourceMs >= clip.sourceOutMs) {
       return null;
     }
 
+    final splitRamp = clip.hasSpeedRamp && clip.sourceDurationMs > 0
+        ? clip.speedRamp!.splitAtSourceFrac(
+            (splitSourceMs - clip.sourceInMs) / clip.sourceDurationMs,
+          )
+        : null;
+
     final left = clip.copyWith(
       sourceOutMs: splitSourceMs,
+      speedRamp: splitRamp?.first,
       transitionOut: ClipTransition.none,
     );
     final right = clip.copyWith(
       id: newClipId,
       sourceInMs: splitSourceMs,
+      speedRamp: splitRamp?.second,
     );
 
     final updated = List<VideoClip>.from(project.videoClips);

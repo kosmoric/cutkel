@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../core/constants/editor_constants.dart';
 import 'color_adjustments.dart';
+import 'visual_effects.dart';
 
 /// Evaluated deterministic camera shake sample for a single timeline timestamp.
 class EvaluatedCameraShake {
@@ -47,6 +48,7 @@ class AdjustmentClip {
     this.name = 'Adjustment Layer',
     this.opacity = 1.0,
     this.colorAdjustments = ColorAdjustments.neutral,
+    this.visualEffects = VisualEffects.none,
     this.shakeIntensity = 0.0,
     this.shakeFrequencyHz = 6.0,
     this.shakeRotationDeg = 0.0,
@@ -73,6 +75,9 @@ class AdjustmentClip {
   /// Full grading + `.cube` LUT + vignette + sharpen.
   final ColorAdjustments colorAdjustments;
 
+  /// Visual effects (Gaussian Blur, Glow/Bloom, RGB Split).
+  final VisualEffects visualEffects;
+
   /// Camera shake translation intensity (`0.0..1.0`).
   final double shakeIntensity;
 
@@ -91,7 +96,13 @@ class AdjustmentClip {
   bool get hasColorGrading =>
       opacity > 0.001 && !colorAdjustments.isNeutral;
 
-  bool get hasEffects => hasColorGrading || hasShake;
+  bool get hasVisualEffects =>
+      opacity > 0.001 && visualEffects.hasAny;
+
+  bool get hasEffects => hasColorGrading || hasVisualEffects || hasShake;
+
+  VisualEffects get effectiveVisualEffects =>
+      visualEffects.scaledBy(opacity);
 
   double get effectiveShakeIntensity =>
       (shakeIntensity * opacity).clamp(minShakeIntensity, maxShakeIntensity);
@@ -161,6 +172,7 @@ class AdjustmentClip {
     String? name,
     double? opacity,
     ColorAdjustments? colorAdjustments,
+    VisualEffects? visualEffects,
     double? shakeIntensity,
     double? shakeFrequencyHz,
     double? shakeRotationDeg,
@@ -177,6 +189,7 @@ class AdjustmentClip {
       name: name ?? this.name,
       opacity: (opacity ?? this.opacity).clamp(0.0, 1.0),
       colorAdjustments: colorAdjustments ?? this.colorAdjustments,
+      visualEffects: visualEffects ?? this.visualEffects,
       shakeIntensity: (shakeIntensity ?? this.shakeIntensity)
           .clamp(minShakeIntensity, maxShakeIntensity),
       shakeFrequencyHz: (shakeFrequencyHz ?? this.shakeFrequencyHz)
@@ -193,6 +206,7 @@ class AdjustmentClip {
         'name': name,
         'opacity': opacity,
         'colorAdjustments': colorAdjustments.toJson(),
+        if (visualEffects.hasAny) 'visualEffects': visualEffects.toJson(),
         'shakeIntensity': shakeIntensity,
         'shakeFrequencyHz': shakeFrequencyHz,
         'shakeRotationDeg': shakeRotationDeg,
@@ -213,6 +227,9 @@ class AdjustmentClip {
       opacity: ((json['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0),
       colorAdjustments: ColorAdjustments.fromJson(
         json['colorAdjustments'] as Map<String, dynamic>?,
+      ),
+      visualEffects: VisualEffects.fromJson(
+        json['visualEffects'] as Map<String, dynamic>?,
       ),
       shakeIntensity: ((json['shakeIntensity'] as num?)?.toDouble() ?? 0.0)
           .clamp(minShakeIntensity, maxShakeIntensity),

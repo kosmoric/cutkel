@@ -12,8 +12,10 @@ import 'package:cutkel/domain/models/export_settings.dart';
 import 'package:cutkel/domain/models/media_asset.dart';
 import 'package:cutkel/domain/models/overlay_clip.dart';
 import 'package:cutkel/domain/models/project.dart';
+import 'package:cutkel/domain/models/speed_ramp.dart';
 import 'package:cutkel/domain/models/transform_keyframe.dart';
 import 'package:cutkel/domain/models/video_clip.dart';
+import 'package:cutkel/domain/models/visual_effects.dart';
 import 'package:cutkel/domain/timeline/timeline_ops.dart';
 import 'package:cutkel/features/editor/editor_controller.dart';
 import 'package:cutkel/features/editor/widgets/bezier_graph_editor.dart';
@@ -159,6 +161,8 @@ class _FakeV170Controller extends EditorSessionController {
   void updateVideoClip(
     String clipId, {
     double? speed,
+    SpeedRampCurve? speedRamp,
+    bool clearSpeedRamp = false,
     double? volume,
     bool? isMuted,
     int? fadeInMs,
@@ -167,6 +171,7 @@ class _FakeV170Controller extends EditorSessionController {
     bool? normalizeAudio,
     int? imageDurationMs,
     ColorAdjustments? colorAdjustments,
+    VisualEffects? visualEffects,
     dynamic transform,
     List<TransformKeyframe>? keyframes,
     ClipTransition? transitionOut,
@@ -175,6 +180,9 @@ class _FakeV170Controller extends EditorSessionController {
     final updated = _fakeState.project.videoClips
         .map((c) => c.id == clipId
             ? c.copyWith(
+                speedRamp: speedRamp,
+                clearSpeedRamp: clearSpeedRamp,
+                visualEffects: visualEffects,
                 keyframes: keyframes ?? c.keyframes,
                 transitionOut: transitionOut ?? c.transitionOut,
               )
@@ -202,6 +210,7 @@ class _FakeV170Controller extends EditorSessionController {
     double? chromaKeyBlend,
     double? cornerRadiusRatio,
     ColorAdjustments? colorAdjustments,
+    VisualEffects? visualEffects,
     dynamic transform,
     List<TransformKeyframe>? keyframes,
     int? imageDurationMs,
@@ -212,6 +221,7 @@ class _FakeV170Controller extends EditorSessionController {
             ? c.copyWith(
                 blendMode: blendMode ?? c.blendMode,
                 opacity: opacity ?? c.opacity,
+                visualEffects: visualEffects,
                 keyframes: keyframes ?? c.keyframes,
               )
             : c)
@@ -230,6 +240,7 @@ class _FakeV170Controller extends EditorSessionController {
     String? name,
     double? opacity,
     ColorAdjustments? colorAdjustments,
+    VisualEffects? visualEffects,
     double? shakeIntensity,
     double? shakeFrequencyHz,
     double? shakeRotationDeg,
@@ -243,6 +254,7 @@ class _FakeV170Controller extends EditorSessionController {
                 name: name ?? c.name,
                 opacity: opacity ?? c.opacity,
                 colorAdjustments: colorAdjustments ?? c.colorAdjustments,
+                visualEffects: visualEffects ?? c.visualEffects,
                 shakeIntensity: shakeIntensity ?? c.shakeIntensity,
                 shakeFrequencyHz: shakeFrequencyHz ?? c.shakeFrequencyHz,
                 shakeRotationDeg: shakeRotationDeg ?? c.shakeRotationDeg,

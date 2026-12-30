@@ -2,6 +2,7 @@ import '../../core/constants/editor_constants.dart';
 import 'clip_transform.dart';
 import 'color_adjustments.dart';
 import 'transform_keyframe.dart';
+import 'visual_effects.dart';
 
 /// Real-time & FFmpeg compositing blend modes for Picture-in-Picture overlays.
 enum OverlayBlendMode {
@@ -50,6 +51,7 @@ class OverlayClip {
     this.chromaKeyBlend = 0.08,
     this.cornerRadiusRatio = 0.0,
     this.colorAdjustments = ColorAdjustments.neutral,
+    this.visualEffects = VisualEffects.none,
     this.transform = ClipTransform.none,
     this.keyframes = const <TransformKeyframe>[],
   });
@@ -88,6 +90,7 @@ class OverlayClip {
   final double cornerRadiusRatio;
 
   final ColorAdjustments colorAdjustments;
+  final VisualEffects visualEffects;
   final ClipTransform transform;
   final List<TransformKeyframe> keyframes;
 
@@ -129,6 +132,7 @@ class OverlayClip {
     double? chromaKeyBlend,
     double? cornerRadiusRatio,
     ColorAdjustments? colorAdjustments,
+    VisualEffects? visualEffects,
     ClipTransform? transform,
     List<TransformKeyframe>? keyframes,
   }) {
@@ -153,6 +157,7 @@ class OverlayClip {
       cornerRadiusRatio:
           (cornerRadiusRatio ?? this.cornerRadiusRatio).clamp(0.0, 0.5),
       colorAdjustments: colorAdjustments ?? this.colorAdjustments,
+      visualEffects: visualEffects ?? this.visualEffects,
       transform: transform ?? this.transform,
       keyframes: keyframes ?? this.keyframes,
     );
@@ -176,6 +181,7 @@ class OverlayClip {
         'chromaKeyBlend': chromaKeyBlend,
         'cornerRadiusRatio': cornerRadiusRatio,
         'colorAdjustments': colorAdjustments.toJson(),
+        if (visualEffects.hasAny) 'visualEffects': visualEffects.toJson(),
         'transform': transform.toJson(),
         'keyframes': keyframes.map((k) => k.toJson()).toList(),
       };
@@ -210,6 +216,9 @@ class OverlayClip {
                 .clamp(0.0, 0.5),
         colorAdjustments: ColorAdjustments.fromJson(
           json['colorAdjustments'] as Map<String, dynamic>?,
+        ),
+        visualEffects: VisualEffects.fromJson(
+          json['visualEffects'] as Map<String, dynamic>?,
         ),
         transform: ClipTransform.fromJson(
           json['transform'] as Map<String, dynamic>?,

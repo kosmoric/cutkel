@@ -94,6 +94,8 @@ class _FakeProController extends EditorSessionController {
   void updateVideoClip(
     String clipId, {
     double? speed,
+    dynamic speedRamp,
+    bool clearSpeedRamp = false,
     double? volume,
     bool? isMuted,
     int? fadeInMs,
@@ -102,6 +104,7 @@ class _FakeProController extends EditorSessionController {
     bool? normalizeAudio,
     int? imageDurationMs,
     ColorAdjustments? colorAdjustments,
+    dynamic visualEffects,
     dynamic transform,
     dynamic keyframes,
     dynamic transitionOut,
@@ -139,6 +142,7 @@ class _FakeProController extends EditorSessionController {
     double? chromaKeyBlend,
     double? cornerRadiusRatio,
     ColorAdjustments? colorAdjustments,
+    dynamic visualEffects,
     dynamic transform,
     dynamic keyframes,
     int? imageDurationMs,

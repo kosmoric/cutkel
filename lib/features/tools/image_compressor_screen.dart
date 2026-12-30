@@ -281,7 +281,7 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
   Widget build(BuildContext context) {
     return OfflineToolScaffold(
       title: 'Image Compressor',
-      subtitle: 'Single or batch · JPG / WebP · 100% offline',
+      subtitle: 'Single or batch · JPG / WebP · On-device',
       trailingAction: _sourcePaths.isEmpty
           ? null
           : TactileScale(
@@ -294,7 +294,7 @@ class _ImageCompressorScreenState extends ConsumerState<ImageCompressorScreen> {
       body: _sourcePaths.isEmpty
           ? ToolFilePickerCard(
               icon: Icons.compress_outlined,
-              title: 'Compress Photos Offline',
+              title: 'Compress Photos',
               description:
                   'Select one photo for instant pinch-to-zoom quality comparison, or select multiple images for fast batch compression.',
               buttonLabel: 'Select Image(s)',

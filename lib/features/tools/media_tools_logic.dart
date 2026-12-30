@@ -80,7 +80,7 @@ enum MediaToolKind {
   textToSpeech(
     title: 'Text to Speech',
     shortLabel: 'Text to Speech',
-    description: '100% offline male Piper voices with on-demand voice packs.',
+    description: 'Local male Piper voices with on-demand voice packs.',
     category: MediaToolCategory.audio,
   ),
   muteVideo(
@@ -92,7 +92,7 @@ enum MediaToolKind {
   removeSilence(
     title: 'Remove Silence',
     shortLabel: 'Remove Silence',
-    description: 'Detect and jump-cut dead air cleanly via offline DSP.',
+    description: 'Detect and jump-cut dead air cleanly via local DSP.',
     category: MediaToolCategory.audio,
   ),
   formatConverter(

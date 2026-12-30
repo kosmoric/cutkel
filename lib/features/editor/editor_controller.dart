@@ -18,10 +18,12 @@ import '../../domain/models/color_adjustments.dart';
 import '../../domain/models/media_asset.dart';
 import '../../domain/models/overlay_clip.dart';
 import '../../domain/models/project.dart';
+import '../../domain/models/speed_ramp.dart';
 import '../../domain/models/subtitle_entry.dart';
 import '../../domain/models/text_clip.dart';
 import '../../domain/models/transform_keyframe.dart';
 import '../../domain/models/video_clip.dart';
+import '../../domain/models/visual_effects.dart';
 import '../../domain/subtitles/srt_codec.dart';
 import '../../domain/timeline/timeline_ops.dart';
 import '../../domain/timeline/undo_stack.dart';
@@ -935,6 +937,7 @@ class EditorSessionController extends ChangeNotifier {
     String? name,
     double? opacity,
     ColorAdjustments? colorAdjustments,
+    VisualEffects? visualEffects,
     double? shakeIntensity,
     double? shakeFrequencyHz,
     double? shakeRotationDeg,
@@ -950,6 +953,7 @@ class EditorSessionController extends ChangeNotifier {
         name: name,
         opacity: opacity,
         colorAdjustments: colorAdjustments,
+        visualEffects: visualEffects,
         shakeIntensity: shakeIntensity,
         shakeFrequencyHz: shakeFrequencyHz,
         shakeRotationDeg: shakeRotationDeg,
@@ -1127,6 +1131,8 @@ class EditorSessionController extends ChangeNotifier {
   void updateVideoClip(
     String clipId, {
     double? speed,
+    SpeedRampCurve? speedRamp,
+    bool clearSpeedRamp = false,
     double? volume,
     bool? isMuted,
     int? fadeInMs,
@@ -1135,6 +1141,7 @@ class EditorSessionController extends ChangeNotifier {
     bool? normalizeAudio,
     int? imageDurationMs,
     ColorAdjustments? colorAdjustments,
+    VisualEffects? visualEffects,
     ClipTransform? transform,
     List<TransformKeyframe>? keyframes,
     ClipTransition? transitionOut,
@@ -1146,6 +1153,8 @@ class EditorSessionController extends ChangeNotifier {
       if (c.id != clipId) return c;
       return c.copyWith(
         speed: speed,
+        speedRamp: speedRamp,
+        clearSpeedRamp: clearSpeedRamp,
         volume: volume,
         isMuted: isMuted,
         fadeInMs: fadeInMs,
@@ -1153,6 +1162,7 @@ class EditorSessionController extends ChangeNotifier {
         denoiseEnabled: denoiseEnabled,
         normalizeAudio: normalizeAudio,
         colorAdjustments: colorAdjustments,
+        visualEffects: visualEffects,
         transform: transform,
         keyframes: keyframes,
         transitionOut: transitionOut,
@@ -1186,6 +1196,7 @@ class EditorSessionController extends ChangeNotifier {
     double? chromaKeyBlend,
     double? cornerRadiusRatio,
     ColorAdjustments? colorAdjustments,
+    VisualEffects? visualEffects,
     ClipTransform? transform,
     List<TransformKeyframe>? keyframes,
     int? imageDurationMs,
@@ -1211,6 +1222,7 @@ class EditorSessionController extends ChangeNotifier {
         chromaKeyBlend: chromaKeyBlend,
         cornerRadiusRatio: cornerRadiusRatio,
         colorAdjustments: colorAdjustments,
+        visualEffects: visualEffects,
         transform: transform,
         keyframes: keyframes,
         sourceOutMs: imageDurationMs != null

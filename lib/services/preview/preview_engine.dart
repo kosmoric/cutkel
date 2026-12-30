@@ -6,6 +6,7 @@ import '../../domain/models/clip_transition.dart';
 import '../../domain/models/color_adjustments.dart';
 import '../../domain/models/project.dart';
 import '../../domain/models/transform_keyframe.dart';
+import '../../domain/models/visual_effects.dart';
 
 /// Visual description of a single video/image clip layer on the Preview Stage.
 /// Used for both normal single-clip playback and simultaneous A → B transition
@@ -17,6 +18,7 @@ class PreviewLayerState {
     this.isMissingMedia = false,
     this.hasContent = false,
     this.colorAdjustments = ColorAdjustments.neutral,
+    this.visualEffects = VisualEffects.none,
     this.clipTransform = ClipTransform.none,
     this.evaluatedTransform = const EvaluatedTransform(),
   });
@@ -26,6 +28,7 @@ class PreviewLayerState {
   final bool isMissingMedia;
   final bool hasContent;
   final ColorAdjustments colorAdjustments;
+  final VisualEffects visualEffects;
   final ClipTransform clipTransform;
   final EvaluatedTransform evaluatedTransform;
 }
@@ -38,6 +41,7 @@ class PreviewVisualState {
     this.isMissingMedia = false,
     this.hasContent = false,
     this.colorAdjustments = ColorAdjustments.neutral,
+    this.visualEffects = VisualEffects.none,
     this.clipTransform = ClipTransform.none,
     this.evaluatedTransform = const EvaluatedTransform(),
     this.canvasBackground = CanvasBackgroundMode.solidBlack,
@@ -52,6 +56,7 @@ class PreviewVisualState {
   final bool isMissingMedia;
   final bool hasContent;
   final ColorAdjustments colorAdjustments;
+  final VisualEffects visualEffects;
   final ClipTransform clipTransform;
   final EvaluatedTransform evaluatedTransform;
   final CanvasBackgroundMode canvasBackground;

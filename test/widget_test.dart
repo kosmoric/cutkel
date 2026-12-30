@@ -138,6 +138,8 @@ class _TestTimelineController extends EditorSessionController {
   void updateVideoClip(
     String clipId, {
     double? speed,
+    dynamic speedRamp,
+    bool clearSpeedRamp = false,
     double? volume,
     bool? isMuted,
     int? fadeInMs,
@@ -146,6 +148,7 @@ class _TestTimelineController extends EditorSessionController {
     bool? normalizeAudio,
     int? imageDurationMs,
     dynamic colorAdjustments,
+    dynamic visualEffects,
     dynamic transform,
     List<TransformKeyframe>? keyframes,
     dynamic transitionOut,
@@ -195,7 +198,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Cutkel'), findsWidgets);
-    expect(find.text('OFFLINE'), findsWidgets);
+    expect(find.text('ON-DEVICE'), findsWidgets);
     expect(find.text('No local projects yet'), findsWidgets);
     expect(find.text('New project'), findsWidgets);
   });
@@ -292,9 +295,9 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
     expect(find.text('LOCAL STORAGE USED'), findsOneWidget);
     expect(find.text('ABOUT'), findsOneWidget);
-    expect(find.text('v1.7.2 · MIT License'), findsOneWidget);
+    expect(find.text('v1.8.0 · MIT License'), findsOneWidget);
     expect(
-      find.text('Built by Kosmoric — Free, Open-Source & Offline'),
+      find.text('Built by Kosmoric — Free, Open-Source & On-Device'),
       findsOneWidget,
     );
     expect(find.text('MORE BY KOSMORIC'), findsOneWidget);

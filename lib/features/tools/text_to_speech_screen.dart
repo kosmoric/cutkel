@@ -29,7 +29,7 @@ class TextToSpeechScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return const OfflineToolScaffold(
       title: 'Text to Speech',
-      subtitle: '100% offline male Piper voices · On-demand voice packs',
+      subtitle: 'Local male Piper voices · On-demand voice packs',
       body: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(16, 16, 16, 28),
         child: TtsSynthesisWorkbench(),
@@ -585,7 +585,7 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
               ),
               const SizedBox(height: 4),
               const Text(
-                'Download only the voice(s) you want. Saved locally outside cache and runs 100% offline forever.',
+                'Download only the voice(s) you want. Saved locally outside cache and runs directly on your device.',
                 style: TextStyle(
                   fontSize: 11,
                   height: 1.4,
@@ -984,7 +984,7 @@ class _TtsSynthesisWorkbenchState extends ConsumerState<TtsSynthesisWorkbench> {
                 ),
                 const SizedBox(height: 5),
                 const Text(
-                  'Extracting offline voice pack...',
+                  'Extracting voice pack...',
                   style: TextStyle(
                     fontSize: 11,
                     color: AppTheme.textSecondary,

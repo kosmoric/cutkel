@@ -1,15 +1,19 @@
 import '../constants/editor_constants.dart';
 
 /// Builds a valid FFmpeg `atempo` filter chain for any playback speed in
-/// `[EditorConstants.minSpeed, EditorConstants.maxSpeed]` (0.25x to 4.0x).
+/// `[EditorConstants.minSpeed, maxSpeed]` (default 0.25x..4.0x; up to 8.0x for
+/// Speed Ramping).
 ///
 /// FFmpeg's `atempo` filter accepts values strictly inside `[0.5, 2.0]` per
 /// stage, so speeds outside that range must be factored into chained stages
-/// (e.g., `0.25x -> atempo=0.5,atempo=0.5`, `4.0x -> atempo=2.0,atempo=2.0`).
-String buildAtempoChain(double speed) {
+/// (e.g., `0.25x -> atempo=0.5,atempo=0.5`, `8.0x -> atempo=2,atempo=2,atempo=2`).
+String buildAtempoChain(
+  double speed, {
+  double maxSpeed = EditorConstants.maxSpeed,
+}) {
   var remaining = speed.clamp(
     EditorConstants.minSpeed,
-    EditorConstants.maxSpeed,
+    maxSpeed,
   );
   final factors = <double>[];
 
