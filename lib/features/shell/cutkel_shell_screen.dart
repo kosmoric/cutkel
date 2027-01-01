@@ -793,7 +793,7 @@ class _DesktopGlassSidebar extends StatelessWidget {
                         const SizedBox(width: 7),
                         Expanded(
                           child: Text(
-                            context.l10n.badge100Offline,
+                            context.l10n.badgePrivateNoAds,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1120,7 +1120,7 @@ class _HomeTabViewState extends ConsumerState<_HomeTabView> {
                       border: Border.all(color: AppTheme.hubHairline),
                     ),
                     child: Text(
-                      l10n.badgeOffline,
+                      l10n.badgeOnDevice,
                       style: const TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w500,

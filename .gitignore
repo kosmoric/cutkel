@@ -52,10 +52,8 @@ app.*.map.json
 *.bak
 *.part.mp4
 /dist/
-/dmg_stage/
 /Cutkel-*.zip
 /Cutkel-*.apk
 /Cutkel-*.tar.gz
-/Cutkel-*.dmg
 /windows/runner/Release/bin/
 

@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Strictly for optional user-triggered offline Piper TTS voice pack downloads -->
+    <!-- Strictly for optional user-triggered local Piper TTS voice pack downloads -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application

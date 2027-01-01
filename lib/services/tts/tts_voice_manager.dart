@@ -249,7 +249,7 @@ class TtsVoiceManager extends ChangeNotifier {
       final request = await client.getUrl(Uri.parse(voice.downloadUrl));
       request.followRedirects = true;
       request.maxRedirects = 8;
-      request.headers.set(HttpHeaders.userAgentHeader, 'Cutkel-Offline-TTS');
+      request.headers.set(HttpHeaders.userAgentHeader, 'Cutkel-Local-TTS');
       final response = await request.close();
 
       if (handle.cancelled) {

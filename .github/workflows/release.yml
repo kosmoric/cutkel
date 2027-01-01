@@ -186,7 +186,7 @@ jobs:
           Architecture: amd64
           Maintainer: Kosmoric <https://kosmoric.github.io/cutkel/>
           Depends: libgtk-3-0, libmpv2 | libmpv1, ffmpeg, pulseaudio-utils, libasound2t64 | libasound2, libjson-glib-1.0-0
-          Description: Clean, fast, 100% offline, open-source video editor by Kosmoric.
+          Description: Clean, fast, private, open-source video editor by Kosmoric.
           EOF
           cat > "$STAGE/DEBIAN/postinst" <<'EOF'
           #!/bin/sh

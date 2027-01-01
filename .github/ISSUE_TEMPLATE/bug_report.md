@@ -24,15 +24,14 @@ A clear and concise description of what you expected to happen.
 If applicable, add screenshots to help explain your problem.
 
 **Desktop (please complete the following information):**
- - OS: [e.g. iOS]
- - Browser [e.g. chrome, safari]
- - Version [e.g. 22]
+ - OS: [e.g. Windows 11, Ubuntu 24.04]
+ - Cutkel Version: [e.g. v1.8.1]
+ - Install Type: [e.g. Windows Installer (.exe), Portable (.zip), Linux (.deb), Archive (.tar.gz)]
 
-**Smartphone (please complete the following information):**
- - Device: [e.g. iPhone6]
- - OS: [e.g. iOS8.1]
- - Browser [e.g. stock browser, safari]
- - Version [e.g. 22]
+**Android (please complete the following information):**
+ - Device: [e.g. Pixel 8, Galaxy S24]
+ - Android Version: [e.g. Android 14]
+ - Cutkel Version: [e.g. v1.8.1 (arm64-v8a)]
 
 **Additional context**
 Add any other context about the problem here.

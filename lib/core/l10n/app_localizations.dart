@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_language.dart';
 
-/// Complete, zero-dependency offline localization bundle for Cutkel supporting:
+/// Complete, zero-dependency local localization bundle for Cutkel supporting:
 /// - **English (`en`, LTR)**
 /// - **کوردی سۆرانی (`ckb`, RTL)** — natural Central Kurdish terminology
 /// - **العربية (`ar`, RTL)** — clean Arabic translations
@@ -75,8 +75,8 @@ class CutkelLocalizations {
   String get navTools => _pick(en: 'Tools', ckb: 'ئامرازەکان', ar: 'الأدوات');
   String get navSettings => _pick(en: 'Settings', ckb: 'ڕێکخستنەکان', ar: 'الإعدادات');
 
-  String get badgeOffline => _pick(en: 'ON-DEVICE', ckb: 'لەسەر ئامێر', ar: 'على الجهاز');
-  String get badge100Offline =>
+  String get badgeOnDevice => _pick(en: 'ON-DEVICE', ckb: 'لەسەر ئامێر', ar: 'على الجهاز');
+  String get badgePrivateNoAds =>
       _pick(en: 'PRIVATE · NO ADS', ckb: 'تایبەت · بێ ڕیکلام', ar: 'خاص · بلا إعلانات');
 
   // ---------------------------------------------------------------------------

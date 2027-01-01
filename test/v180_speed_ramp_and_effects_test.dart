@@ -656,17 +656,21 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    test('Zero user-facing offline wording remains in l10n (en/ckb/ar), README, docs, and metadata', () {
-      final banned = RegExp(
-        r'offline|ئۆفلاین|أوفلاين|دون إنترنت|بدون إنترنت|بدون انترنت',
+    test('Zero user-facing offline or macOS wording remains in l10n (en/ckb/ar), README, docs, and metadata', () {
+      final bannedOffline = RegExp(
+        r'offline|ئۆفلاین|أوفلاين|اوفلاين|دون إنترنت|بدون إنترنت|بدون انترنت|بێ ئینتەرنێت',
+        caseSensitive: false,
+      );
+      final bannedMacOs = RegExp(
+        r'macos|\bmac\b|\bos\s*x\b|\bosx\b|apple\s*silicon|\.dmg|ماک|ماك',
         caseSensitive: false,
       );
 
       for (final lang in AppLanguage.values) {
         final l10n = CutkelLocalizations(lang);
         final samples = <String>[
-          l10n.badgeOffline,
-          l10n.badge100Offline,
+          l10n.badgeOnDevice,
+          l10n.badgePrivateNoAds,
           l10n.aboutTagline,
           l10n.aboutPrinciples,
           l10n.edAudioDsp,
@@ -676,28 +680,72 @@ void main() {
         ];
         for (final s in samples) {
           expect(
-            banned.hasMatch(s),
+            bannedOffline.hasMatch(s),
             isFalse,
             reason: 'Found banned offline text in ${lang.name}: "$s"',
           );
+          expect(
+            bannedMacOs.hasMatch(s),
+            isFalse,
+            reason: 'Found banned macOS text in ${lang.name}: "$s"',
+          );
         }
       }
+
+      // Scan the entire localization file itself so no getter can slip through.
+      final l10nSource = File('lib/core/l10n/app_localizations.dart').readAsStringSync();
+      expect(
+        bannedOffline.hasMatch(l10nSource),
+        isFalse,
+        reason: 'Found banned offline text in lib/core/l10n/app_localizations.dart',
+      );
+      expect(
+        bannedMacOs.hasMatch(l10nSource),
+        isFalse,
+        reason: 'Found banned macOS text in lib/core/l10n/app_localizations.dart',
+      );
 
       for (final relPath in const <String>[
         'README.md',
         'docs/index.html',
         'docs/LICENSES.md',
         'packaging/linux/cutkel.desktop',
+        'packaging/windows/cutkel.iss',
+        'windows/runner/Runner.rc',
+        '.github/workflows/release.yml',
+        '.github/ISSUE_TEMPLATE/bug_report.md',
       ]) {
         final file = File(relPath);
         if (!file.existsSync()) continue;
         final text = file.readAsStringSync();
         expect(
-          banned.hasMatch(text),
+          bannedOffline.hasMatch(text),
           isFalse,
           reason: 'Found banned offline text in $relPath',
         );
+        expect(
+          bannedMacOs.hasMatch(text),
+          isFalse,
+          reason: 'Found banned macOS text in $relPath',
+        );
       }
+
+      // Check pubspec.yaml non-comment lines (comments reference sherpa_onnx's
+      // third-party OfflineTtsVitsModelConfig class name).
+      final pubspecLines = File('pubspec.yaml')
+          .readAsLinesSync()
+          .where((l) => !l.trimLeft().startsWith('#'))
+          .join('\n');
+      expect(
+        bannedOffline.hasMatch(pubspecLines),
+        isFalse,
+        reason: 'Found banned offline text in pubspec.yaml',
+      );
+      expect(
+        bannedMacOs.hasMatch(File('pubspec.yaml').readAsStringSync()),
+        isFalse,
+        reason: 'Found banned macOS text in pubspec.yaml',
+      );
     });
   });
 }
